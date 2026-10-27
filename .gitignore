@@ -4,5 +4,12 @@ build/
 .idea/
 *.iml
 out/
+.vscode/
+.fleet/
+*.code-workspace
+.project
+.classpath
+.settings/
+bin/
 .DS_Store
 .env
