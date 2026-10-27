@@ -1,6 +1,6 @@
-package com.weave.common.repository;
+package com.weave.common.ai.repository;
 
-import com.weave.common.entity.AiAnalysis;
+import com.weave.common.ai.entity.AiAnalysis;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.UUID;

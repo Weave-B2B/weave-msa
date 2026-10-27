@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -15,7 +16,7 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 모듈 경계 검사: 다른 파트의 코드는 facade / dto 패키지만 import 할 수 있다.
+ * 모듈 경계 검사: 다른 파트의 코드는 facade / dto 패키지(하위 포함, 예: common.ai.facade)만 import 할 수 있다.
  * (entity·repository·service·controller 직접 참조 금지) — DB 없이 돌아감.
  */
 class ModuleBoundaryTest {
@@ -23,7 +24,7 @@ class ModuleBoundaryTest {
     private static final Set<String> MODULES = Set.of("project", "changerequest", "scope", "estimate", "agreement", "billing", "common");
     private static final Set<String> PUBLIC_PACKAGES = Set.of("facade", "dto");
     private static final Pattern IMPORT =
-            Pattern.compile("^import\\s+(?:static\\s+)?com\\.weave\\.(\\w+)\\.(\\w+)", Pattern.MULTILINE);
+            Pattern.compile("^import\\s+(?:static\\s+)?com\\.weave\\.(\\w+)\\.([\\w.]+)", Pattern.MULTILINE);
 
     @Test
     void 다른_파트는_facade와_dto만_참조한다() throws IOException {
@@ -36,9 +37,11 @@ class ModuleBoundaryTest {
                 Matcher m = IMPORT.matcher(Files.readString(file));
                 while (m.find()) {
                     String target = m.group(1);
-                    String layer = m.group(2);
-                    if (MODULES.contains(target) && !target.equals(owner) && !PUBLIC_PACKAGES.contains(layer)) {
-                        violations.add(root.relativize(file) + " -> " + target + "." + layer);
+                    String path = m.group(2);
+                    // common.ai.facade 처럼 하위 패키지 안의 facade/dto도 공개 패키지로 본다
+                    boolean isPublic = Arrays.stream(path.split("\\.")).anyMatch(PUBLIC_PACKAGES::contains);
+                    if (MODULES.contains(target) && !target.equals(owner) && !isPublic) {
+                        violations.add(root.relativize(file) + " -> " + target + "." + path);
                     }
                 }
             }

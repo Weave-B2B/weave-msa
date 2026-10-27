@@ -15,6 +15,8 @@ B2B 변경 요청 수익성 누수 방어 서비스 백엔드 — **모듈형 �
 | F | `billing` | 실행·검수·청구 | 10 | `execution`, `actual_effort`, `acceptance_record`, `acceptance_evidence`, `billing_condition`, `billing_candidate`, `invoice_draft`, `invoice_item`, `billing_record`, `billing_evidence` |
 | G | `common` | 공통 (인증·회사/구성원·감사·AI 분석 상태) | 5 | `app_user`, `company`, `company_member`, `project_member`, `ai_analysis` |
 
+`common.ai` — G 안의 AI 분석 하위 패키지(G-12·G-13·G-17). 구조는 다른 모듈과 동일.
+
 `global` — 공통 예외(ErrorCode / ErrorResponse / GlobalExceptionHandler), 설정.
 
 ## 모듈 내부 구조
@@ -45,7 +47,7 @@ docker compose up -d      # PostgreSQL 16 + pgvector
 
 ## 메모
 
-- `ai_analysis`: 공통 관리 담당 미정 → 우선 `common`(G).
+- `ai_analysis`: 공통 관리 담당 미정 → `common.ai` 하위 패키지(G). B·C·D는 `AiAnalysisFacade`로만 분석 요청·결과 조회, 결과를 업무 데이터에 반영하는 건 각 파트 담당. 추후 별도 `aianalysis` 모듈로 분리 가능.
 - `agreement_item`: E(`agreement`) 소유로 가정.
 - 상태 컬럼(`*_status` 등)은 값 목록 확정 전이라 `String`. 확정되면 enum으로 교체.
 - ERDCloud가 정보 우선. ERD 변경 시 엔티티도 같이 수정.

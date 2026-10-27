@@ -1,4 +1,4 @@
-package com.weave.common.entity;
+package com.weave.common.ai.entity;
 
 import jakarta.persistence.*;
 import java.time.OffsetDateTime;
@@ -11,7 +11,7 @@ import org.hibernate.type.SqlTypes;
 
 /**
  * ai_analysis — G파트 소유 (ERD v0.6)
- * 공통 관리 담당 미정 — 우선 G(common)에 배치. 담당 확정 시 패키지 이동.
+ * 공통 관리 담당 미정 — G(common) 아래 ai 하위 패키지에 배치. 추후 별도 aianalysis 모듈로 분리 가능.
  */
 @Entity
 @Table(name = "ai_analysis")
