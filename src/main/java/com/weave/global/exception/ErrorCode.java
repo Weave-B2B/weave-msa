@@ -1,26 +1,24 @@
 package com.weave.global.exception;
 
-import lombok.Getter;
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 
 /**
- * 공통 오류 코드 (M-42: 오류 코드, 메시지, 재시도 가능 여부).
- * 파트별 코드는 접두어로 구분해서 추가한다. 예) PROJECT_NOT_FOUND, CR_ALREADY_FROZEN
+ * 모든 오류 코드 enum이 구현하는 공통 계약 (M-42: 오류 코드, 메시지, 재시도 가능 여부).
+ *
+ * <ul>
+ *   <li>어느 파트에도 속하지 않는 오류 → {@link GlobalErrorCode} (GLOBAL_)</li>
+ *   <li>파트 업무 규칙에서 나오는 오류 → 각 파트의 {@code <module>/exception/XxxErrorCode}</li>
+ * </ul>
+ * 코드 형식: {@code 파트접두어_상수이름} — 의미로 구분 (예: GLOBAL_NOT_FOUND, COMMON_MEMBER_NOT_FOUND).
+ * HTTP 상태는 응답 상태 줄에 이미 있으므로 code에 넣지 않는다. 규칙은 ErrorCodeConventionTest가 검사한다.
  */
-@Getter
-@RequiredArgsConstructor
-public enum ErrorCode {
+public interface ErrorCode {
 
-    INVALID_INPUT(HttpStatus.BAD_REQUEST, "COMMON_400", "잘못된 요청입니다.", false),
-    UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "COMMON_401", "인증이 필요합니다.", false),
-    FORBIDDEN(HttpStatus.FORBIDDEN, "COMMON_403", "접근 권한이 없습니다.", false),
-    NOT_FOUND(HttpStatus.NOT_FOUND, "COMMON_404", "대상을 찾을 수 없습니다.", false),
-    CONFLICT(HttpStatus.CONFLICT, "COMMON_409", "현재 상태에서 처리할 수 없습니다.", false),
-    INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "COMMON_500", "서버 오류가 발생했습니다.", true);
+    HttpStatus getStatus();
 
-    private final HttpStatus status;
-    private final String code;
-    private final String message;
-    private final boolean retryable;
+    String getCode();
+
+    String getMessage();
+
+    boolean isRetryable();
 }

@@ -21,14 +21,14 @@ public class GlobalExceptionHandler {
         String message = e.getBindingResult().getFieldErrors().stream()
                 .findFirst()
                 .map(f -> f.getField() + ": " + f.getDefaultMessage())
-                .orElse(ErrorCode.INVALID_INPUT.getMessage());
-        return ResponseEntity.badRequest().body(ErrorResponse.of(ErrorCode.INVALID_INPUT, message));
+                .orElse(GlobalErrorCode.INVALID_INPUT.getMessage());
+        return ResponseEntity.badRequest().body(ErrorResponse.of(GlobalErrorCode.INVALID_INPUT, message));
     }
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleUnknown(Exception e) {
         log.error("Unhandled exception", e);
-        ErrorCode code = ErrorCode.INTERNAL_ERROR;
+        ErrorCode code = GlobalErrorCode.INTERNAL_ERROR;
         return ResponseEntity.status(code.getStatus()).body(ErrorResponse.of(code, code.getMessage()));
     }
 }

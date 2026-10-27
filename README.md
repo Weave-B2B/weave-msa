@@ -38,6 +38,30 @@ com.weave.<module>
 3. `created_by` 등 작성자 컬럼은 ERD 메모대로 관계선 없이 UUID만 보관.
 4. 위 1번은 `ModuleBoundaryTest`가 검사함 (DB 없이 `./gradlew test`).
 
+## 오류 코드
+
+- `global/exception/ErrorCode` — 모든 오류 코드 enum이 구현하는 interface
+- `global/exception/GlobalErrorCode` — 어느 파트에도 속하지 않는 오류 (`GLOBAL_INVALID_INPUT`, `GLOBAL_NOT_FOUND` …)
+- `<module>/exception/XxxErrorCode` — 파트 업무 오류, 해당 파트 소유
+
+| 파트 | enum | 접두어 |
+|---|---|---|
+| A | `project.exception.ProjectErrorCode` | `PROJECT_` |
+| B | `changerequest.exception.ChangeRequestErrorCode` | `CR_` |
+| C | `scope.exception.ScopeErrorCode` | `SCOPE_` |
+| D | `estimate.exception.EstimateErrorCode` | `ESTIMATE_` |
+| E | `agreement.exception.AgreementErrorCode` | `AGREEMENT_` |
+| F | `billing.exception.BillingErrorCode` | `BILLING_` |
+| G | `common.exception.CommonErrorCode` | `COMMON_` |
+
+규칙 (`ErrorCodeConventionTest`가 검사)
+1. 코드는 **의미로 구분**: `파트접두어_상수이름` = `접두어_대상_상황` (예: `COMMON_MEMBER_NOT_FOUND`, `PROJECT_BASELINE_NOT_FOUND`, `CR_ALREADY_FROZEN`)
+2. HTTP 상태는 응답 상태 줄에 있으므로 code에 숫자를 넣지 않음 (`COMMON_404` ✗)
+3. 프론트 분기·로그 검색은 `code`로 함 (`message` 문구는 바뀔 수 있음)
+4. 코드 문자열은 전 파트 통틀어 중복 불가
+5. GLOBAL에 있는 오류를 파트에 다시 만들지 않음 (`PROJECT_INVALID_INPUT` ✗ → `GLOBAL_INVALID_INPUT` 사용)
+6. 다른 파트의 `exception` 패키지는 import하지 않음 (`ModuleBoundaryTest`)
+
 ## 로컬 실행
 
 ```bash
