@@ -1,0 +1,32 @@
+# build.gradle의 toolchain 버전과 맞춘다 (변경 시 둘 다 수정)
+ARG JAVA_VERSION=25
+
+# 1단계: 빌드
+FROM eclipse-temurin:${JAVA_VERSION}-jdk AS build
+WORKDIR /workspace
+
+# 의존성 레이어 캐시: 빌드 설정이 바뀌지 않으면 재다운로드하지 않음
+COPY gradlew settings.gradle build.gradle ./
+COPY gradle gradle
+RUN chmod +x gradlew && ./gradlew dependencies --no-daemon > /dev/null
+
+COPY src src
+RUN ./gradlew bootJar -x test --no-daemon \
+    && java -Djarmode=tools -jar build/libs/*.jar extract --layers --application-filename app.jar --destination extracted
+
+# 2단계: 실행
+FROM eclipse-temurin:${JAVA_VERSION}-jre
+WORKDIR /app
+
+RUN groupadd --system weave && useradd --system --gid weave weave
+USER weave
+
+# 자주 바뀌는 레이어(application)를 마지막에 둬서 이미지 캐시를 최대한 재사용
+COPY --from=build /workspace/extracted/dependencies/ ./
+COPY --from=build /workspace/extracted/spring-boot-loader/ ./
+COPY --from=build /workspace/extracted/snapshot-dependencies/ ./
+COPY --from=build /workspace/extracted/application/ ./
+
+ENV SPRING_PROFILES_ACTIVE=prod
+EXPOSE 8080
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-jar", "app.jar"]

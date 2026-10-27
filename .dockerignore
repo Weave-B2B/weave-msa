@@ -1,0 +1,11 @@
+.git
+.gradle
+build
+out
+.idea
+*.iml
+.DS_Store
+.env
+compose.yaml
+Dockerfile
+README.md
