@@ -1,0 +1,9 @@
+# 로컬 개발용: 엔티티 기준으로 테이블 자동 생성/수정
+spring:
+  jpa:
+    show-sql: true
+    hibernate:
+      ddl-auto: update
+    properties:
+      hibernate:
+        format_sql: true

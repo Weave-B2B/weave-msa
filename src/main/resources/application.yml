@@ -1,0 +1,17 @@
+spring:
+  application:
+    name: weave-backend
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:local}
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/weave}
+    username: ${DB_USERNAME:weave}
+    password: ${DB_PASSWORD:weave}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC

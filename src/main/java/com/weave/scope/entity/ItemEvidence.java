@@ -1,0 +1,64 @@
+package com.weave.scope.entity;
+
+import jakarta.persistence.*;
+import java.time.OffsetDateTime;
+import java.util.UUID;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+
+/**
+ * item_evidence — C파트 소유 (ERD v0.6)
+ */
+@Entity
+@Table(name = "item_evidence")
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+public class ItemEvidence {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.UUID)
+    @Column(name = "item_evidence_id", nullable = false, updatable = false)
+    private UUID itemEvidenceId;
+
+    // FK -> request_item (B파트 changerequest) : 다른 파트는 ID로만 참조
+    @Column(name = "request_item_id", nullable = false)
+    private UUID requestItemId;
+
+    // FK -> document_chunk (A파트 project) : 다른 파트는 ID로만 참조
+    @Column(name = "document_chunk_id", nullable = false)
+    private UUID documentChunkId;
+
+    // FK -> ai_analysis (G파트 common) : 다른 파트는 ID로만 참조
+    @Column(name = "ai_analysis_id")
+    private UUID aiAnalysisId;
+
+    @Column(name = "quote", columnDefinition = "text")
+    private String quote;
+
+    @Column(name = "evidence_origin", nullable = false, length = 30)
+    private String evidenceOrigin;
+
+    @Column(name = "conflict_type", length = 30)
+    private String conflictType;
+
+    @Column(name = "location_verified", nullable = false)
+    private Boolean locationVerified;
+
+    @Column(name = "created_at", nullable = false)
+    private OffsetDateTime createdAt;
+
+    // 작성·처리자 (company_member) — ERD상 관계선 없이 ID만 보관
+    @Column(name = "created_by")
+    private UUID createdBy;
+
+    @Column(name = "excluded_at")
+    private OffsetDateTime excludedAt;
+
+    // 작성·처리자 (company_member) — ERD상 관계선 없이 ID만 보관
+    @Column(name = "excluded_by")
+    private UUID excludedBy;
+
+    @Column(name = "exclusion_reason", columnDefinition = "text")
+    private String exclusionReason;
+}

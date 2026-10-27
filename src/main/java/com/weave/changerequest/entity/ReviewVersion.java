@@ -1,0 +1,76 @@
+package com.weave.changerequest.entity;
+
+import jakarta.persistence.*;
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.util.UUID;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+
+/**
+ * review_version — B파트 소유 (ERD v0.6)
+ */
+@Entity
+@Table(name = "review_version")
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+public class ReviewVersion {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.UUID)
+    @Column(name = "review_version_id", nullable = false, updatable = false)
+    private UUID reviewVersionId;
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(name = "change_request_id", nullable = false)
+    private ChangeRequest changeRequest;
+
+    // FK -> project (A파트 project) : 다른 파트는 ID로만 참조
+    @Column(name = "project_id", nullable = false)
+    private UUID projectId;
+
+    // FK -> baseline (A파트 project) : 다른 파트는 ID로만 참조
+    @Column(name = "baseline_id", nullable = false)
+    private UUID baselineId;
+
+    @Column(name = "review_version_no", nullable = false)
+    private Integer reviewVersionNo;
+
+    @Column(name = "review_status", nullable = false, length = 30)
+    private String reviewStatus;
+
+    @Column(name = "review_commercial_decision", length = 30)
+    private String reviewCommercialDecision;
+
+    @Column(name = "commercial_reason", columnDefinition = "text")
+    private String commercialReason;
+
+    @Column(name = "schedule_status", nullable = false, length = 30)
+    private String scheduleStatus;
+
+    @Column(name = "additional_days", precision = 10, scale = 2)
+    private BigDecimal additionalDays;
+
+    @Column(name = "schedule_assumptions", columnDefinition = "text")
+    private String scheduleAssumptions;
+
+    @Column(name = "completion_required", nullable = false)
+    private Boolean completionRequired;
+
+    @Column(name = "acceptance_required", nullable = false)
+    private Boolean acceptanceRequired;
+
+    @Column(name = "review_content_hash", length = 64, columnDefinition = "char(64)")
+    private String reviewContentHash;
+
+    @Column(name = "frozen_at")
+    private OffsetDateTime frozenAt;
+
+    @Column(name = "created_at", nullable = false)
+    private OffsetDateTime createdAt;
+
+    // 작성·처리자 (company_member) — ERD상 관계선 없이 ID만 보관
+    @Column(name = "created_by", nullable = false)
+    private UUID createdBy;
+}

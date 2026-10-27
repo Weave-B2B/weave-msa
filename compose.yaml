@@ -1,0 +1,15 @@
+# 로컬 DB: docker compose up -d  (PostgreSQL 16 + pgvector)
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: weave-postgres
+    environment:
+      POSTGRES_DB: weave
+      POSTGRES_USER: weave
+      POSTGRES_PASSWORD: weave
+    ports:
+      - "5432:5432"
+    volumes:
+      - weave-pgdata:/var/lib/postgresql/data
+volumes:
+  weave-pgdata:
