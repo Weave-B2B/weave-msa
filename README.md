@@ -1,6 +1,6 @@
 # weave-backend
 
-B2B 변경 요청 수익성 누수 방어 서비스 백엔드 — **모듈형 모놀리스** (Spring Boot 3.5 / Java 17 / PostgreSQL).
+B2B 변경 요청 수익성 누수 방어 서비스 백엔드 — **모듈형 모놀리스** (Spring Boot 3.5 / Java 25 / PostgreSQL).
 엔티티는 ERD v0.6(ERDCloud) 기준 43개.
 
 ## 파트별 모듈
