@@ -65,4 +65,18 @@ public class AiAnalysis {
 
     @Column(name = "retryable")
     private Boolean retryable;
+
+    public static AiAnalysis pendingProposalDraft(UUID reviewVersionId, UUID requestedBy,
+            String inputHash, OffsetDateTime now) {
+        AiAnalysis analysis = new AiAnalysis();
+        analysis.reviewVersionId = reviewVersionId;
+        analysis.analysisType = "PROPOSAL_DRAFT";
+        analysis.inputHash = inputHash;
+        analysis.analysisStatus = "PENDING";
+        analysis.retryCount = 0;
+        analysis.analysisCreatedAt = now;
+        analysis.requestedBy = requestedBy;
+        analysis.retryable = true;
+        return analysis;
+    }
 }

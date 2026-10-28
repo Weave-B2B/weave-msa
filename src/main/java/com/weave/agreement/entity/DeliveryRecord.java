@@ -3,6 +3,7 @@ package com.weave.agreement.entity;
 import jakarta.persistence.*;
 import java.time.OffsetDateTime;
 import java.util.UUID;
+import com.weave.agreement.domain.DeliveryChannel;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -29,7 +30,8 @@ public class DeliveryRecord {
     private String deliveryRecipient;
 
     @Column(name = "delivery_channel", nullable = false, length = 30)
-    private String deliveryChannel;
+    @Enumerated(EnumType.STRING)
+    private DeliveryChannel deliveryChannel;
 
     @Column(name = "sent_at", nullable = false)
     private OffsetDateTime sentAt;
@@ -40,4 +42,16 @@ public class DeliveryRecord {
     // 작성·처리자 (company_member) — ERD상 관계선 없이 ID만 보관
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
+
+    public static DeliveryRecord create(UUID internalApprovalId, String recipient,
+            DeliveryChannel channel, OffsetDateTime sentAt, String note, UUID createdBy) {
+        DeliveryRecord record = new DeliveryRecord();
+        record.internalApprovalId = internalApprovalId;
+        record.deliveryRecipient = recipient;
+        record.deliveryChannel = channel;
+        record.sentAt = sentAt;
+        record.deliveryNote = note;
+        record.createdBy = createdBy;
+        return record;
+    }
 }
