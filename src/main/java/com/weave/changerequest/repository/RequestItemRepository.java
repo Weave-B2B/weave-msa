@@ -2,8 +2,23 @@ package com.weave.changerequest.repository;
 
 import com.weave.changerequest.entity.RequestItem;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
+import java.util.List;
 import java.util.UUID;
 
-public interface RequestItemRepository extends JpaRepository<RequestItem, UUID> {
+public interface RequestItemRepository
+        extends JpaRepository<RequestItem, UUID> {
+
+    @Query("""
+            select i
+            from RequestItem i
+            left join fetch i.requestSource
+            where i.reviewVersion.reviewVersionId = :reviewVersionId
+            order by i.createdAt asc, i.requestItemId asc
+            """)
+    List<RequestItem> findAllForReview(
+            @Param("reviewVersionId") UUID reviewVersionId
+    );
 }

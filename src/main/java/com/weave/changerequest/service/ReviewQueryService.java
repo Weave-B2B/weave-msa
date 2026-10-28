@@ -1,0 +1,99 @@
+package com.weave.changerequest.service;
+
+import com.weave.changerequest.dto.ReviewDetailResponse;
+import com.weave.changerequest.repository.QuestionAnswerRepository;
+import com.weave.changerequest.repository.RequestItemRepository;
+import com.weave.changerequest.repository.ReviewVersionRepository;
+import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.UUID;
+
+/**
+ * CR-10: 검토 상세 조회.
+ *
+ * G의 회사·프로젝트 접근 권한은 추후 연동한다.
+ * C의 근거·판단과 D의 산정 결과는 이번 응답에 포함하지 않는다.
+ */
+@Service
+@RequiredArgsConstructor
+@Transactional(readOnly = true)
+public class ReviewQueryService {
+
+    private final ReviewVersionRepository reviewVersionRepository;
+    private final RequestItemRepository requestItemRepository;
+    private final QuestionAnswerRepository questionAnswerRepository;
+
+    public ReviewDetailResponse getDetail(
+            UUID projectId,
+            UUID changeRequestId,
+            UUID reviewVersionId
+    ) {
+        if (projectId == null
+                || changeRequestId == null
+                || reviewVersionId == null) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
+        }
+
+        var review = reviewVersionRepository.findForDetail(
+                        projectId,
+                        changeRequestId,
+                        reviewVersionId
+                )
+                .orElseThrow(() ->
+                        new BusinessException(GlobalErrorCode.NOT_FOUND));
+
+        var items = requestItemRepository
+                .findAllForReview(reviewVersionId)
+                .stream()
+                .map(item -> new ReviewDetailResponse.ItemResponse(
+                        item.getRequestItemId(),
+                        item.getStableItemKey(),
+                        item.getRequestSource() == null
+                                ? null
+                                : item.getRequestSource().getRequestSourceId(),
+                        item.getItemType(),
+                        item.getContent(),
+                        item.getSourceStart(),
+                        item.getSourceEnd(),
+                        item.getItemOrigin(),
+                        item.getItemEditReason(),
+                        item.getCreatedAt(),
+                        item.getCreatedBy()
+                ))
+                .toList();
+
+        var questions = questionAnswerRepository
+                .findAllForReview(reviewVersionId)
+                .stream()
+                .map(question -> new ReviewDetailResponse.QuestionResponse(
+                        question.getQuestionAnswerId(),
+                        question.getRequestItem() == null
+                                ? null
+                                : question.getRequestItem().getRequestItemId(),
+                        question.getQuestion(),
+                        question.getAnswer(),
+                        question.getQuestionStatus(),
+                        question.getAnsweredAt(),
+                        question.getCreatedAt()
+                ))
+                .toList();
+
+        return new ReviewDetailResponse(
+                review.getReviewVersionId(),
+                changeRequestId,
+                review.getProjectId(),
+                review.getBaselineId(),
+                review.getReviewVersionNo(),
+                review.getReviewStatus(),
+                review.getFrozenAt(),
+                review.getCreatedAt(),
+                review.getCreatedBy(),
+                items,
+                questions
+        );
+    }
+}
