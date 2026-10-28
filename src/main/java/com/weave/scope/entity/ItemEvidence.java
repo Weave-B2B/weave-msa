@@ -1,5 +1,7 @@
 package com.weave.scope.entity;
 
+import com.weave.scope.entity.enums.ConflictType;
+import com.weave.scope.entity.enums.EvidenceOrigin;
 import jakarta.persistence.*;
 import java.time.OffsetDateTime;
 import java.util.UUID;

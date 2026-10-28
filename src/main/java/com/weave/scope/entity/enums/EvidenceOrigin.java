@@ -1,4 +1,4 @@
-package com.weave.scope.entity;
+package com.weave.scope.entity.enums;
 
 /**
  * 근거 출처 — item_evidence.evidence_origin (ERD v0.6)

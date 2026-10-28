@@ -1,4 +1,4 @@
-package com.weave.scope.entity;
+package com.weave.scope.entity.enums;
 
 /**
  * 근거 충돌 유형 — item_evidence.conflict_type (ERD v0.6). 충돌이 없으면 NULL
