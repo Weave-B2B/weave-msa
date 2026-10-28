@@ -3,6 +3,7 @@ package com.weave.agreement.entity;
 import jakarta.persistence.*;
 import java.time.OffsetDateTime;
 import java.util.UUID;
+import com.weave.agreement.domain.CustomerResponseStatus;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -26,7 +27,8 @@ public class CustomerResponse {
     private DeliveryRecord deliveryRecord;
 
     @Column(name = "response_status", nullable = false, length = 30)
-    private String responseStatus;
+    @Enumerated(EnumType.STRING)
+    private CustomerResponseStatus responseStatus;
 
     @Column(name = "response_original_text", columnDefinition = "text")
     private String responseOriginalText;
@@ -46,4 +48,19 @@ public class CustomerResponse {
     // 작성·처리자 (company_member) — ERD상 관계선 없이 ID만 보관
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
+
+    public static CustomerResponse create(DeliveryRecord delivery, CustomerResponseStatus status,
+            String originalText, String responderName, String responderPosition,
+            OffsetDateTime confirmedAt, UUID createdBy, OffsetDateTime now) {
+        CustomerResponse response = new CustomerResponse();
+        response.deliveryRecord = delivery;
+        response.responseStatus = status;
+        response.responseOriginalText = originalText;
+        response.responderName = responderName;
+        response.responderPosition = responderPosition;
+        response.responseConfirmedAt = confirmedAt;
+        response.createdBy = createdBy;
+        response.createdAt = now;
+        return response;
+    }
 }

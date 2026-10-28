@@ -1,14 +1,254 @@
 package com.weave.agreement.service;
 
+import static com.weave.agreement.dto.AgreementDtos.*;
+
+import com.weave.agreement.domain.*;
+import com.weave.agreement.entity.*;
+import com.weave.agreement.exception.AgreementErrorCode;
+import com.weave.agreement.repository.*;
+import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.common.ai.facade.AiAnalysisFacade;
+import com.weave.common.facade.CommonFacade;
+import com.weave.estimate.facade.EstimateFacade;
+import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
+import com.weave.project.facade.ProjectFacade;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
+import java.time.OffsetDateTime;
+import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/**
- * E. 고객 협의 및 최종 합의 — 유스케이스(비즈니스 로직)
- */
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class AgreementService {
+    private final ProposalVersionRepository proposalRepository;
+    private final DeliveryRecordRepository deliveryRepository;
+    private final CustomerResponseRepository responseRepository;
+    private final ResponseEvidenceRepository evidenceRepository;
+    private final ChangeAgreementRepository agreementRepository;
+    private final AgreementItemRepository agreementItemRepository;
+    private final ChangeRequestFacade changeRequestFacade;
+    private final EstimateFacade estimateFacade;
+    private final ProjectFacade projectFacade;
+    private final CommonFacade commonFacade;
+    private final AiAnalysisFacade aiAnalysisFacade;
+    private final Clock clock;
+
+    @Transactional
+    public AiDraftResponse requestAiDraft(AiDraftRequest request, UUID actorId) {
+        var review = changeRequestFacade.getReviewContext(request.reviewVersionId());
+        commonFacade.assertProjectAccess(actorId, review.projectId());
+        var job = aiAnalysisFacade.requestProposalDraft(request.reviewVersionId(), actorId, request.inputHash());
+        return new AiDraftResponse(job.aiAnalysisId(), job.status());
+    }
+
+    @Transactional
+    public ProposalResponse createVersion(ProposalCreateRequest request, UUID actorId) {
+        var review = changeRequestFacade.getReviewContext(request.reviewVersionId());
+        commonFacade.assertProjectAccess(actorId, review.projectId());
+        var latest = proposalRepository.findFirstByReviewVersionIdOrderByProposalVersionNoDesc(request.reviewVersionId());
+        if (latest.isPresent() && latest.get().getFrozenAt() == null)
+            throw new BusinessException(AgreementErrorCode.PROPOSAL_DRAFT_EXISTS);
+        int version = latest.map(p -> p.getProposalVersionNo() + 1).orElse(1);
+        ProposalVersion saved = proposalRepository.save(ProposalVersion.create(request.reviewVersionId(), version,
+                request.proposalText(), money(request.proposedAmount()), request.currency(),
+                hash(request.proposalText(), request.proposedAmount(), request.currency()), actorId, now()));
+        return toProposal(saved);
+    }
+
+    public List<ProposalResponse> listVersions(UUID reviewVersionId, UUID actorId) {
+        var review = changeRequestFacade.getReviewContext(reviewVersionId);
+        commonFacade.assertProjectAccess(actorId, review.projectId());
+        return proposalRepository.findByReviewVersionIdOrderByProposalVersionNoDesc(reviewVersionId)
+                .stream().map(this::toProposal).toList();
+    }
+
+    public ProposalResponse getProposal(UUID proposalId, UUID actorId) {
+        ProposalVersion proposal = requireProposal(proposalId);
+        assertProposalAccess(proposal, actorId);
+        return toProposal(proposal);
+    }
+
+    @Transactional
+    public ProposalResponse updateDraft(UUID proposalId, ProposalUpdateRequest request, UUID actorId) {
+        ProposalVersion proposal = proposalRepository.findWithLockByProposalVersionId(proposalId)
+                .orElseThrow(() -> new BusinessException(AgreementErrorCode.PROPOSAL_NOT_FOUND));
+        assertProposalAccess(proposal, actorId);
+        if (proposal.getFrozenAt() != null)
+            throw new BusinessException(AgreementErrorCode.PROPOSAL_ALREADY_DELIVERED);
+        proposal.updateDraft(request.proposalText(), money(request.proposedAmount()), request.currency(),
+                hash(request.proposalText(), request.proposedAmount(), request.currency()));
+        return toProposal(proposal);
+    }
+
+    @Transactional
+    public DeliveryResponse recordDelivery(UUID proposalId, DeliveryCreateRequest request, UUID actorId) {
+        ProposalVersion proposal = proposalRepository.findWithLockByProposalVersionId(proposalId)
+                .orElseThrow(() -> new BusinessException(AgreementErrorCode.PROPOSAL_NOT_FOUND));
+        assertProposalAccess(proposal, actorId);
+        estimateFacade.requireApproved(request.internalApprovalId(), proposalId);
+        proposal.freeze(now());
+        DeliveryRecord saved = deliveryRepository.save(DeliveryRecord.create(request.internalApprovalId(),
+                request.recipient(), request.channel(), request.sentAt(), request.note(), actorId));
+        return toDelivery(saved, proposalId);
+    }
+
+    public List<HistoryEvent> getHistory(UUID reviewVersionId, UUID actorId) {
+        var review = changeRequestFacade.getReviewContext(reviewVersionId);
+        commonFacade.assertProjectAccess(actorId, review.projectId());
+        List<ProposalVersion> proposals = proposalRepository.findByReviewVersionIdOrderByProposalVersionNoDesc(reviewVersionId);
+        if (proposals.isEmpty()) return List.of();
+        Map<UUID, ProposalVersion> proposalById = proposals.stream().collect(Collectors.toMap(
+                ProposalVersion::getProposalVersionId, Function.identity()));
+        var approvals = estimateFacade.findByProposalVersionIds(proposalById.keySet());
+        Map<UUID, UUID> proposalByApproval = approvals.stream().collect(Collectors.toMap(
+                a -> a.internalApprovalId(), a -> a.proposalVersionId(), (a, b) -> a));
+        List<DeliveryRecord> deliveries = proposalByApproval.isEmpty() ? List.of()
+                : deliveryRepository.findByInternalApprovalIdInOrderBySentAtAsc(proposalByApproval.keySet());
+        List<UUID> deliveryIds = deliveries.stream().map(DeliveryRecord::getDeliveryRecordId).toList();
+        List<CustomerResponse> responses = deliveryIds.isEmpty() ? List.of()
+                : responseRepository.findByDeliveryRecordDeliveryRecordIdInOrderByResponseConfirmedAtAsc(deliveryIds);
+        List<HistoryEvent> events = new ArrayList<>();
+        deliveries.forEach(d -> events.add(new HistoryEvent("DELIVERY", d.getSentAt(), d.getDeliveryRecordId(),
+                "DELIVERED", d.getDeliveryRecipient())));
+        responses.forEach(r -> events.add(new HistoryEvent("CUSTOMER_RESPONSE", r.getResponseConfirmedAt(),
+                r.getCustomerResponseId(), r.getResponseStatus().name(), r.getResponderName())));
+        return events.stream().sorted(Comparator.comparing(HistoryEvent::occurredAt)).toList();
+    }
+
+    @Transactional
+    public CustomerResponseView recordResponse(UUID deliveryId, CustomerResponseCreateRequest request, UUID actorId) {
+        DeliveryRecord delivery = deliveryRepository.findWithLockByDeliveryRecordId(deliveryId)
+                .orElseThrow(() -> new BusinessException(AgreementErrorCode.DELIVERY_NOT_FOUND));
+        var approval = estimateFacade.get(delivery.getInternalApprovalId());
+        ProposalVersion proposal = requireProposal(approval.proposalVersionId());
+        var review = changeRequestFacade.getReviewContext(proposal.getReviewVersionId());
+        commonFacade.assertProjectAccess(actorId, review.projectId());
+        if (responseRepository.existsByDeliveryRecordDeliveryRecordIdAndResponseStatus(
+                deliveryId, CustomerResponseStatus.APPROVED))
+            throw new BusinessException(AgreementErrorCode.RESPONSE_DUPLICATE);
+        validateResponseShape(request);
+        List<UUID> evidenceIds = request.evidenceFileIds() == null ? List.of()
+                : request.evidenceFileIds().stream().distinct().toList();
+        projectFacade.validateEvidenceFiles(review.projectId(), evidenceIds);
+        CustomerResponse response = responseRepository.save(CustomerResponse.create(delivery, request.status(),
+                request.originalText(), request.responderName(), request.responderPosition(),
+                request.confirmedAt(), actorId, now()));
+        evidenceRepository.saveAll(evidenceIds.stream().map(id -> ResponseEvidence.create(response, id)).toList());
+        FinalAgreementResponse agreementView = null;
+        if (request.status() == CustomerResponseStatus.APPROVED) {
+            commonFacade.assertCanApprove(actorId, review.projectId());
+            agreementView = finalizeAgreement(response, proposal, review.projectId(), review.baselineId(),
+                    request.finalAgreement(), request.confirmedAt(), actorId);
+        }
+        return new CustomerResponseView(response.getCustomerResponseId(), deliveryId, response.getResponseStatus(),
+                response.getResponseOriginalText(), response.getResponderName(), response.getResponderPosition(),
+                response.getResponseConfirmedAt(), evidenceIds, agreementView);
+    }
+
+    private FinalAgreementResponse finalizeAgreement(CustomerResponse response, ProposalVersion proposal,
+            UUID projectId, UUID reviewBaselineId, FinalAgreementInput input,
+            OffsetDateTime finalizedAt, UUID actorId) {
+        if (!projectId.equals(input.projectId()))
+            throw new BusinessException(GlobalErrorCode.FORBIDDEN, "다른 프로젝트의 합의를 생성할 수 없습니다.");
+        UUID baselineId = input.baselineId() == null ? reviewBaselineId : input.baselineId();
+        projectFacade.validateAgreementReferences(baselineId, input.documentVersionId());
+        List<UUID> requestItemIds = input.items().stream().map(AgreementItemInput::requestItemId).toList();
+        if (requestItemIds.stream().distinct().count() != requestItemIds.size())
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "합의 항목이 중복되었습니다.");
+        changeRequestFacade.validateRequestItems(proposal.getReviewVersionId(), requestItemIds);
+        BigDecimal total = input.items().stream().map(AgreementItemInput::agreedAmount)
+                .map(this::money).reduce(BigDecimal.ZERO.setScale(2), BigDecimal::add);
+        BigDecimal agreedAmount = money(input.agreedAmount());
+        if (total.compareTo(agreedAmount) != 0)
+            throw new BusinessException(AgreementErrorCode.AMOUNT_MISMATCH);
+        if (proposal.getProposedAmount().compareTo(agreedAmount) != 0
+                || !proposal.getProposalCurrency().equals(input.currency()))
+            throw new BusinessException(AgreementErrorCode.APPROVAL_REQUIRED,
+                    "승인된 협의안과 핵심 조건이 달라 재산정·재승인이 필요합니다.");
+        validateCommercialDecision(input, agreedAmount);
+        ChangeAgreement agreement = agreementRepository.save(ChangeAgreement.create(response, projectId,
+                input.documentVersionId(), baselineId, input.commercialDecision(), agreedAmount, input.currency(),
+                input.completionRequired(), input.acceptanceRequired(), finalizedAt, actorId));
+        List<AgreementItem> items = agreementItemRepository.saveAll(input.items().stream()
+                .map(i -> AgreementItem.create(agreement, i.requestItemId(), i.agreedScope(),
+                        money(i.agreedAmount()), i.chargeType())).toList());
+        return toFinalAgreement(agreement, items);
+    }
+
+    private void validateResponseShape(CustomerResponseCreateRequest request) {
+        if (request.status() == CustomerResponseStatus.APPROVED && request.finalAgreement() == null)
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "승인 응답에는 최종 합의가 필요합니다.");
+        if (request.status() != CustomerResponseStatus.APPROVED && request.finalAgreement() != null)
+            throw new BusinessException(AgreementErrorCode.INVALID_STATUS_TRANSITION,
+                    "승인이 아닌 응답에는 최종 합의를 저장할 수 없습니다.");
+    }
+
+    private void validateCommercialDecision(FinalAgreementInput input, BigDecimal total) {
+        boolean hasPaid = input.items().stream().anyMatch(i -> i.chargeType() == ChargeType.PAID
+                && i.agreedAmount().compareTo(BigDecimal.ZERO) > 0);
+        if (input.commercialDecision() == CommercialDecision.FREE && total.compareTo(BigDecimal.ZERO) != 0)
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "무상 합의 금액은 0이어야 합니다.");
+        if (input.commercialDecision() == CommercialDecision.PAID && !hasPaid)
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "유상 합의에는 유상 항목이 필요합니다.");
+        if (input.commercialDecision() == CommercialDecision.REJECTED)
+            throw new BusinessException(AgreementErrorCode.INVALID_STATUS_TRANSITION,
+                    "승인 응답을 거절 합의로 확정할 수 없습니다.");
+    }
+
+    private ProposalVersion requireProposal(UUID id) {
+        return proposalRepository.findById(id)
+                .orElseThrow(() -> new BusinessException(AgreementErrorCode.PROPOSAL_NOT_FOUND));
+    }
+
+    private void assertProposalAccess(ProposalVersion proposal, UUID actorId) {
+        var review = changeRequestFacade.getReviewContext(proposal.getReviewVersionId());
+        commonFacade.assertProjectAccess(actorId, review.projectId());
+    }
+
+    private ProposalResponse toProposal(ProposalVersion p) {
+        return new ProposalResponse(p.getProposalVersionId(), p.getReviewVersionId(), p.getProposalVersionNo(),
+                p.getProposalText(), p.getProposedAmount(), p.getProposalCurrency(), p.getProposalContentHash(),
+                p.getFrozenAt() == null ? ProposalStatus.DRAFT : ProposalStatus.DELIVERED,
+                p.getFrozenAt(), p.getCreatedAt(), p.getCreatedBy());
+    }
+
+    private DeliveryResponse toDelivery(DeliveryRecord d, UUID proposalId) {
+        return new DeliveryResponse(d.getDeliveryRecordId(), proposalId, d.getInternalApprovalId(),
+                d.getDeliveryRecipient(), d.getDeliveryChannel(), d.getSentAt(), d.getDeliveryNote(), d.getCreatedBy());
+    }
+
+    private FinalAgreementResponse toFinalAgreement(ChangeAgreement a, List<AgreementItem> items) {
+        return new FinalAgreementResponse(a.getChangeAgreementId(), a.getProjectId(),
+                a.getAgreementCommercialDecision(), a.getAgreedAmount(), a.getAgreementCurrency(),
+                a.getCompletionRequired(), a.getAcceptanceRequired(), a.getFinalizedAt(), items.stream()
+                .map(i -> new AgreementItemResponse(i.getAgreementItemId(), i.getRequestItemId(),
+                        i.getAgreedScope(), i.getAgreedAmount(), i.getChargeType())).toList());
+    }
+
+    private BigDecimal money(BigDecimal value) {
+        return value.setScale(2, java.math.RoundingMode.UNNECESSARY);
+    }
+
+    private OffsetDateTime now() { return OffsetDateTime.now(clock); }
+
+    private String hash(String text, BigDecimal amount, String currency) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(
+                    (text + "\n" + money(amount).toPlainString() + "\n" + currency)
+                            .getBytes(StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 }

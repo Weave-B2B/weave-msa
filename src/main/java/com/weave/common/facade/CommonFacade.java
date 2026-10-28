@@ -1,5 +1,10 @@
 package com.weave.common.facade;
 
+import com.weave.common.repository.CompanyMemberRepository;
+import com.weave.common.repository.ProjectMemberRepository;
+import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -11,4 +16,25 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class CommonFacade {
+
+    private final CompanyMemberRepository companyMemberRepository;
+    private final ProjectMemberRepository projectMemberRepository;
+
+    public void assertProjectAccess(UUID companyMemberId, UUID projectId) {
+        var member = companyMemberRepository.findById(companyMemberId)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.UNAUTHORIZED));
+        if (!"ACTIVE".equals(member.getMemberStatus())
+                || !projectMemberRepository.existsByProjectIdAndCompanyMemberCompanyMemberIdAndRemovedAtIsNull(
+                        projectId, companyMemberId)) {
+            throw new BusinessException(GlobalErrorCode.FORBIDDEN);
+        }
+    }
+
+    public void assertCanApprove(UUID companyMemberId, UUID projectId) {
+        assertProjectAccess(companyMemberId, projectId);
+        var member = companyMemberRepository.findById(companyMemberId).orElseThrow();
+        if (!Boolean.TRUE.equals(member.getCanApprove())) {
+            throw new BusinessException(GlobalErrorCode.FORBIDDEN, "승인 권한이 없습니다.");
+        }
+    }
 }
