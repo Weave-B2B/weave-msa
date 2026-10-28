@@ -1,6 +1,11 @@
 package com.weave.common.ai.service;
 
 import com.weave.common.ai.repository.AiAnalysisRepository;
+import com.weave.common.ai.dto.AiJobView;
+import com.weave.common.ai.entity.AiAnalysis;
+import java.time.Clock;
+import java.time.OffsetDateTime;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,4 +20,12 @@ import org.springframework.transaction.annotation.Transactional;
 public class AiAnalysisService {
 
     private final AiAnalysisRepository aiAnalysisRepository;
+    private final Clock clock;
+
+    @Transactional
+    public AiJobView requestProposalDraft(UUID reviewVersionId, UUID requestedBy, String inputHash) {
+        AiAnalysis saved = aiAnalysisRepository.save(AiAnalysis.pendingProposalDraft(
+                reviewVersionId, requestedBy, inputHash, OffsetDateTime.now(clock)));
+        return new AiJobView(saved.getAiAnalysisId(), saved.getAnalysisStatus());
+    }
 }

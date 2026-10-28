@@ -1,6 +1,8 @@
 package com.weave.common.ai.facade;
 
 import com.weave.common.ai.service.AiAnalysisService;
+import com.weave.common.ai.dto.AiJobView;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -13,4 +15,8 @@ import org.springframework.stereotype.Component;
 public class AiAnalysisFacade {
 
     private final AiAnalysisService aiAnalysisService;
+
+    public AiJobView requestProposalDraft(UUID reviewVersionId, UUID requestedBy, String inputHash) {
+        return aiAnalysisService.requestProposalDraft(reviewVersionId, requestedBy, inputHash);
+    }
 }
