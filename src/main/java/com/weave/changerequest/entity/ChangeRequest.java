@@ -11,7 +11,15 @@ import lombok.NoArgsConstructor;
  * change_request — B파트 소유 (ERD v0.6)
  */
 @Entity
-@Table(name = "change_request")
+@Table(
+        name = "change_request",
+        uniqueConstraints = {
+                @UniqueConstraint(
+                        name = "uk_change_request_project_cr_number",
+                        columnNames = {"project_id", "cr_number"}
+                )
+        }
+)
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class ChangeRequest {
@@ -21,11 +29,11 @@ public class ChangeRequest {
     @Column(name = "change_request_id", nullable = false, updatable = false)
     private UUID changeRequestId;
 
-    // FK -> project (A파트 project) : 다른 파트는 ID로만 참조
+    // 다른 파트의 엔티티는 UUID로만 참조한다.
     @Column(name = "project_id", nullable = false)
     private UUID projectId;
 
-    // FK -> company_member (G파트 common) : 다른 파트는 ID로만 참조
+    // 담당 회사 구성원 ID. 미배정 상태는 null을 허용한다.
     @Column(name = "company_member_id")
     private UUID companyMemberId;
 
@@ -51,7 +59,37 @@ public class ChangeRequest {
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
 
-    // 작성·처리자 (company_member) — ERD상 관계선 없이 ID만 보관
+    // 작성자 회사 구성원 ID. 엔티티 관계로 매핑하지 않는다.
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
+
+    /**
+     * 신규 변경 요청을 생성한다.
+     *
+     * initialProgressStatus, createdAt, createdBy는
+     * 클라이언트 입력이 아닌 서버 기준 값으로 전달한다.
+     */
+    public static ChangeRequest create(
+            UUID projectId,
+            UUID assigneeMemberId,
+            String crNumber,
+            String title,
+            String priority,
+            String initialProgressStatus,
+            OffsetDateTime createdAt,
+            UUID createdBy
+    ) {
+        ChangeRequest changeRequest = new ChangeRequest();
+        changeRequest.projectId = projectId;
+        changeRequest.companyMemberId = assigneeMemberId;
+        changeRequest.crNumber = crNumber;
+        changeRequest.changeRequestTitle = title;
+        changeRequest.priority = priority;
+        changeRequest.progressStatus = initialProgressStatus;
+        changeRequest.needsReanalysis = false;
+        changeRequest.createdAt = createdAt;
+        changeRequest.createdBy = createdBy;
+
+        return changeRequest;
+    }
 }
