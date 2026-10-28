@@ -36,11 +36,13 @@ public class ItemEvidence {
     @Column(name = "quote", columnDefinition = "text")
     private String quote;
 
+    @Enumerated(EnumType.STRING)
     @Column(name = "evidence_origin", nullable = false, length = 30)
-    private String evidenceOrigin;
+    private EvidenceOrigin evidenceOrigin;
 
+    @Enumerated(EnumType.STRING)
     @Column(name = "conflict_type", length = 30)
-    private String conflictType;
+    private ConflictType conflictType;
 
     @Column(name = "location_verified", nullable = false)
     private Boolean locationVerified;

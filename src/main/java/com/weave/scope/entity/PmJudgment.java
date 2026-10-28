@@ -29,8 +29,9 @@ public class PmJudgment {
     @Column(name = "company_member_id", nullable = false)
     private UUID companyMemberId;
 
+    @Enumerated(EnumType.STRING)
     @Column(name = "scope_status", nullable = false, length = 30)
-    private String scopeStatus;
+    private ScopeStatus scopeStatus;
 
     @Column(name = "judgment_reason", columnDefinition = "text")
     private String judgmentReason;
