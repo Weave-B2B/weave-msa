@@ -13,7 +13,19 @@ import org.springframework.http.HttpStatus;
 @RequiredArgsConstructor
 public enum ScopeErrorCode implements ErrorCode {
 
-    ; // TODO: 오류 코드 추가
+    // 근거 (item_evidence)
+    EVIDENCE_NOT_FOUND(HttpStatus.NOT_FOUND, "SCOPE_EVIDENCE_NOT_FOUND", "근거를 찾을 수 없습니다.", false),
+    EVIDENCE_ITEM_MISMATCH(HttpStatus.BAD_REQUEST, "SCOPE_EVIDENCE_ITEM_MISMATCH", "다른 요청 항목의 근거는 선택할 수 없습니다.", false),
+    EVIDENCE_EXCLUDED(HttpStatus.CONFLICT, "SCOPE_EVIDENCE_EXCLUDED", "제외된 근거는 선택할 수 없습니다.", false),
+    EVIDENCE_ALREADY_EXCLUDED(HttpStatus.CONFLICT, "SCOPE_EVIDENCE_ALREADY_EXCLUDED", "이미 제외된 근거입니다.", false),
+    EVIDENCE_DUPLICATE(HttpStatus.CONFLICT, "SCOPE_EVIDENCE_DUPLICATE", "같은 문서 청크의 근거가 이미 있습니다.", false),
+
+    // 근거 검증 (A파트 문서 청크)
+    CHUNK_NOT_IN_BASELINE(HttpStatus.BAD_REQUEST, "SCOPE_CHUNK_NOT_IN_BASELINE", "현재 기준선에 포함된 문서의 청크가 아닙니다.", false),
+    QUOTE_NOT_IN_CHUNK(HttpStatus.BAD_REQUEST, "SCOPE_QUOTE_NOT_IN_CHUNK", "인용문이 문서 청크 본문에 없습니다.", false),
+
+    // 검토 버전 (B파트)
+    REVIEW_VERSION_FROZEN(HttpStatus.CONFLICT, "SCOPE_REVIEW_VERSION_FROZEN", "동결된 검토 버전은 수정할 수 없습니다.", false);
 
     private final HttpStatus status;
     private final String code;
