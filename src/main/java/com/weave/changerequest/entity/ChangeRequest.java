@@ -92,4 +92,29 @@ public class ChangeRequest {
 
         return changeRequest;
     }
+
+    /**
+     * 전달된 기본 정보만 수정한다.
+     * 담당자 배정 해제는 unassignAssignee로 명시한다.
+     */
+    public void updateBasicInformation(
+            String title,
+            String priority,
+            UUID assigneeMemberId,
+            boolean unassignAssignee
+    ) {
+        if (title != null) {
+            this.changeRequestTitle = title;
+        }
+
+        if (priority != null) {
+            this.priority = priority;
+        }
+
+        if (unassignAssignee) {
+            this.companyMemberId = null;
+        } else if (assigneeMemberId != null) {
+            this.companyMemberId = assigneeMemberId;
+        }
+    }
 }
