@@ -15,6 +15,7 @@ import lombok.NoArgsConstructor;
 @Entity
 // AI 근거: 같은 분석이 같은 청크를 두 번 연결하지 못함.
 // 수동 근거(ai_analysis_id NULL)는 이 제약에 걸리지 않아 중복을 서비스에서 확인한다 (C-07)
+// 조건부 UNIQUE(WHERE ai_analysis_id IS NULL AND excluded_at IS NULL)는 JPA로 표현할 수 없어 마이그레이션 도입 시 SQL로 추가
 @Table(name = "item_evidence", uniqueConstraints = @UniqueConstraint(
         name = "uk_item_evidence_item_chunk_analysis",
         columnNames = {"request_item_id", "document_chunk_id", "ai_analysis_id"}))
