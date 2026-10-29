@@ -13,7 +13,15 @@ import org.springframework.http.HttpStatus;
 @RequiredArgsConstructor
 public enum BillingErrorCode implements ErrorCode {
 
-    ; // TODO: 오류 코드 추가
+    EXECUTION_NOT_FOUND(HttpStatus.NOT_FOUND, "BILLING_EXECUTION_NOT_FOUND", "실행 정보를 찾을 수 없습니다.", false),
+    EXECUTION_NOT_ALLOWED(HttpStatus.CONFLICT, "BILLING_EXECUTION_NOT_ALLOWED", "작업 실행 조건이 충족되지 않았습니다.", false),
+    INVALID_STATUS_TRANSITION(HttpStatus.CONFLICT, "BILLING_INVALID_STATUS_TRANSITION", "허용되지 않는 상태 전이입니다.", false),
+    ACCEPTANCE_REQUIRED(HttpStatus.CONFLICT, "BILLING_ACCEPTANCE_REQUIRED", "고객 검수 완료가 필요합니다.", false),
+    CANDIDATE_NOT_FOUND(HttpStatus.NOT_FOUND, "BILLING_CANDIDATE_NOT_FOUND", "청구 후보를 찾을 수 없습니다.", false),
+    INVOICE_NOT_FOUND(HttpStatus.NOT_FOUND, "BILLING_INVOICE_NOT_FOUND", "청구서 초안을 찾을 수 없습니다.", false),
+    INVOICE_ALREADY_ISSUED(HttpStatus.CONFLICT, "BILLING_INVOICE_ALREADY_ISSUED", "이미 발행된 청구서는 수정할 수 없습니다.", false),
+    AMOUNT_EXCEEDED(HttpStatus.CONFLICT, "BILLING_AMOUNT_EXCEEDED", "누적 청구액이 최종 합의액을 초과합니다.", false),
+    DUPLICATE_ISSUE(HttpStatus.CONFLICT, "BILLING_DUPLICATE_ISSUE", "중복 발행 요청입니다.", false);
 
     private final HttpStatus status;
     private final String code;

@@ -51,4 +51,16 @@ public class InvoiceDraft {
     // 작성·처리자 (company_member) — ERD상 관계선 없이 ID만 보관
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
+    public static InvoiceDraft create(UUID projectId, String description, BigDecimal subtotal,
+            BigDecimal tax, BigDecimal total, LocalDate billingDate, LocalDate dueDate,
+            UUID actorId, OffsetDateTime now) {
+        InvoiceDraft d = new InvoiceDraft(); d.projectId = projectId; d.description = description;
+        d.draftSubtotal = subtotal; d.draftTaxAmount = tax; d.draftTotalAmount = total;
+        d.billingDate = billingDate; d.draftDueDate = dueDate; d.createdBy = actorId; d.createdAt = now; return d;
+    }
+    public void update(String description, BigDecimal subtotal, BigDecimal tax, BigDecimal total,
+            LocalDate billingDate, LocalDate dueDate) {
+        this.description = description; draftSubtotal = subtotal; draftTaxAmount = tax;
+        draftTotalAmount = total; this.billingDate = billingDate; draftDueDate = dueDate;
+    }
 }

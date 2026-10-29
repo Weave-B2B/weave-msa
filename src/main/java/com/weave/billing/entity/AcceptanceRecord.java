@@ -6,6 +6,7 @@ import java.util.UUID;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import com.weave.billing.domain.AcceptanceStatus;
 
 /**
  * acceptance_record — F파트 소유 (ERD v0.6)
@@ -26,7 +27,8 @@ public class AcceptanceRecord {
     private Execution execution;
 
     @Column(name = "acceptance_status", nullable = false, length = 30)
-    private String acceptanceStatus;
+    @Enumerated(EnumType.STRING)
+    private AcceptanceStatus acceptanceStatus;
 
     @Column(name = "acceptance_note", columnDefinition = "text")
     private String acceptanceNote;
@@ -37,4 +39,10 @@ public class AcceptanceRecord {
     // 작성·처리자 (company_member) — ERD상 관계선 없이 ID만 보관
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
+
+    public static AcceptanceRecord create(Execution execution, AcceptanceStatus status, String note,
+            OffsetDateTime confirmedAt, UUID actorId) {
+        AcceptanceRecord r = new AcceptanceRecord(); r.execution = execution; r.acceptanceStatus = status;
+        r.acceptanceNote = note; r.acceptanceConfirmedAt = confirmedAt; r.createdBy = actorId; return r;
+    }
 }

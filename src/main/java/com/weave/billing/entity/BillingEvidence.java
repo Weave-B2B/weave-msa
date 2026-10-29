@@ -27,4 +27,7 @@ public class BillingEvidence {
     // FK -> file_object (A파트 project) : 다른 파트는 ID로만 참조
     @Column(name = "file_object_id", nullable = false)
     private UUID fileObjectId;
+    public static BillingEvidence create(BillingRecord record, UUID fileId) {
+        BillingEvidence e = new BillingEvidence(); e.billingRecord = record; e.fileObjectId = fileId; return e;
+    }
 }

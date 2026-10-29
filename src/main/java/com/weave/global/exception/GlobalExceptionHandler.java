@@ -3,6 +3,7 @@ package com.weave.global.exception;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -22,7 +23,13 @@ public class GlobalExceptionHandler {
                 .findFirst()
                 .map(f -> f.getField() + ": " + f.getDefaultMessage())
                 .orElse(GlobalErrorCode.INVALID_INPUT.getMessage());
-        return ResponseEntity.badRequest().body(ErrorResponse.of(GlobalErrorCode.INVALID_INPUT, message));
+        return ResponseEntity.unprocessableEntity().body(ErrorResponse.of(GlobalErrorCode.INVALID_INPUT, message));
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ErrorResponse> handleUnreadable(HttpMessageNotReadableException e) {
+        return ResponseEntity.unprocessableEntity().body(ErrorResponse.of(GlobalErrorCode.INVALID_INPUT,
+                "요청 값의 형식 또는 Enum 값이 올바르지 않습니다."));
     }
 
     @ExceptionHandler(Exception.class)
