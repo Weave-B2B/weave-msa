@@ -15,6 +15,7 @@ public enum ScopeErrorCode implements ErrorCode {
 
     // 근거 (item_evidence)
     EVIDENCE_NOT_FOUND(HttpStatus.NOT_FOUND, "SCOPE_EVIDENCE_NOT_FOUND", "근거를 찾을 수 없습니다.", false),
+    EVIDENCE_IDS_DUPLICATED(HttpStatus.BAD_REQUEST, "SCOPE_EVIDENCE_IDS_DUPLICATED", "evidenceIds에 중복된 근거가 있습니다.", false),
     EVIDENCE_ITEM_MISMATCH(HttpStatus.BAD_REQUEST, "SCOPE_EVIDENCE_ITEM_MISMATCH", "다른 요청 항목의 근거는 선택할 수 없습니다.", false),
     EVIDENCE_EXCLUDED(HttpStatus.CONFLICT, "SCOPE_EVIDENCE_EXCLUDED", "제외된 근거는 선택할 수 없습니다.", false),
     EVIDENCE_ALREADY_EXCLUDED(HttpStatus.CONFLICT, "SCOPE_EVIDENCE_ALREADY_EXCLUDED", "이미 제외된 근거입니다.", false),

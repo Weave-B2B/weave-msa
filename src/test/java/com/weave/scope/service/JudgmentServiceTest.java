@@ -1,7 +1,6 @@
 package com.weave.scope.service;
 
 import com.weave.global.exception.BusinessException;
-import com.weave.global.exception.GlobalErrorCode;
 import com.weave.scope.dto.CreateJudgmentRequest;
 import com.weave.scope.dto.JudgmentResponse;
 import com.weave.scope.entity.ItemEvidence;
@@ -114,7 +113,7 @@ class JudgmentServiceTest {
         UUID evidenceId = UUID.randomUUID();
 
         assertError(new CreateJudgmentRequest(ScopeStatus.IN_SCOPE, null, List.of(evidenceId, evidenceId)),
-                GlobalErrorCode.INVALID_INPUT);
+                ScopeErrorCode.EVIDENCE_IDS_DUPLICATED);
     }
 
     @Test

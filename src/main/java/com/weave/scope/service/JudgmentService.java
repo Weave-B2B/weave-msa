@@ -1,7 +1,6 @@
 package com.weave.scope.service;
 
 import com.weave.global.exception.BusinessException;
-import com.weave.global.exception.GlobalErrorCode;
 import com.weave.scope.dto.CreateJudgmentRequest;
 import com.weave.scope.dto.JudgmentResponse;
 import com.weave.scope.entity.ItemEvidence;
@@ -47,7 +46,7 @@ public class JudgmentService {
 
         List<UUID> evidenceIds = request.evidenceIds() == null ? List.of() : request.evidenceIds();
         if (new HashSet<>(evidenceIds).size() != evidenceIds.size()) {
-            throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "evidenceIds에 중복된 근거가 있습니다.");
+            throw new BusinessException(ScopeErrorCode.EVIDENCE_IDS_DUPLICATED);
         }
 
         List<ItemEvidence> evidences = findSelectableEvidences(requestItemId, evidenceIds);
