@@ -13,7 +13,11 @@ import lombok.NoArgsConstructor;
  * item_evidence — C파트 소유 (ERD v0.6)
  */
 @Entity
-@Table(name = "item_evidence")
+// AI 근거: 같은 분석이 같은 청크를 두 번 연결하지 못함.
+// 수동 근거(ai_analysis_id NULL)는 이 제약에 걸리지 않아 중복을 서비스에서 확인한다 (C-07)
+@Table(name = "item_evidence", uniqueConstraints = @UniqueConstraint(
+        name = "uk_item_evidence_item_chunk_analysis",
+        columnNames = {"request_item_id", "document_chunk_id", "ai_analysis_id"}))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class ItemEvidence {

@@ -10,7 +10,9 @@ import lombok.NoArgsConstructor;
  * judgment_evidence — C파트 소유 (ERD v0.6)
  */
 @Entity
-@Table(name = "judgment_evidence")
+@Table(name = "judgment_evidence", uniqueConstraints = @UniqueConstraint(
+        name = "uk_judgment_evidence_judgment_evidence",
+        columnNames = {"pm_judgment_id", "item_evidence_id"}))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class JudgmentEvidence {
