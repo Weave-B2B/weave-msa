@@ -3,18 +3,15 @@ package com.weave.scope.repository;
 import com.weave.scope.entity.ItemEvidence;
 import com.weave.scope.entity.JudgmentEvidence;
 import com.weave.scope.entity.PmJudgment;
-import com.weave.scope.entity.enums.EvidenceOrigin;
 import com.weave.scope.entity.enums.ScopeStatus;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
-import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -74,14 +71,8 @@ class JudgmentPersistenceTest {
         assertThat(links).isEqualTo(1);
     }
 
-    // ItemEvidence 생성 메서드는 C-07에서 추가 예정이라 테스트에서는 필드를 직접 채운다
     private ItemEvidence evidence(UUID requestItemId) {
-        ItemEvidence evidence = BeanUtils.instantiateClass(ItemEvidence.class);
-        ReflectionTestUtils.setField(evidence, "requestItemId", requestItemId);
-        ReflectionTestUtils.setField(evidence, "documentChunkId", UUID.randomUUID());
-        ReflectionTestUtils.setField(evidence, "evidenceOrigin", EvidenceOrigin.MANUAL);
-        ReflectionTestUtils.setField(evidence, "locationVerified", false);
-        ReflectionTestUtils.setField(evidence, "createdAt", OffsetDateTime.now(ZoneOffset.UTC));
-        return evidence;
+        return ItemEvidence.createManual(requestItemId, UUID.randomUUID(), "인용문", null, false,
+                UUID.randomUUID(), OffsetDateTime.now(ZoneOffset.UTC));
     }
 }

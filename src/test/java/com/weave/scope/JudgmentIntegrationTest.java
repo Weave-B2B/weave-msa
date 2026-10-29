@@ -1,5 +1,7 @@
 package com.weave.scope;
 
+import com.weave.scope.entity.ItemEvidence;
+import com.weave.scope.repository.ItemEvidenceRepository;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -12,6 +14,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -40,6 +44,9 @@ class JudgmentIntegrationTest {
 
     @Autowired
     private EntityManager entityManager;
+
+    @Autowired
+    private ItemEvidenceRepository itemEvidenceRepository;
 
     private final UUID projectId = UUID.randomUUID();
     private final UUID requestItemId = UUID.randomUUID();
@@ -90,13 +97,8 @@ class JudgmentIntegrationTest {
         assertThat(links).isEqualTo(1);
     }
 
-    // ItemEvidence 생성 메서드는 C-07에서 추가 예정이라 SQL로 근거를 넣는다
     private UUID insertEvidence(UUID itemId) {
-        UUID evidenceId = UUID.randomUUID();
-        jdbcTemplate.update(
-                "insert into item_evidence (item_evidence_id, request_item_id, document_chunk_id, evidence_origin, location_verified, created_at)"
-                        + " values (?, ?, ?, 'MANUAL', false, now())",
-                evidenceId, itemId, UUID.randomUUID());
-        return evidenceId;
+        return itemEvidenceRepository.save(ItemEvidence.createManual(itemId, UUID.randomUUID(), "인용문", null, false,
+                actorId, OffsetDateTime.now(ZoneOffset.UTC))).getItemEvidenceId();
     }
 }
