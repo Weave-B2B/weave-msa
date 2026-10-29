@@ -39,4 +39,22 @@ public class PmJudgment {
 
     @Column(name = "judged_at", nullable = false)
     private OffsetDateTime judgedAt;
+
+    // append-only: 판단을 바꿀 때도 새 행을 만든다 (기존 행 수정 X)
+    public static PmJudgment create(
+            UUID requestItemId,
+            UUID companyMemberId,
+            ScopeStatus scopeStatus,
+            String judgmentReason,
+            OffsetDateTime judgedAt
+    ) {
+        PmJudgment judgment = new PmJudgment();
+        judgment.requestItemId = requestItemId;
+        judgment.companyMemberId = companyMemberId;
+        judgment.scopeStatus = scopeStatus;
+        judgment.judgmentReason = judgmentReason;
+        judgment.judgedAt = judgedAt;
+
+        return judgment;
+    }
 }

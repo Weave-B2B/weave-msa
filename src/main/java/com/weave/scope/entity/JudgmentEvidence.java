@@ -27,4 +27,12 @@ public class JudgmentEvidence {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "item_evidence_id", nullable = false)
     private ItemEvidence itemEvidence;
+
+    public static JudgmentEvidence create(PmJudgment pmJudgment, ItemEvidence itemEvidence) {
+        JudgmentEvidence judgmentEvidence = new JudgmentEvidence();
+        judgmentEvidence.pmJudgment = pmJudgment;
+        judgmentEvidence.itemEvidence = itemEvidence;
+
+        return judgmentEvidence;
+    }
 }
