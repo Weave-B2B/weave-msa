@@ -45,4 +45,14 @@ public class ActualEffort {
     // 작성·처리자 (company_member) — ERD상 관계선 없이 ID만 보관
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
+
+    public static ActualEffort create(Execution execution, UUID jobRoleId, BigDecimal md,
+            BigDecimal rate, String note, UUID actorId, OffsetDateTime now) {
+        ActualEffort e = new ActualEffort(); e.execution = execution; e.jobRoleId = jobRoleId;
+        e.actualMd = md; e.actualInternalRate = rate; e.effortNote = note;
+        e.createdBy = actorId; e.createdAt = now; return e;
+    }
+    public void update(BigDecimal md, BigDecimal rate, String note) {
+        actualMd = md; actualInternalRate = rate; effortNote = note;
+    }
 }

@@ -27,4 +27,7 @@ public class AcceptanceEvidence {
     // FK -> file_object (A파트 project) : 다른 파트는 ID로만 참조
     @Column(name = "file_object_id", nullable = false)
     private UUID fileObjectId;
+    public static AcceptanceEvidence create(AcceptanceRecord record, UUID fileId) {
+        AcceptanceEvidence e = new AcceptanceEvidence(); e.acceptanceRecord = record; e.fileObjectId = fileId; return e;
+    }
 }

@@ -12,7 +12,7 @@ import lombok.NoArgsConstructor;
  * ERD v0.6 신규 — 청구서 1개에 여러 청구 항목.
  */
 @Entity
-@Table(name = "invoice_item")
+@Table(name = "invoice_item", uniqueConstraints = @UniqueConstraint(name="uk_invoice_item_candidate", columnNames={"invoice_draft_id","billing_candidate_id"}))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class InvoiceItem {
@@ -32,4 +32,9 @@ public class InvoiceItem {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "billing_candidate_id", nullable = false)
     private BillingCandidate billingCandidate;
+    public static InvoiceItem create(InvoiceDraft draft, BillingCandidate candidate, BigDecimal amount) {
+        InvoiceItem i = new InvoiceItem(); i.invoiceDraft = draft; i.billingCandidate = candidate;
+        i.billedAmount = amount; return i;
+    }
+    public void updateAmount(BigDecimal amount) { billedAmount = amount; }
 }
