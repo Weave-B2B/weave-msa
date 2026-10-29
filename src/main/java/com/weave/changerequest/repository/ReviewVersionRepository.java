@@ -2,8 +2,27 @@ package com.weave.changerequest.repository;
 
 import com.weave.changerequest.entity.ReviewVersion;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
+import java.util.Optional;
 import java.util.UUID;
 
-public interface ReviewVersionRepository extends JpaRepository<ReviewVersion, UUID> {
+public interface ReviewVersionRepository
+        extends JpaRepository<ReviewVersion, UUID> {
+
+    @Query("""
+            select v
+            from ReviewVersion v
+            join v.changeRequest cr
+            where v.reviewVersionId = :reviewVersionId
+              and cr.changeRequestId = :changeRequestId
+              and cr.projectId = :projectId
+              and v.projectId = :projectId
+            """)
+    Optional<ReviewVersion> findForDetail(
+            @Param("projectId") UUID projectId,
+            @Param("changeRequestId") UUID changeRequestId,
+            @Param("reviewVersionId") UUID reviewVersionId
+    );
 }

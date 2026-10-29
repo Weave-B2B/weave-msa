@@ -12,7 +12,8 @@ import lombok.NoArgsConstructor;
  * proposal_version — E파트 소유 (ERD v0.6)
  */
 @Entity
-@Table(name = "proposal_version")
+@Table(name = "proposal_version", uniqueConstraints = @UniqueConstraint(
+        name = "uk_proposal_review_version_no", columnNames = {"review_version_id", "proposal_version_no"}))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class ProposalVersion {
@@ -50,4 +51,30 @@ public class ProposalVersion {
     // 작성·처리자 (company_member) — ERD상 관계선 없이 ID만 보관
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
+
+    public static ProposalVersion create(UUID reviewVersionId, int versionNo, String text,
+            BigDecimal amount, String currency, String contentHash, UUID createdBy, OffsetDateTime now) {
+        ProposalVersion proposal = new ProposalVersion();
+        proposal.reviewVersionId = reviewVersionId;
+        proposal.proposalVersionNo = versionNo;
+        proposal.proposalText = text;
+        proposal.proposedAmount = amount;
+        proposal.proposalCurrency = currency;
+        proposal.proposalContentHash = contentHash;
+        proposal.createdBy = createdBy;
+        proposal.createdAt = now;
+        return proposal;
+    }
+
+    public void updateDraft(String text, BigDecimal amount, String currency, String contentHash) {
+        if (frozenAt != null) throw new IllegalStateException("delivered proposal cannot be edited");
+        proposalText = text;
+        proposedAmount = amount;
+        proposalCurrency = currency;
+        proposalContentHash = contentHash;
+    }
+
+    public void freeze(OffsetDateTime now) {
+        if (frozenAt == null) frozenAt = now;
+    }
 }
