@@ -65,4 +65,27 @@ public class ItemEvidence {
 
     @Column(name = "exclusion_reason", columnDefinition = "text")
     private String exclusionReason;
+
+    // PM이 직접 추가한 근거 (C-07): 출처는 MANUAL, AI 분석과 연결되지 않음
+    public static ItemEvidence createManual(
+            UUID requestItemId,
+            UUID documentChunkId,
+            String quote,
+            ConflictType conflictType,
+            boolean locationVerified,
+            UUID createdBy,
+            OffsetDateTime createdAt
+    ) {
+        ItemEvidence evidence = new ItemEvidence();
+        evidence.requestItemId = requestItemId;
+        evidence.documentChunkId = documentChunkId;
+        evidence.quote = quote;
+        evidence.evidenceOrigin = EvidenceOrigin.MANUAL;
+        evidence.conflictType = conflictType;
+        evidence.locationVerified = locationVerified;
+        evidence.createdBy = createdBy;
+        evidence.createdAt = createdAt;
+
+        return evidence;
+    }
 }

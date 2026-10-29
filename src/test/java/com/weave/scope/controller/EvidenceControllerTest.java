@@ -1,0 +1,105 @@
+package com.weave.scope.controller;
+
+import com.weave.scope.dto.CreateEvidenceRequest;
+import com.weave.scope.dto.EvidenceResponse;
+import com.weave.scope.entity.enums.EvidenceOrigin;
+import com.weave.scope.service.EvidenceService;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.UUID;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@WebMvcTest(EvidenceController.class)
+class EvidenceControllerTest {
+
+    private static final UUID PROJECT_ID = UUID.randomUUID();
+    private static final UUID REQUEST_ITEM_ID = UUID.randomUUID();
+    private static final UUID ACTOR_ID = UUID.randomUUID();
+    private static final String URL = "/api/v1/projects/{projectId}/request-items/{requestItemId}/evidences";
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @MockitoBean
+    private EvidenceService evidenceService;
+
+    @Test
+    @DisplayName("근거를 추가하면 201과 근거를 돌려준다")
+    void createReturns201WithEvidence() throws Exception {
+        UUID evidenceId = UUID.randomUUID();
+        UUID chunkId = UUID.randomUUID();
+        when(evidenceService.create(eq(PROJECT_ID), eq(REQUEST_ITEM_ID), eq(ACTOR_ID), any(CreateEvidenceRequest.class)))
+                .thenReturn(new EvidenceResponse(evidenceId, REQUEST_ITEM_ID, chunkId, "리뷰·별점은 최초 범위 제외",
+                        EvidenceOrigin.MANUAL, null, false, ACTOR_ID, OffsetDateTime.now(ZoneOffset.UTC)));
+
+        mockMvc.perform(post(URL, PROJECT_ID, REQUEST_ITEM_ID)
+                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"documentChunkId": "%s", "quote": "리뷰·별점은 최초 범위 제외"}
+                                """.formatted(chunkId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.itemEvidenceId").value(evidenceId.toString()))
+                .andExpect(jsonPath("$.documentChunkId").value(chunkId.toString()))
+                .andExpect(jsonPath("$.evidenceOrigin").value("MANUAL"))
+                .andExpect(jsonPath("$.locationVerified").value(false))
+                .andExpect(jsonPath("$.createdBy").value(ACTOR_ID.toString()));
+    }
+
+    @Test
+    @DisplayName("행위자가 없으면 401")
+    void missingActorReturns401() throws Exception {
+        mockMvc.perform(post(URL, PROJECT_ID, REQUEST_ITEM_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"documentChunkId\": \"%s\", \"quote\": \"인용문\"}".formatted(UUID.randomUUID())))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("GLOBAL_UNAUTHORIZED"));
+
+        verify(evidenceService, never()).create(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("documentChunkId가 없으면 400")
+    void missingChunkIdReturns400() throws Exception {
+        assertInvalid("{\"quote\": \"인용문\"}");
+    }
+
+    @Test
+    @DisplayName("인용문이 없으면 400")
+    void missingQuoteReturns400() throws Exception {
+        assertInvalid("{\"documentChunkId\": \"%s\"}".formatted(UUID.randomUUID()));
+    }
+
+    @Test
+    @DisplayName("인용문이 공백만 있으면 400")
+    void blankQuoteReturns400() throws Exception {
+        assertInvalid("{\"documentChunkId\": \"%s\", \"quote\": \"   \"}".formatted(UUID.randomUUID()));
+    }
+
+    private void assertInvalid(String body) throws Exception {
+        mockMvc.perform(post(URL, PROJECT_ID, REQUEST_ITEM_ID)
+                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("GLOBAL_INVALID_INPUT"));
+
+        verify(evidenceService, never()).create(any(), any(), any(), any());
+    }
+}
