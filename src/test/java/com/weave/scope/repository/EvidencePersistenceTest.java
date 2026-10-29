@@ -51,9 +51,8 @@ class EvidencePersistenceTest {
     @DisplayName("제외된 근거만 있으면 중복이 아니다 (다시 추가 가능)")
     void excludedEvidenceIsNotDuplicate() {
         ItemEvidence evidence = itemEvidenceRepository.save(manual(requestItemId, chunkId));
+        evidence.exclude("제외 사유", UUID.randomUUID(), OffsetDateTime.now(ZoneOffset.UTC));
         entityManager.flush();
-        // 근거 제외(C-08)는 아직 없어 SQL로 제외 처리한다
-        jdbcTemplate.update("update item_evidence set excluded_at = now() where item_evidence_id = ?", evidence.getItemEvidenceId());
 
         assertThat(itemEvidenceRepository.existsByRequestItemIdAndDocumentChunkIdAndExcludedAtIsNull(requestItemId, chunkId))
                 .isFalse();

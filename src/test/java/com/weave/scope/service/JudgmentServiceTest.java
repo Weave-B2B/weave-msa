@@ -158,12 +158,14 @@ class JudgmentServiceTest {
         verify(judgmentEvidenceRepository, never()).saveAll(anyList());
     }
 
-    // DB 없이 만든 근거라 ID는 직접 채운다. 제외 처리(C-08)는 아직 없어 excludedAt도 직접 채운다
+    // DB 없이 만든 근거라 ID는 직접 채운다. excludedAt이 있으면 제외된 근거로 만든다
     private ItemEvidence evidence(UUID requestItemId, OffsetDateTime excludedAt) {
         ItemEvidence evidence = ItemEvidence.createManual(requestItemId, UUID.randomUUID(), "인용문", null, false,
                 ACTOR_ID, OffsetDateTime.now());
         ReflectionTestUtils.setField(evidence, "itemEvidenceId", UUID.randomUUID());
-        ReflectionTestUtils.setField(evidence, "excludedAt", excludedAt);
+        if (excludedAt != null) {
+            evidence.exclude("제외 사유", ACTOR_ID, excludedAt);
+        }
         return evidence;
     }
 }
