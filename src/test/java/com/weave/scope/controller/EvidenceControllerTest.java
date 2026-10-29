@@ -14,11 +14,13 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.UUID;
 
+import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -99,8 +101,29 @@ class EvidenceControllerTest {
         assertInvalid("{\"documentChunkId\": \"%s\", \"quote\": \"   \"}".formatted(UUID.randomUUID()));
     }
 
-    private void assertInvalid(String body) throws Exception {
-        mockMvc.perform(post(URL, PROJECT_ID, REQUEST_ITEM_ID)
+    @Test
+    @DisplayName("conflictType이 enum에 없는 값이면 400")
+    void invalidConflictTypeReturns400() throws Exception {
+        assertInvalid("{\"documentChunkId\": \"%s\", \"quote\": \"인용문\", \"conflictType\": \"WRONG\"}"
+                .formatted(UUID.randomUUID()))
+                .andExpect(jsonPath("$.message").value(startsWith("conflictType:")));
+    }
+
+    @Test
+    @DisplayName("documentChunkId가 UUID 형식이 아니면 400")
+    void invalidChunkIdFormatReturns400() throws Exception {
+        assertInvalid("{\"documentChunkId\": \"abc\", \"quote\": \"인용문\"}")
+                .andExpect(jsonPath("$.message").value(startsWith("documentChunkId:")));
+    }
+
+    @Test
+    @DisplayName("JSON이 깨져 있으면 400")
+    void malformedJsonReturns400() throws Exception {
+        assertInvalid("{\"documentChunkId\": ");
+    }
+
+    private ResultActions assertInvalid(String body) throws Exception {
+        ResultActions result = mockMvc.perform(post(URL, PROJECT_ID, REQUEST_ITEM_ID)
                         .requestAttr("authenticatedCompanyMemberId", ACTOR_ID)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
@@ -108,6 +131,7 @@ class EvidenceControllerTest {
                 .andExpect(jsonPath("$.code").value("GLOBAL_INVALID_INPUT"));
 
         verify(evidenceService, never()).create(any(), any(), any(), any());
+        return result;
     }
 
     @Test
@@ -188,6 +212,18 @@ class EvidenceControllerTest {
         mockMvc.perform(get(DETAIL_URL, PROJECT_ID, UUID.randomUUID()))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("GLOBAL_UNAUTHORIZED"));
+
+        verify(evidenceService, never()).findDetail(any(), any());
+    }
+
+    @Test
+    @DisplayName("경로의 근거 ID가 UUID 형식이 아니면 400")
+    void invalidEvidenceIdPathReturns400() throws Exception {
+        mockMvc.perform(get(DETAIL_URL, PROJECT_ID, "not-a-uuid")
+                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("GLOBAL_INVALID_INPUT"))
+                .andExpect(jsonPath("$.message").value(startsWith("evidenceId:")));
 
         verify(evidenceService, never()).findDetail(any(), any());
     }

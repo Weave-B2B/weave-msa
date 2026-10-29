@@ -11,6 +11,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.UUID;
 
+import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -59,6 +60,18 @@ class ScopeSummaryControllerTest {
         mockMvc.perform(get(URL, PROJECT_ID, CHANGE_REQUEST_ID))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("GLOBAL_UNAUTHORIZED"));
+
+        verify(scopeSummaryService, never()).summarize(any(), any());
+    }
+
+    @Test
+    @DisplayName("경로의 CR ID가 UUID 형식이 아니면 400")
+    void invalidChangeRequestIdPathReturns400() throws Exception {
+        mockMvc.perform(get(URL, PROJECT_ID, "not-a-uuid")
+                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("GLOBAL_INVALID_INPUT"))
+                .andExpect(jsonPath("$.message").value(startsWith("changeRequestId:")));
 
         verify(scopeSummaryService, never()).summarize(any(), any());
     }

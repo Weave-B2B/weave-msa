@@ -13,12 +13,14 @@ import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
+import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -95,13 +97,42 @@ class JudgmentControllerTest {
         assertInvalid("{\"scopeStatus\": \"IN_SCOPE\", \"evidenceIds\": [null]}");
     }
 
-    private void assertInvalid(String body) throws Exception {
-        mockMvc.perform(post(URL, PROJECT_ID, REQUEST_ITEM_ID)
+    @Test
+    @DisplayName("scopeStatus가 enum에 없는 값이면 400")
+    void invalidScopeStatusReturns400() throws Exception {
+        assertInvalid("{\"scopeStatus\": \"APPROVED_CHANGE\"}")
+                .andExpect(jsonPath("$.message").value(startsWith("scopeStatus:")));
+    }
+
+    @Test
+    @DisplayName("근거 ID가 UUID 형식이 아니면 400")
+    void invalidEvidenceIdFormatReturns400() throws Exception {
+        assertInvalid("{\"scopeStatus\": \"IN_SCOPE\", \"evidenceIds\": [\"abc\"]}")
+                .andExpect(jsonPath("$.message").value(startsWith("evidenceIds[0]:")));
+    }
+
+    private ResultActions assertInvalid(String body) throws Exception {
+        ResultActions result = mockMvc.perform(post(URL, PROJECT_ID, REQUEST_ITEM_ID)
                         .requestAttr("authenticatedCompanyMemberId", ACTOR_ID)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("GLOBAL_INVALID_INPUT"));
+
+        verify(judgmentService, never()).create(any(), any(), any(), any());
+        return result;
+    }
+
+    @Test
+    @DisplayName("경로의 요청 항목 ID가 UUID 형식이 아니면 400")
+    void invalidRequestItemIdPathReturns400() throws Exception {
+        mockMvc.perform(post(URL, PROJECT_ID, "not-a-uuid")
+                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"scopeStatus\": \"IN_SCOPE\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("GLOBAL_INVALID_INPUT"))
+                .andExpect(jsonPath("$.message").value(startsWith("requestItemId:")));
 
         verify(judgmentService, never()).create(any(), any(), any(), any());
     }
