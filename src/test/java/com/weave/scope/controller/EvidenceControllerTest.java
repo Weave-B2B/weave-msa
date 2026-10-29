@@ -1,7 +1,9 @@
 package com.weave.scope.controller;
 
 import com.weave.scope.dto.CreateEvidenceRequest;
+import com.weave.scope.dto.EvidenceExclusionResponse;
 import com.weave.scope.dto.EvidenceResponse;
+import com.weave.scope.dto.ExcludeEvidenceRequest;
 import com.weave.scope.entity.enums.EvidenceOrigin;
 import com.weave.scope.service.EvidenceService;
 import org.junit.jupiter.api.DisplayName;
@@ -21,6 +23,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -32,6 +35,7 @@ class EvidenceControllerTest {
     private static final UUID REQUEST_ITEM_ID = UUID.randomUUID();
     private static final UUID ACTOR_ID = UUID.randomUUID();
     private static final String URL = "/api/v1/projects/{projectId}/request-items/{requestItemId}/evidences";
+    private static final String EXCLUSION_URL = "/api/v1/projects/{projectId}/evidences/{evidenceId}/exclusion";
 
     @Autowired
     private MockMvc mockMvc;
@@ -101,5 +105,60 @@ class EvidenceControllerTest {
                 .andExpect(jsonPath("$.code").value("GLOBAL_INVALID_INPUT"));
 
         verify(evidenceService, never()).create(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("근거를 제외하면 200과 제외 기록을 돌려준다")
+    void excludeReturns200WithExclusion() throws Exception {
+        UUID evidenceId = UUID.randomUUID();
+        when(evidenceService.exclude(eq(PROJECT_ID), eq(evidenceId), eq(ACTOR_ID), any(ExcludeEvidenceRequest.class)))
+                .thenReturn(new EvidenceExclusionResponse(evidenceId, REQUEST_ITEM_ID, "현재 기준선과 맞지 않음",
+                        ACTOR_ID, OffsetDateTime.now(ZoneOffset.UTC)));
+
+        mockMvc.perform(patch(EXCLUSION_URL, PROJECT_ID, evidenceId)
+                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"exclusionReason\": \"현재 기준선과 맞지 않음\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.itemEvidenceId").value(evidenceId.toString()))
+                .andExpect(jsonPath("$.requestItemId").value(REQUEST_ITEM_ID.toString()))
+                .andExpect(jsonPath("$.exclusionReason").value("현재 기준선과 맞지 않음"))
+                .andExpect(jsonPath("$.excludedBy").value(ACTOR_ID.toString()))
+                .andExpect(jsonPath("$.excludedAt").isNotEmpty());
+    }
+
+    @Test
+    @DisplayName("행위자 없이 근거를 제외하면 401")
+    void excludeWithoutActorReturns401() throws Exception {
+        mockMvc.perform(patch(EXCLUSION_URL, PROJECT_ID, UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"exclusionReason\": \"사유\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("GLOBAL_UNAUTHORIZED"));
+
+        verify(evidenceService, never()).exclude(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("제외 사유가 없으면 400")
+    void excludeWithoutReasonReturns400() throws Exception {
+        assertInvalidExclusion("{}");
+    }
+
+    @Test
+    @DisplayName("제외 사유가 공백만 있으면 400")
+    void excludeWithBlankReasonReturns400() throws Exception {
+        assertInvalidExclusion("{\"exclusionReason\": \"   \"}");
+    }
+
+    private void assertInvalidExclusion(String body) throws Exception {
+        mockMvc.perform(patch(EXCLUSION_URL, PROJECT_ID, UUID.randomUUID())
+                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("GLOBAL_INVALID_INPUT"));
+
+        verify(evidenceService, never()).exclude(any(), any(), any(), any());
     }
 }

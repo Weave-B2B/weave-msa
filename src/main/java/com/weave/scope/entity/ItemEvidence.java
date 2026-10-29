@@ -1,7 +1,9 @@
 package com.weave.scope.entity;
 
+import com.weave.global.exception.BusinessException;
 import com.weave.scope.entity.enums.ConflictType;
 import com.weave.scope.entity.enums.EvidenceOrigin;
+import com.weave.scope.exception.ScopeErrorCode;
 import jakarta.persistence.*;
 import java.time.OffsetDateTime;
 import java.util.UUID;
@@ -92,5 +94,15 @@ public class ItemEvidence {
         evidence.createdAt = createdAt;
 
         return evidence;
+    }
+
+    // 근거 제외 (C-08): 행은 지우지 않고 사유·제외자·시각만 기록한다
+    public void exclude(String exclusionReason, UUID excludedBy, OffsetDateTime excludedAt) {
+        if (this.excludedAt != null) {
+            throw new BusinessException(ScopeErrorCode.EVIDENCE_ALREADY_EXCLUDED);
+        }
+        this.exclusionReason = exclusionReason;
+        this.excludedBy = excludedBy;
+        this.excludedAt = excludedAt;
     }
 }

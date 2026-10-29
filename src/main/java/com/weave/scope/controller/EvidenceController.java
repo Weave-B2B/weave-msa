@@ -3,7 +3,9 @@ package com.weave.scope.controller;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.scope.dto.CreateEvidenceRequest;
+import com.weave.scope.dto.EvidenceExclusionResponse;
 import com.weave.scope.dto.EvidenceResponse;
+import com.weave.scope.dto.ExcludeEvidenceRequest;
 import com.weave.scope.service.EvidenceService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -14,7 +16,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.UUID;
 
 /**
- * 근거 (item_evidence) — C-07
+ * 근거 (item_evidence) — C-07, C-08
  *
  * G의 회사·프로젝트 접근 권한 검증 완료 전에는 외부에 제공하지 않는다.
  */
@@ -50,6 +52,33 @@ public class EvidenceController {
         );
 
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    // C-08 근거 제외
+    @PatchMapping("/evidences/{evidenceId}/exclusion")
+    public ResponseEntity<EvidenceExclusionResponse> exclude(
+            @PathVariable("projectId") UUID projectId,
+
+            @PathVariable("evidenceId") UUID evidenceId,
+
+            @RequestAttribute(
+                    value = "authenticatedCompanyMemberId",
+                    required = false
+            )
+            UUID actorMemberId,
+
+            @Valid @RequestBody ExcludeEvidenceRequest request
+    ) {
+        requireActor(actorMemberId);
+
+        EvidenceExclusionResponse response = evidenceService.exclude(
+                projectId,
+                evidenceId,
+                actorMemberId,
+                request
+        );
+
+        return ResponseEntity.ok(response);
     }
 
     private void requireActor(UUID actorMemberId) {

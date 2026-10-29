@@ -2,7 +2,9 @@ package com.weave.scope.service;
 
 import com.weave.global.exception.BusinessException;
 import com.weave.scope.dto.CreateEvidenceRequest;
+import com.weave.scope.dto.EvidenceExclusionResponse;
 import com.weave.scope.dto.EvidenceResponse;
+import com.weave.scope.dto.ExcludeEvidenceRequest;
 import com.weave.scope.entity.ItemEvidence;
 import com.weave.scope.entity.enums.ConflictType;
 import com.weave.scope.entity.enums.EvidenceOrigin;
@@ -18,6 +20,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -102,5 +107,65 @@ class EvidenceServiceTest {
 
         // 중복이면 저장하지 않는다
         verify(itemEvidenceRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("근거를 제외하면 사유·제외자·시각을 기록한다")
+    void excludeRecordsReasonActorAndTime() {
+        ItemEvidence evidence = storedEvidence();
+        when(itemEvidenceRepository.findById(evidence.getItemEvidenceId())).thenReturn(Optional.of(evidence));
+
+        EvidenceExclusionResponse response = evidenceService.exclude(PROJECT_ID, evidence.getItemEvidenceId(), ACTOR_ID,
+                new ExcludeEvidenceRequest("현재 기준선과 맞지 않음"));
+
+        assertThat(evidence.getExcludedAt()).isNotNull();
+        assertThat(evidence.getExcludedBy()).isEqualTo(ACTOR_ID);
+        assertThat(evidence.getExclusionReason()).isEqualTo("현재 기준선과 맞지 않음");
+
+        assertThat(response.itemEvidenceId()).isEqualTo(evidence.getItemEvidenceId());
+        assertThat(response.requestItemId()).isEqualTo(REQUEST_ITEM_ID);
+        assertThat(response.excludedBy()).isEqualTo(ACTOR_ID);
+        assertThat(response.excludedAt()).isEqualTo(evidence.getExcludedAt());
+    }
+
+    @Test
+    @DisplayName("없는 근거를 제외하면 404")
+    void excludeMissingEvidenceReturns404() {
+        UUID evidenceId = UUID.randomUUID();
+        when(itemEvidenceRepository.findById(evidenceId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> evidenceService.exclude(PROJECT_ID, evidenceId, ACTOR_ID,
+                new ExcludeEvidenceRequest("사유")))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ScopeErrorCode.EVIDENCE_NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("이미 제외된 근거를 다시 제외하면 409이고 처음 기록은 바뀌지 않는다")
+    void excludeTwiceReturns409() {
+        ItemEvidence evidence = storedEvidence();
+        OffsetDateTime firstExcludedAt = OffsetDateTime.now(ZoneOffset.UTC).minusDays(1);
+        UUID firstActor = UUID.randomUUID();
+        evidence.exclude("처음 사유", firstActor, firstExcludedAt);
+        when(itemEvidenceRepository.findById(evidence.getItemEvidenceId())).thenReturn(Optional.of(evidence));
+
+        assertThatThrownBy(() -> evidenceService.exclude(PROJECT_ID, evidence.getItemEvidenceId(), ACTOR_ID,
+                new ExcludeEvidenceRequest("두 번째 사유")))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ScopeErrorCode.EVIDENCE_ALREADY_EXCLUDED);
+
+        assertThat(evidence.getExclusionReason()).isEqualTo("처음 사유");
+        assertThat(evidence.getExcludedBy()).isEqualTo(firstActor);
+        assertThat(evidence.getExcludedAt()).isEqualTo(firstExcludedAt);
+    }
+
+    // DB 없이 만든 근거라 ID는 직접 채운다
+    private ItemEvidence storedEvidence() {
+        ItemEvidence evidence = ItemEvidence.createManual(REQUEST_ITEM_ID, CHUNK_ID, "인용문", null, false,
+                UUID.randomUUID(), OffsetDateTime.now(ZoneOffset.UTC));
+        ReflectionTestUtils.setField(evidence, "itemEvidenceId", UUID.randomUUID());
+        return evidence;
     }
 }
