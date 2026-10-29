@@ -1,6 +1,7 @@
 package com.weave.scope.controller;
 
 import com.weave.scope.dto.CreateEvidenceRequest;
+import com.weave.scope.dto.EvidenceDetailResponse;
 import com.weave.scope.dto.EvidenceExclusionResponse;
 import com.weave.scope.dto.EvidenceResponse;
 import com.weave.scope.dto.ExcludeEvidenceRequest;
@@ -23,6 +24,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -36,6 +38,7 @@ class EvidenceControllerTest {
     private static final UUID ACTOR_ID = UUID.randomUUID();
     private static final String URL = "/api/v1/projects/{projectId}/request-items/{requestItemId}/evidences";
     private static final String EXCLUSION_URL = "/api/v1/projects/{projectId}/evidences/{evidenceId}/exclusion";
+    private static final String DETAIL_URL = "/api/v1/projects/{projectId}/evidences/{evidenceId}";
 
     @Autowired
     private MockMvc mockMvc;
@@ -160,5 +163,32 @@ class EvidenceControllerTest {
                 .andExpect(jsonPath("$.code").value("GLOBAL_INVALID_INPUT"));
 
         verify(evidenceService, never()).exclude(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("근거 상세를 조회하면 200과 근거를 돌려준다 (인용 위치는 A 연동 전이라 null)")
+    void findDetailReturns200() throws Exception {
+        UUID evidenceId = UUID.randomUUID();
+        when(evidenceService.findDetail(PROJECT_ID, evidenceId)).thenReturn(new EvidenceDetailResponse(
+                evidenceId, REQUEST_ITEM_ID, "인용문", EvidenceOrigin.MANUAL, null, null, false,
+                ACTOR_ID, OffsetDateTime.now(ZoneOffset.UTC), false, null, null, null, null));
+
+        mockMvc.perform(get(DETAIL_URL, PROJECT_ID, evidenceId)
+                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.itemEvidenceId").value(evidenceId.toString()))
+                .andExpect(jsonPath("$.evidenceOrigin").value("MANUAL"))
+                .andExpect(jsonPath("$.excluded").value(false))
+                .andExpect(jsonPath("$.source").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("행위자 없이 근거 상세를 조회하면 401")
+    void findDetailWithoutActorReturns401() throws Exception {
+        mockMvc.perform(get(DETAIL_URL, PROJECT_ID, UUID.randomUUID()))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("GLOBAL_UNAUTHORIZED"));
+
+        verify(evidenceService, never()).findDetail(any(), any());
     }
 }

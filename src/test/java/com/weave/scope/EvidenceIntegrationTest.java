@@ -17,13 +17,14 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * C-07·C-08 통합 테스트: 앱 전체 + 로컬 Postgres로 HTTP 요청부터 DB 저장까지 확인한다.
+ * C-05·C-07·C-08 통합 테스트: 앱 전체 + 로컬 Postgres로 HTTP 요청부터 DB 저장까지 확인한다.
  * 경우별 검증은 단위 테스트가 맡고, 여기서는 대표 흐름만 본다.
  * WEAVE_DB_TEST=true 일 때만 실행. 테스트 데이터는 롤백된다.
  */
@@ -124,6 +125,34 @@ class EvidenceIntegrationTest {
                 Integer.class, requestItemId, chunkId);
         assertThat(total).isEqualTo(2);
         assertThat(active).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("근거를 추가하고 제외한 뒤 상세를 조회하면 근거와 제외 정보가 나온다")
+    void detailShowsEvidenceAndExclusion() throws Exception {
+        UUID evidenceId = createdEvidenceId(chunkId);
+        excludeEvidence(evidenceId).andExpect(status().isOk());
+        entityManager.flush();
+        entityManager.clear();
+
+        mockMvc.perform(get("/api/v1/projects/{projectId}/evidences/{evidenceId}", projectId, evidenceId)
+                        .requestAttr("authenticatedCompanyMemberId", actorId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.itemEvidenceId").value(evidenceId.toString()))
+                .andExpect(jsonPath("$.requestItemId").value(requestItemId.toString()))
+                .andExpect(jsonPath("$.quote").value("리뷰·별점·사진 첨부는 최초 범위 제외"))
+                .andExpect(jsonPath("$.excluded").value(true))
+                .andExpect(jsonPath("$.excludedBy").value(actorId.toString()))
+                .andExpect(jsonPath("$.exclusionReason").value("현재 기준선과 맞지 않음"));
+    }
+
+    @Test
+    @DisplayName("없는 근거의 상세를 조회하면 404")
+    void detailOfMissingEvidenceReturns404() throws Exception {
+        mockMvc.perform(get("/api/v1/projects/{projectId}/evidences/{evidenceId}", projectId, UUID.randomUUID())
+                        .requestAttr("authenticatedCompanyMemberId", actorId))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("SCOPE_EVIDENCE_NOT_FOUND"));
     }
 
     private UUID createdEvidenceId(UUID documentChunkId) throws Exception {

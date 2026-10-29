@@ -2,6 +2,7 @@ package com.weave.scope.service;
 
 import com.weave.global.exception.BusinessException;
 import com.weave.scope.dto.CreateEvidenceRequest;
+import com.weave.scope.dto.EvidenceDetailResponse;
 import com.weave.scope.dto.EvidenceExclusionResponse;
 import com.weave.scope.dto.EvidenceResponse;
 import com.weave.scope.dto.ExcludeEvidenceRequest;
@@ -159,6 +160,52 @@ class EvidenceServiceTest {
         assertThat(evidence.getExclusionReason()).isEqualTo("처음 사유");
         assertThat(evidence.getExcludedBy()).isEqualTo(firstActor);
         assertThat(evidence.getExcludedAt()).isEqualTo(firstExcludedAt);
+    }
+
+    @Test
+    @DisplayName("근거 상세를 조회하면 근거 정보를 돌려주고, A 연동 전이라 인용 위치는 null이다")
+    void findDetailReturnsEvidenceWithoutSource() {
+        ItemEvidence evidence = storedEvidence();
+        when(itemEvidenceRepository.findById(evidence.getItemEvidenceId())).thenReturn(Optional.of(evidence));
+
+        EvidenceDetailResponse response = evidenceService.findDetail(PROJECT_ID, evidence.getItemEvidenceId());
+
+        assertThat(response.itemEvidenceId()).isEqualTo(evidence.getItemEvidenceId());
+        assertThat(response.requestItemId()).isEqualTo(REQUEST_ITEM_ID);
+        assertThat(response.quote()).isEqualTo("인용문");
+        assertThat(response.evidenceOrigin()).isEqualTo(EvidenceOrigin.MANUAL);
+        assertThat(response.aiAnalysisId()).isNull();
+        assertThat(response.excluded()).isFalse();
+        assertThat(response.excludedAt()).isNull();
+        assertThat(response.source()).isNull();
+    }
+
+    @Test
+    @DisplayName("제외된 근거도 조회되고 제외 정보가 함께 나온다")
+    void findDetailIncludesExclusion() {
+        ItemEvidence evidence = storedEvidence();
+        OffsetDateTime excludedAt = OffsetDateTime.now(ZoneOffset.UTC);
+        evidence.exclude("기준선과 맞지 않음", ACTOR_ID, excludedAt);
+        when(itemEvidenceRepository.findById(evidence.getItemEvidenceId())).thenReturn(Optional.of(evidence));
+
+        EvidenceDetailResponse response = evidenceService.findDetail(PROJECT_ID, evidence.getItemEvidenceId());
+
+        assertThat(response.excluded()).isTrue();
+        assertThat(response.excludedAt()).isEqualTo(excludedAt);
+        assertThat(response.excludedBy()).isEqualTo(ACTOR_ID);
+        assertThat(response.exclusionReason()).isEqualTo("기준선과 맞지 않음");
+    }
+
+    @Test
+    @DisplayName("없는 근거를 조회하면 404")
+    void findDetailMissingEvidenceReturns404() {
+        UUID evidenceId = UUID.randomUUID();
+        when(itemEvidenceRepository.findById(evidenceId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> evidenceService.findDetail(PROJECT_ID, evidenceId))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ScopeErrorCode.EVIDENCE_NOT_FOUND);
     }
 
     // DB 없이 만든 근거라 ID는 직접 채운다
