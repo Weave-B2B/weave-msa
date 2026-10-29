@@ -66,7 +66,6 @@ class JudgmentServiceTest {
     }
 
     @Test
-
     @DisplayName("근거 없이 판단을 저장한다")
     void createWithoutEvidence() {
         CreateJudgmentRequest request = new CreateJudgmentRequest(ScopeStatus.UNCLEAR, "고객 확인 필요", null);
@@ -107,7 +106,6 @@ class JudgmentServiceTest {
     }
 
     @Test
-
     @DisplayName("같은 근거를 두 번 보내면 400")
     void duplicateEvidenceIdsReturns400() {
         UUID evidenceId = UUID.randomUUID();
@@ -117,7 +115,6 @@ class JudgmentServiceTest {
     }
 
     @Test
-
     @DisplayName("없는 근거가 있으면 404")
     void missingEvidenceReturns404() {
         ItemEvidence found = evidence(REQUEST_ITEM_ID, null);
@@ -129,7 +126,6 @@ class JudgmentServiceTest {
     }
 
     @Test
-
     @DisplayName("다른 요청 항목의 근거가 있으면 400")
     void evidenceOfOtherItemReturns400() {
         ItemEvidence other = evidence(UUID.randomUUID(), null);
@@ -141,7 +137,6 @@ class JudgmentServiceTest {
     }
 
     @Test
-
     @DisplayName("제외된 근거가 있으면 409")
     void excludedEvidenceReturns409() {
         ItemEvidence excluded = evidence(REQUEST_ITEM_ID, OffsetDateTime.now());

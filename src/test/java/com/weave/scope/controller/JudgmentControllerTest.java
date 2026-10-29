@@ -41,7 +41,6 @@ class JudgmentControllerTest {
     private JudgmentService judgmentService;
 
     @Test
-
     @DisplayName("판단을 확정하면 201과 판단을 돌려준다")
     void createReturns201WithJudgment() throws Exception {
         UUID judgmentId = UUID.randomUUID();
@@ -64,7 +63,6 @@ class JudgmentControllerTest {
     }
 
     @Test
-
     @DisplayName("행위자가 없으면 401")
     void missingActorReturns401() throws Exception {
         mockMvc.perform(post(URL, PROJECT_ID, REQUEST_ITEM_ID)
@@ -77,21 +75,18 @@ class JudgmentControllerTest {
     }
 
     @Test
-
     @DisplayName("scopeStatus가 없으면 400")
     void missingScopeStatusReturns400() throws Exception {
         assertInvalid("{\"judgmentReason\": \"사유\"}");
     }
 
     @Test
-
     @DisplayName("판단 사유가 공백만 있으면 400")
     void blankReasonReturns400() throws Exception {
         assertInvalid("{\"scopeStatus\": \"IN_SCOPE\", \"judgmentReason\": \"   \"}");
     }
 
     @Test
-
     @DisplayName("근거 ID에 null이 있으면 400")
     void nullEvidenceIdReturns400() throws Exception {
         assertInvalid("{\"scopeStatus\": \"IN_SCOPE\", \"evidenceIds\": [null]}");

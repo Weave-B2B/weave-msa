@@ -44,7 +44,6 @@ class JudgmentPersistenceTest {
     private JdbcTemplate jdbcTemplate;
 
     @Test
-
     @DisplayName("판단과 판단-근거 연결을 저장한다")
     void savesJudgmentAndEvidenceLink() {
         UUID requestItemId = UUID.randomUUID();
