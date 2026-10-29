@@ -2,6 +2,7 @@ package com.weave.scope.service;
 
 import com.weave.global.exception.BusinessException;
 import com.weave.scope.dto.CreateJudgmentRequest;
+import com.weave.scope.dto.JudgmentHistoryResponse;
 import com.weave.scope.dto.JudgmentResponse;
 import com.weave.scope.entity.ItemEvidence;
 import com.weave.scope.entity.JudgmentEvidence;
@@ -33,6 +34,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.anyCollection;
 
 @ExtendWith(MockitoExtension.class)
 class JudgmentServiceTest {
@@ -167,5 +169,79 @@ class JudgmentServiceTest {
             evidence.exclude("제외 사유", ACTOR_ID, excludedAt);
         }
         return evidence;
+    }
+
+    @Test
+    @DisplayName("판단이 없으면 빈 이력을 돌려주고 근거는 조회하지 않는다")
+    void historyIsEmptyWithoutJudgments() {
+        when(pmJudgmentRepository.findByRequestItemIdOrderByJudgedAtDescPmJudgmentIdDesc(REQUEST_ITEM_ID)).thenReturn(List.of());
+
+        JudgmentHistoryResponse response = judgmentService.findHistory(PROJECT_ID, REQUEST_ITEM_ID);
+
+        assertThat(response.requestItemId()).isEqualTo(REQUEST_ITEM_ID);
+        assertThat(response.judgments()).isEmpty();
+        verify(judgmentEvidenceRepository, never()).findAllWithEvidenceByPmJudgmentIds(anyCollection());
+    }
+
+    @Test
+    @DisplayName("이력은 최신순이고 판단 번호는 가장 오래된 판단이 1이다")
+    void historyNumbersVersionsFromOldest() {
+        OffsetDateTime now = OffsetDateTime.now();
+        PmJudgment latest = judgment(ScopeStatus.OUT_OF_SCOPE, now);
+        PmJudgment middle = judgment(ScopeStatus.UNCLEAR, now.minusDays(1));
+        PmJudgment oldest = judgment(ScopeStatus.IN_SCOPE, now.minusDays(2));
+        when(pmJudgmentRepository.findByRequestItemIdOrderByJudgedAtDescPmJudgmentIdDesc(REQUEST_ITEM_ID))
+                .thenReturn(List.of(latest, middle, oldest));
+        when(judgmentEvidenceRepository.findAllWithEvidenceByPmJudgmentIds(anyCollection())).thenReturn(List.of());
+
+        JudgmentHistoryResponse response = judgmentService.findHistory(PROJECT_ID, REQUEST_ITEM_ID);
+
+        assertThat(response.judgments()).extracting(JudgmentHistoryResponse.Judgment::pmJudgmentId)
+                .containsExactly(latest.getPmJudgmentId(), middle.getPmJudgmentId(), oldest.getPmJudgmentId());
+        assertThat(response.judgments()).extracting(JudgmentHistoryResponse.Judgment::version)
+                .containsExactly(3, 2, 1);
+        assertThat(response.judgments().get(0).judgedBy()).isEqualTo(ACTOR_ID);
+        assertThat(response.judgments()).allSatisfy(j -> assertThat(j.evidences()).isEmpty());
+    }
+
+    @Test
+    @DisplayName("판단마다 당시 선택한 근거를 붙이고, 이후 제외된 근거는 excluded로 표시한다")
+    void historyAttachesEvidencesPerJudgment() {
+        OffsetDateTime now = OffsetDateTime.now();
+        PmJudgment latest = judgment(ScopeStatus.OUT_OF_SCOPE, now);
+        PmJudgment older = judgment(ScopeStatus.UNCLEAR, now.minusDays(1));
+        ItemEvidence active = evidence(REQUEST_ITEM_ID, null);
+        ItemEvidence excludedLater = evidence(REQUEST_ITEM_ID, now);
+        when(pmJudgmentRepository.findByRequestItemIdOrderByJudgedAtDescPmJudgmentIdDesc(REQUEST_ITEM_ID))
+                .thenReturn(List.of(latest, older));
+        when(judgmentEvidenceRepository.findAllWithEvidenceByPmJudgmentIds(anyCollection())).thenReturn(List.of(
+                JudgmentEvidence.create(latest, active),
+                JudgmentEvidence.create(older, excludedLater),
+                JudgmentEvidence.create(older, active)));
+
+        JudgmentHistoryResponse response = judgmentService.findHistory(PROJECT_ID, REQUEST_ITEM_ID);
+
+        JudgmentHistoryResponse.Judgment first = response.judgments().get(0);
+        JudgmentHistoryResponse.Judgment second = response.judgments().get(1);
+        assertThat(first.evidences()).extracting(JudgmentHistoryResponse.Evidence::itemEvidenceId)
+                .containsExactly(active.getItemEvidenceId());
+        assertThat(second.evidences()).extracting(JudgmentHistoryResponse.Evidence::itemEvidenceId)
+                .containsExactly(excludedLater.getItemEvidenceId(), active.getItemEvidenceId());
+        assertThat(second.evidences()).extracting(JudgmentHistoryResponse.Evidence::excluded)
+                .containsExactly(true, false);
+        // 제외된 근거는 누가·언제·왜 뺐는지 함께, 제외 안 된 근거는 null
+        assertThat(second.evidences().get(0).excludedAt()).isEqualTo(excludedLater.getExcludedAt());
+        assertThat(second.evidences().get(0).excludedBy()).isEqualTo(ACTOR_ID);
+        assertThat(second.evidences().get(0).exclusionReason()).isEqualTo("제외 사유");
+        assertThat(second.evidences().get(1).excludedAt()).isNull();
+        assertThat(second.evidences().get(1).excludedBy()).isNull();
+        assertThat(second.evidences().get(1).exclusionReason()).isNull();
+    }
+
+    // DB 없이 만든 판단이라 ID는 직접 채운다
+    private PmJudgment judgment(ScopeStatus status, OffsetDateTime judgedAt) {
+        PmJudgment judgment = PmJudgment.create(REQUEST_ITEM_ID, ACTOR_ID, status, "사유", judgedAt);
+        ReflectionTestUtils.setField(judgment, "pmJudgmentId", UUID.randomUUID());
+        return judgment;
     }
 }

@@ -12,7 +12,9 @@ import lombok.NoArgsConstructor;
  * pm_judgment — C파트 소유 (ERD v0.6)
  */
 @Entity
-@Table(name = "pm_judgment")
+// 판단 이력 조회(C-10): 요청 항목별 최신순
+@Table(name = "pm_judgment", indexes = @Index(
+        name = "idx_pm_judgment_item_judged_at", columnList = "request_item_id, judged_at"))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class PmJudgment {

@@ -1,7 +1,9 @@
 package com.weave.scope.controller;
 
 import com.weave.scope.dto.CreateJudgmentRequest;
+import com.weave.scope.dto.JudgmentHistoryResponse;
 import com.weave.scope.dto.JudgmentResponse;
+import com.weave.scope.entity.enums.EvidenceOrigin;
 import com.weave.scope.entity.enums.ScopeStatus;
 import com.weave.scope.service.JudgmentService;
 import org.junit.jupiter.api.DisplayName;
@@ -22,6 +24,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -101,5 +104,42 @@ class JudgmentControllerTest {
                 .andExpect(jsonPath("$.code").value("GLOBAL_INVALID_INPUT"));
 
         verify(judgmentService, never()).create(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("판단 이력을 조회하면 200과 이력을 돌려준다")
+    void findHistoryReturns200WithJudgments() throws Exception {
+        UUID judgmentId = UUID.randomUUID();
+        UUID evidenceId = UUID.randomUUID();
+        when(judgmentService.findHistory(PROJECT_ID, REQUEST_ITEM_ID)).thenReturn(new JudgmentHistoryResponse(
+                REQUEST_ITEM_ID,
+                List.of(new JudgmentHistoryResponse.Judgment(judgmentId, 2, ScopeStatus.OUT_OF_SCOPE, "제외 조항",
+                        ACTOR_ID, OffsetDateTime.now(ZoneOffset.UTC),
+                        List.of(new JudgmentHistoryResponse.Evidence(evidenceId, UUID.randomUUID(), "인용문",
+                                EvidenceOrigin.MANUAL, true, OffsetDateTime.now(ZoneOffset.UTC), ACTOR_ID, "기준선과 맞지 않음"))))));
+
+        mockMvc.perform(get(URL, PROJECT_ID, REQUEST_ITEM_ID)
+                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.requestItemId").value(REQUEST_ITEM_ID.toString()))
+                .andExpect(jsonPath("$.judgments[0].pmJudgmentId").value(judgmentId.toString()))
+                .andExpect(jsonPath("$.judgments[0].version").value(2))
+                .andExpect(jsonPath("$.judgments[0].judgedBy").value(ACTOR_ID.toString()))
+                .andExpect(jsonPath("$.judgments[0].evidences[0].itemEvidenceId").value(evidenceId.toString()))
+                .andExpect(jsonPath("$.judgments[0].evidences[0].evidenceOrigin").value("MANUAL"))
+                .andExpect(jsonPath("$.judgments[0].evidences[0].excluded").value(true))
+                .andExpect(jsonPath("$.judgments[0].evidences[0].excludedAt").isNotEmpty())
+                .andExpect(jsonPath("$.judgments[0].evidences[0].excludedBy").value(ACTOR_ID.toString()))
+                .andExpect(jsonPath("$.judgments[0].evidences[0].exclusionReason").value("기준선과 맞지 않음"));
+    }
+
+    @Test
+    @DisplayName("행위자 없이 이력을 조회하면 401")
+    void findHistoryWithoutActorReturns401() throws Exception {
+        mockMvc.perform(get(URL, PROJECT_ID, REQUEST_ITEM_ID))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("GLOBAL_UNAUTHORIZED"));
+
+        verify(judgmentService, never()).findHistory(any(), any());
     }
 }

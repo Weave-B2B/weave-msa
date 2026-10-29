@@ -19,12 +19,14 @@ import java.time.ZoneOffset;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * C-09 통합 테스트: 앱 전체 + 로컬 Postgres로 HTTP 요청부터 DB 저장까지 확인한다.
+ * C-09·C-10 통합 테스트: 앱 전체 + 로컬 Postgres로 HTTP 요청부터 DB 저장까지 확인한다.
  * 경우별 검증(400·404·409)은 단위 테스트가 맡고, 여기서는 대표 흐름만 본다.
  * WEAVE_DB_TEST=true 일 때만 실행. 테스트 데이터는 롤백된다.
  */
@@ -95,6 +97,57 @@ class JudgmentIntegrationTest {
                         + " where pj.request_item_id = ? and je.item_evidence_id = ?",
                 Integer.class, requestItemId, evidenceId);
         assertThat(links).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("판단을 두 번 하고 근거를 제외하면, 이력 조회에서 최신순·판단 번호·제외 표시가 맞게 나온다")
+    void historyShowsJudgmentsWithVersionsAndExcludedEvidence() throws Exception {
+        UUID evidenceId = insertEvidence(requestItemId);
+        judge("UNCLEAR", "고객 확인 필요", evidenceId);
+        judge("OUT_OF_SCOPE", "기능명세 F-11 제외", null);
+        mockMvc.perform(patch("/api/v1/projects/{projectId}/evidences/{evidenceId}/exclusion", projectId, evidenceId)
+                        .requestAttr("authenticatedCompanyMemberId", actorId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"exclusionReason\": \"기준선과 맞지 않음\"}"))
+                .andExpect(status().isOk());
+        entityManager.flush();
+        entityManager.clear();
+
+        mockMvc.perform(get(URL, projectId, requestItemId)
+                        .requestAttr("authenticatedCompanyMemberId", actorId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.judgments.length()").value(2))
+                .andExpect(jsonPath("$.judgments[0].scopeStatus").value("OUT_OF_SCOPE"))
+                .andExpect(jsonPath("$.judgments[0].version").value(2))
+                .andExpect(jsonPath("$.judgments[0].evidences").isEmpty())
+                .andExpect(jsonPath("$.judgments[1].scopeStatus").value("UNCLEAR"))
+                .andExpect(jsonPath("$.judgments[1].version").value(1))
+                .andExpect(jsonPath("$.judgments[1].evidences[0].itemEvidenceId").value(evidenceId.toString()))
+                .andExpect(jsonPath("$.judgments[1].evidences[0].excluded").value(true))
+                .andExpect(jsonPath("$.judgments[1].evidences[0].excludedAt").isNotEmpty())
+                .andExpect(jsonPath("$.judgments[1].evidences[0].excludedBy").value(actorId.toString()))
+                .andExpect(jsonPath("$.judgments[1].evidences[0].exclusionReason").value("기준선과 맞지 않음"));
+    }
+
+    @Test
+    @DisplayName("판단이 없는 요청 항목의 이력은 빈 목록이다 (404 아님)")
+    void historyIsEmptyWithoutJudgments() throws Exception {
+        mockMvc.perform(get(URL, projectId, UUID.randomUUID())
+                        .requestAttr("authenticatedCompanyMemberId", actorId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.judgments").isEmpty());
+    }
+
+    // 요청을 차례로 보내므로 판단 시각이 서로 다르다 (judged_at은 마이크로초 단위)
+    private void judge(String scopeStatus, String reason, UUID evidenceId) throws Exception {
+        String evidenceIds = evidenceId == null ? "[]" : "[\"" + evidenceId + "\"]";
+        mockMvc.perform(post(URL, projectId, requestItemId)
+                        .requestAttr("authenticatedCompanyMemberId", actorId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"scopeStatus\": \"%s\", \"judgmentReason\": \"%s\", \"evidenceIds\": %s}"
+                                .formatted(scopeStatus, reason, evidenceIds)))
+                .andExpect(status().isCreated());
+        entityManager.flush();
     }
 
     private UUID insertEvidence(UUID itemId) {
