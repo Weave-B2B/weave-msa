@@ -16,6 +16,8 @@ public enum GlobalErrorCode implements ErrorCode {
     UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "GLOBAL_UNAUTHORIZED", "인증이 필요합니다.", false),
     FORBIDDEN(HttpStatus.FORBIDDEN, "GLOBAL_FORBIDDEN", "접근 권한이 없습니다.", false),
     NOT_FOUND(HttpStatus.NOT_FOUND, "GLOBAL_NOT_FOUND", "대상을 찾을 수 없습니다.", false),
+    METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "GLOBAL_METHOD_NOT_ALLOWED", "지원하지 않는 요청 방식입니다.", false),
+    UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "GLOBAL_UNSUPPORTED_MEDIA_TYPE", "지원하지 않는 Content-Type입니다.", false),
     CONFLICT(HttpStatus.CONFLICT, "GLOBAL_CONFLICT", "현재 상태에서 처리할 수 없습니다.", false),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "GLOBAL_INTERNAL_ERROR", "서버 오류가 발생했습니다.", true);
 
