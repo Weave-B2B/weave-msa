@@ -25,4 +25,14 @@ public interface ReviewVersionRepository
             @Param("changeRequestId") UUID changeRequestId,
             @Param("reviewVersionId") UUID reviewVersionId
     );
+
+    @Query("""
+            select v
+            from ReviewVersion v
+            join fetch v.changeRequest
+            where v.reviewVersionId = :reviewVersionId
+            """)
+    Optional<ReviewVersion> findWithChangeRequest(
+            @Param("reviewVersionId") UUID reviewVersionId
+    );
 }

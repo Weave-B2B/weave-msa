@@ -1,38 +1,241 @@
 package com.weave.changerequest.facade;
 
+import com.weave.changerequest.dto.CurrentReviewItems;
+import com.weave.changerequest.dto.RequestItemContext;
 import com.weave.changerequest.dto.ReviewContext;
+import com.weave.changerequest.dto.ReviewItemsResponse;
+import com.weave.changerequest.entity.ReviewVersion;
+import com.weave.changerequest.repository.ChangeRequestRepository;
 import com.weave.changerequest.repository.RequestItemRepository;
 import com.weave.changerequest.repository.ReviewVersionRepository;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
-import java.util.Collection;
-import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
 
 /**
- * B파트가 다른 파트에 공개하는 유일한 진입점.
- * 다른 파트는 changerequest의 entity/repository/service를 직접 쓰지 말고 이 클래스만 호출한다.
- * 반환 타입은 entity가 아니라 com.weave.changerequest.dto 의 DTO(또는 ID)로 한다.
+ * 다른 파트에 공개하는 B파트 조회·검증 진입점.
+ *
+ * 사용자 권한과 URL 프로젝트 소속 비교는 호출하는 파트에서 수행한다.
+ * 동결 여부 조회만으로 수정 작업의 동시성까지 보장하지는 않는다.
  */
 @Component
 @RequiredArgsConstructor
+@Transactional(readOnly = true)
 public class ChangeRequestFacade {
 
     private final ReviewVersionRepository reviewVersionRepository;
     private final RequestItemRepository requestItemRepository;
+    private final ChangeRequestRepository changeRequestRepository;
 
     public ReviewContext getReviewContext(UUID reviewVersionId) {
-        var review = reviewVersionRepository.findById(reviewVersionId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "검토 버전을 찾을 수 없습니다."));
-        return new ReviewContext(review.getReviewVersionId(), review.getProjectId(), review.getBaselineId());
+        var review = requireReview(reviewVersionId);
+
+        return new ReviewContext(
+                review.getReviewVersionId(),
+                review.getProjectId(),
+                review.getBaselineId(),
+                review.getFrozenAt()
+        );
     }
 
-    public void validateRequestItems(UUID reviewVersionId, Collection<UUID> requestItemIds) {
-        long count = requestItemRepository.countByReviewVersionReviewVersionIdAndRequestItemIdIn(
-                reviewVersionId, requestItemIds);
-        if (count != requestItemIds.size()) {
-            throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "검토 버전에 속하지 않은 요청 항목이 있습니다.");
+    public RequestItemContext getRequestItemContext(UUID requestItemId) {
+        requireId(requestItemId);
+
+        var item = requestItemRepository.findForContext(requestItemId)
+                .orElseThrow(() -> new BusinessException(
+                        GlobalErrorCode.NOT_FOUND,
+                        "요청 항목을 찾을 수 없습니다."
+                ));
+
+        var review = item.getReviewVersion();
+        validateReviewProject(review);
+
+        return new RequestItemContext(
+                item.getRequestItemId(),
+                review.getChangeRequest().getChangeRequestId(),
+                review.getProjectId(),
+                review.getReviewVersionId(),
+                review.getBaselineId(),
+                review.getFrozenAt()
+        );
+    }
+
+    public CurrentReviewItems getCurrentReviewItems(UUID changeRequestId) {
+        requireId(changeRequestId);
+
+        var changeRequest = changeRequestRepository.findById(changeRequestId)
+                .orElseThrow(() -> new BusinessException(
+                        GlobalErrorCode.NOT_FOUND,
+                        "변경 요청을 찾을 수 없습니다."
+                ));
+
+        var review = changeRequest.getReviewVersion();
+
+        if (review == null) {
+            return new CurrentReviewItems(
+                    changeRequest.getChangeRequestId(),
+                    changeRequest.getProjectId(),
+                    null,
+                    List.of()
+            );
+        }
+
+        validateReviewProject(review);
+
+        if (!changeRequest.getChangeRequestId().equals(
+                review.getChangeRequest().getChangeRequestId()
+        )) {
+            throw new BusinessException(
+                    GlobalErrorCode.CONFLICT,
+                    "현재 검토 버전의 소속 정보가 올바르지 않습니다."
+            );
+        }
+
+        return new CurrentReviewItems(
+                changeRequest.getChangeRequestId(),
+                changeRequest.getProjectId(),
+                review.getReviewVersionId(),
+                List.copyOf(requestItemRepository.findIdsForReview(
+                        review.getReviewVersionId()
+                ))
+        );
+    }
+
+    public ReviewItemsResponse getReviewItems(UUID reviewVersionId) {
+        var review = requireReview(reviewVersionId);
+        UUID changeRequestId =
+                review.getChangeRequest().getChangeRequestId();
+
+        var sources =
+                new LinkedHashMap<UUID, ReviewItemsResponse.Source>();
+
+        var items = requestItemRepository.findAllForReview(reviewVersionId)
+                .stream()
+                .map(item -> {
+                    var source = item.getRequestSource();
+
+                    if (source != null) {
+                        if (!changeRequestId.equals(
+                                source.getChangeRequest().getChangeRequestId()
+                        )) {
+                            throw new BusinessException(
+                                    GlobalErrorCode.CONFLICT,
+                                    "항목의 원문이 다른 변경 요청에 연결되어 있습니다."
+                            );
+                        }
+
+                        sources.putIfAbsent(
+                                source.getRequestSourceId(),
+                                new ReviewItemsResponse.Source(
+                                        source.getRequestSourceId(),
+                                        source.getRequestOriginalText()
+                                )
+                        );
+                    }
+
+                    return new ReviewItemsResponse.Item(
+                            item.getRequestItemId(),
+                            item.getStableItemKey(),
+                            item.getContent(),
+                            item.getItemType(),
+                            source == null
+                                    ? null
+                                    : source.getRequestSourceId(),
+                            item.getSourceStart(),
+                            item.getSourceEnd(),
+                            item.getItemOrigin()
+                    );
+                })
+                .toList();
+
+        return new ReviewItemsResponse(
+                review.getReviewVersionId(),
+                changeRequestId,
+                review.getProjectId(),
+                review.getBaselineId(),
+                List.copyOf(sources.values()),
+                items
+        );
+    }
+
+    public void validateRequestItems(
+            UUID reviewVersionId,
+            Collection<UUID> requestItemIds
+    ) {
+        if (requestItemIds == null
+                || requestItemIds.stream().anyMatch(Objects::isNull)) {
+            throw new BusinessException(
+                    GlobalErrorCode.INVALID_INPUT,
+                    "요청 항목 ID 목록이 올바르지 않습니다."
+            );
+        }
+
+        var ids = new HashSet<>(requestItemIds);
+
+        if (ids.size() != requestItemIds.size()) {
+            throw new BusinessException(
+                    GlobalErrorCode.INVALID_INPUT,
+                    "요청 항목 ID가 중복되었습니다."
+            );
+        }
+
+        requireReview(reviewVersionId);
+
+        if (ids.isEmpty()) {
+            return;
+        }
+
+        long count = requestItemRepository
+                .countByReviewVersionReviewVersionIdAndRequestItemIdIn(
+                        reviewVersionId,
+                        ids
+                );
+
+        if (count != ids.size()) {
+            throw new BusinessException(
+                    GlobalErrorCode.INVALID_INPUT,
+                    "검토 버전에 속하지 않은 요청 항목이 있습니다."
+            );
+        }
+    }
+
+    private ReviewVersion requireReview(UUID reviewVersionId) {
+        requireId(reviewVersionId);
+
+        var review = reviewVersionRepository
+                .findWithChangeRequest(reviewVersionId)
+                .orElseThrow(() -> new BusinessException(
+                        GlobalErrorCode.NOT_FOUND,
+                        "검토 버전을 찾을 수 없습니다."
+                ));
+
+        validateReviewProject(review);
+        return review;
+    }
+
+    private void validateReviewProject(ReviewVersion review) {
+        if (!review.getProjectId().equals(
+                review.getChangeRequest().getProjectId()
+        )) {
+            throw new BusinessException(
+                    GlobalErrorCode.CONFLICT,
+                    "검토 버전의 프로젝트 정보가 올바르지 않습니다."
+            );
+        }
+    }
+
+    private void requireId(UUID id) {
+        if (id == null) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
         }
     }
 }

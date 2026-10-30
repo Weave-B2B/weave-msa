@@ -7,6 +7,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface RequestItemRepository
@@ -26,5 +27,26 @@ public interface RequestItemRepository
     long countByReviewVersionReviewVersionIdAndRequestItemIdIn(
             UUID reviewVersionId,
             Collection<UUID> ids
+    );
+
+    @Query("""
+            select i
+            from RequestItem i
+            join fetch i.reviewVersion v
+            join fetch v.changeRequest
+            where i.requestItemId = :requestItemId
+            """)
+    Optional<RequestItem> findForContext(
+            @Param("requestItemId") UUID requestItemId
+    );
+
+    @Query("""
+            select i.requestItemId
+            from RequestItem i
+            where i.reviewVersion.reviewVersionId = :reviewVersionId
+            order by i.createdAt asc, i.requestItemId asc
+            """)
+    List<UUID> findIdsForReview(
+            @Param("reviewVersionId") UUID reviewVersionId
     );
 }
