@@ -2,11 +2,13 @@ package com.weave.project.facade;
 
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
+import com.weave.project.dto.ProjectMembershipContext;
 import com.weave.project.repository.BaselineRepository;
 import com.weave.project.repository.DocumentVersionRepository;
 import com.weave.project.repository.FileObjectRepository;
 import com.weave.project.repository.ProjectRepository;
 import java.util.Collection;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -24,6 +26,16 @@ public class ProjectFacade {
     private final FileObjectRepository fileObjectRepository;
     private final DocumentVersionRepository documentVersionRepository;
     private final BaselineRepository baselineRepository;
+
+    /**
+     * Returns only the identifiers required for company-membership authorization.
+     * This keeps the common module independent from project entities and repositories.
+     */
+    public Optional<ProjectMembershipContext> findMembershipContext(UUID projectId) {
+        return projectRepository.findById(projectId)
+                .map(project -> new ProjectMembershipContext(
+                        project.getProjectId(), project.getCompanyId()));
+    }
 
     public void requireProject(UUID projectId) {
         if (!projectRepository.existsById(projectId)) {

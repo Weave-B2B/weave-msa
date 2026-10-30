@@ -3,7 +3,25 @@ package com.weave.common.repository;
 import com.weave.common.entity.CompanyMember;
 import org.springframework.data.jpa.repository.JpaRepository;
 
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface CompanyMemberRepository extends JpaRepository<CompanyMember, UUID> {
+
+    // 특정 사용자가 소속된 회사 구성원 정보 조회
+    List<CompanyMember> findAllByUser_UserId(UUID userId);
+
+    List<CompanyMember> findAllByUserIsNullAndMemberEmailIgnoreCase(String memberEmail);
+
+    List<CompanyMember> findAllByCompany_CompanyId(UUID companyId);
+
+    List<CompanyMember> findAllByCompany_CompanyIdAndMemberRoleIgnoreCase(UUID companyId, String memberRole);
+
+    List<CompanyMember> findAllByCompany_CompanyIdAndMemberEmailIgnoreCase(UUID companyId, String memberEmail);
+
+    Optional<CompanyMember> findByCompanyMemberIdAndCompany_CompanyId(UUID companyMemberId, UUID companyId);
+
+    List<CompanyMember> findAllByCompany_CompanyIdAndUser_UserIdAndMemberStatusIgnoreCase(
+            UUID companyId, UUID userId, String memberStatus);
 }
