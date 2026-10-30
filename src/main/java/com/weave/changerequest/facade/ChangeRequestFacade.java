@@ -4,8 +4,11 @@ import com.weave.changerequest.dto.CurrentReviewItems;
 import com.weave.changerequest.dto.RequestItemContext;
 import com.weave.changerequest.dto.ReviewContext;
 import com.weave.changerequest.dto.ReviewItemsResponse;
+import com.weave.changerequest.dto.ReviewQuestionView;
+import com.weave.changerequest.dto.ReviewVersionView;
 import com.weave.changerequest.entity.ReviewVersion;
 import com.weave.changerequest.repository.ChangeRequestRepository;
+import com.weave.changerequest.repository.QuestionAnswerRepository;
 import com.weave.changerequest.repository.RequestItemRepository;
 import com.weave.changerequest.repository.ReviewVersionRepository;
 import com.weave.global.exception.BusinessException;
@@ -35,6 +38,7 @@ public class ChangeRequestFacade {
     private final ReviewVersionRepository reviewVersionRepository;
     private final RequestItemRepository requestItemRepository;
     private final ChangeRequestRepository changeRequestRepository;
+    private final QuestionAnswerRepository questionAnswerRepository;
 
     public ReviewContext getReviewContext(UUID reviewVersionId) {
         var review = requireReview(reviewVersionId);
@@ -165,6 +169,58 @@ public class ChangeRequestFacade {
                 List.copyOf(sources.values()),
                 items
         );
+    }
+
+    public List<ReviewQuestionView> getReviewQuestions(UUID reviewVersionId) {
+        requireReview(reviewVersionId);
+
+        return questionAnswerRepository.findAllForReview(reviewVersionId)
+                .stream()
+                .map(question -> {
+                    var item = question.getRequestItem();
+
+                    if (item != null && !reviewVersionId.equals(
+                            item.getReviewVersion().getReviewVersionId()
+                    )) {
+                        throw new BusinessException(
+                                GlobalErrorCode.CONFLICT,
+                                "질문에 연결된 항목의 검토 버전이 올바르지 않습니다."
+                        );
+                    }
+
+                    return new ReviewQuestionView(
+                            question.getQuestionAnswerId(),
+                            item == null ? null : item.getRequestItemId(),
+                            question.getQuestion(),
+                            question.getAnswer(),
+                            question.getAnsweredAt(),
+                            question.getQuestionStatus()
+                    );
+                })
+                .toList();
+    }
+
+    public List<ReviewVersionView> getReviewVersions(UUID changeRequestId) {
+        requireId(changeRequestId);
+
+        changeRequestRepository.findById(changeRequestId)
+                .orElseThrow(() -> new BusinessException(
+                        GlobalErrorCode.NOT_FOUND,
+                        "변경 요청을 찾을 수 없습니다."
+                ));
+
+        return reviewVersionRepository.findAllForChangeRequest(changeRequestId)
+                .stream()
+                .map(review -> {
+                    validateReviewProject(review);
+
+                    return new ReviewVersionView(
+                            review.getReviewVersionId(),
+                            review.getReviewVersionNo(),
+                            review.getFrozenAt()
+                    );
+                })
+                .toList();
     }
 
     public void validateRequestItems(
