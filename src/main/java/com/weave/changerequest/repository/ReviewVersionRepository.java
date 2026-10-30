@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -34,5 +35,16 @@ public interface ReviewVersionRepository
             """)
     Optional<ReviewVersion> findWithChangeRequest(
             @Param("reviewVersionId") UUID reviewVersionId
+    );
+
+    @Query("""
+            select v
+            from ReviewVersion v
+            join fetch v.changeRequest
+            where v.changeRequest.changeRequestId = :changeRequestId
+            order by v.reviewVersionNo desc, v.createdAt desc, v.reviewVersionId desc
+            """)
+    List<ReviewVersion> findAllForChangeRequest(
+            @Param("changeRequestId") UUID changeRequestId
     );
 }
