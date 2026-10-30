@@ -1,5 +1,6 @@
 package com.weave.changerequest.facade;
 
+import com.weave.changerequest.dto.ChangeRequestCount;
 import com.weave.changerequest.dto.CurrentReviewItems;
 import com.weave.changerequest.dto.RequestItemContext;
 import com.weave.changerequest.dto.ReviewContext;
@@ -21,6 +22,7 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -35,10 +37,40 @@ import java.util.UUID;
 @Transactional(readOnly = true)
 public class ChangeRequestFacade {
 
+    private static final List<String> CLOSED_STATUSES = List.of("CLOSED", "CANCELLED");
+
     private final ReviewVersionRepository reviewVersionRepository;
     private final RequestItemRepository requestItemRepository;
     private final ChangeRequestRepository changeRequestRepository;
     private final QuestionAnswerRepository questionAnswerRepository;
+
+    public Map<UUID, ChangeRequestCount> countChangeRequests(
+            Collection<UUID> projectIds
+    ) {
+        if (projectIds == null || projectIds.stream().anyMatch(Objects::isNull)) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
+        }
+
+        if (projectIds.isEmpty()) {
+            return Map.of();
+        }
+
+        var counts = new LinkedHashMap<UUID, ChangeRequestCount>();
+        changeRequestRepository.countByProjects(
+                new HashSet<>(projectIds), CLOSED_STATUSES
+        ).forEach(row -> counts.put(
+                row.getProjectId(),
+                new ChangeRequestCount(row.getOpenCount(), row.getTotalCount())
+        ));
+        return Map.copyOf(counts);
+    }
+
+    public long countReanalysisTargets(UUID baselineId) {
+        requireId(baselineId);
+        return changeRequestRepository.countCurrentBaselineTargets(
+                baselineId, CLOSED_STATUSES
+        );
+    }
 
     public ReviewContext getReviewContext(UUID reviewVersionId) {
         var review = requireReview(reviewVersionId);
