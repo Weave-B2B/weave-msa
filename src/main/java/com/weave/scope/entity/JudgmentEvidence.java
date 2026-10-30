@@ -10,7 +10,9 @@ import lombok.NoArgsConstructor;
  * judgment_evidence — C파트 소유 (ERD v0.6)
  */
 @Entity
-@Table(name = "judgment_evidence")
+@Table(name = "judgment_evidence", uniqueConstraints = @UniqueConstraint(
+        name = "uk_judgment_evidence_judgment_evidence",
+        columnNames = {"pm_judgment_id", "item_evidence_id"}))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class JudgmentEvidence {
@@ -27,4 +29,12 @@ public class JudgmentEvidence {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "item_evidence_id", nullable = false)
     private ItemEvidence itemEvidence;
+
+    public static JudgmentEvidence create(PmJudgment pmJudgment, ItemEvidence itemEvidence) {
+        JudgmentEvidence judgmentEvidence = new JudgmentEvidence();
+        judgmentEvidence.pmJudgment = pmJudgment;
+        judgmentEvidence.itemEvidence = itemEvidence;
+
+        return judgmentEvidence;
+    }
 }

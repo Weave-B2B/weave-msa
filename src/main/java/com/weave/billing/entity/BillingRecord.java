@@ -13,7 +13,7 @@ import lombok.NoArgsConstructor;
  * billing_record — F파트 소유 (ERD v0.6)
  */
 @Entity
-@Table(name = "billing_record")
+@Table(name = "billing_record", uniqueConstraints = {@UniqueConstraint(name="uk_billing_record_draft", columnNames="invoice_draft_id"), @UniqueConstraint(name="uk_billing_record_external_number", columnNames="external_invoice_number")})
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class BillingRecord {
@@ -58,4 +58,12 @@ public class BillingRecord {
     // 작성·처리자 (company_member) — ERD상 관계선 없이 ID만 보관
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
+    public static BillingRecord create(InvoiceDraft draft, UUID projectId, String number,
+            BigDecimal subtotal, BigDecimal tax, BigDecimal total, LocalDate issuedDate,
+            LocalDate dueDate, String note, UUID actorId, OffsetDateTime now) {
+        BillingRecord r = new BillingRecord(); r.invoiceDraft = draft; r.projectId = projectId;
+        r.externalInvoiceNumber = number; r.billedSubtotal = subtotal; r.billedTaxAmount = tax;
+        r.billedTotalAmount = total; r.issuedDate = issuedDate; r.billingDueDate = dueDate;
+        r.correctionNote = note; r.createdBy = actorId; r.createdAt = now; return r;
+    }
 }
