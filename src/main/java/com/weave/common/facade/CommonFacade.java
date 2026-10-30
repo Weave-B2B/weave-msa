@@ -24,7 +24,7 @@ public class CommonFacade {
         var member = companyMemberRepository.findById(companyMemberId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.UNAUTHORIZED));
         if (!"ACTIVE".equals(member.getMemberStatus())
-                || !projectMemberRepository.existsByProjectIdAndCompanyMemberCompanyMemberIdAndRemovedAtIsNull(
+                || !projectMemberRepository.existsByProjectIdAndCompanyMember_CompanyMemberIdAndRemovedAtIsNull(
                         projectId, companyMemberId)) {
             throw new BusinessException(GlobalErrorCode.FORBIDDEN);
         }
