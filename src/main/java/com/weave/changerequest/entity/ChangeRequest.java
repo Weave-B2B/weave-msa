@@ -29,6 +29,11 @@ public class ChangeRequest {
     @Column(name = "change_request_id", nullable = false, updatable = false)
     private UUID changeRequestId;
 
+    // 검토 버전과 별개인 동시 수정 충돌 감지용 값이다.
+    @Version
+    @Column(name = "lock_version", nullable = false)
+    private Long lockVersion;
+
     // 다른 파트의 엔티티는 UUID로만 참조한다.
     @Column(name = "project_id", nullable = false)
     private UUID projectId;
