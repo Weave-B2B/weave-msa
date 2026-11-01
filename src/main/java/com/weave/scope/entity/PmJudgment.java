@@ -1,6 +1,6 @@
 package com.weave.scope.entity;
 
-import com.weave.scope.entity.enums.ScopeStatus;
+import com.weave.scope.dto.ScopeStatus;
 import jakarta.persistence.*;
 import java.time.OffsetDateTime;
 import java.util.UUID;

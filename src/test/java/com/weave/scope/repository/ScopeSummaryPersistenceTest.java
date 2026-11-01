@@ -1,10 +1,10 @@
 package com.weave.scope.repository;
 
+import com.weave.scope.dto.ScopeStatus;
 import com.weave.scope.dto.ScopeSummary;
 import com.weave.scope.dto.ScopeSummaryQuery;
 import com.weave.scope.dto.ScopeSummaryResponse;
 import com.weave.scope.entity.PmJudgment;
-import com.weave.scope.entity.enums.ScopeStatus;
 import com.weave.scope.facade.ScopeFacade;
 import com.weave.scope.service.ScopeSummaryService;
 import jakarta.persistence.EntityManager;

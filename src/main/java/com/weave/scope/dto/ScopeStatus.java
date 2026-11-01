@@ -1,4 +1,4 @@
-package com.weave.scope.entity.enums;
+package com.weave.scope.dto;
 
 /**
  * 범위 판단 — pm_judgment.scope_status (ERD v0.6)
