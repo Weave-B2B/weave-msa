@@ -1,5 +1,7 @@
 package com.weave.scope.service;
 
+import com.weave.scope.dto.ScopeSummary;
+import com.weave.scope.dto.ScopeSummaryQuery;
 import com.weave.scope.dto.ScopeSummaryResponse;
 import com.weave.scope.entity.PmJudgment;
 import com.weave.scope.entity.enums.ScopeStatus;
@@ -8,14 +10,17 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * C-11: CR 범위 요약 조회
+ * C-11: CR 범위 요약 조회, 다른 파트용 여러 CR 범위 요약 (ScopeFacade.summarize)
  *
  * G의 프로젝트 접근 권한·AI 분석 결과, B의 CR·현재 검토 버전·요청 항목 목록은 Facade 연동 후 추가한다.
  */
@@ -46,14 +51,60 @@ public class ScopeSummaryService {
         );
     }
 
-    // 요청 항목 ID 목록 → PM 집계. B 연동 후 C-11과 다른 파트용 요약(ScopeFacade)이 함께 쓴다
-    public ScopeSummaryResponse.PmSummary summarizePm(List<UUID> requestItemIds) {
-        if (requestItemIds.isEmpty()) {
-            return new ScopeSummaryResponse.PmSummary(0, 0, 0, 0, 0);
+    // 여러 CR 범위 요약 (B CR 목록 화면용). 항목 ID는 B가 넘긴 값을 그대로 쓰고, 판단은 모든 CR의 항목을 한 번에 조회한다
+    public Map<UUID, ScopeSummary> summarizeAll(List<ScopeSummaryQuery> queries) {
+        // 입력 오류는 호출 측(다른 파트 코드) 버그라 API 오류 코드가 아니라 IllegalArgumentException으로 막는다
+        if (queries == null) {
+            throw new IllegalArgumentException("queries가 null입니다");
+        }
+        Set<UUID> changeRequestIds = new HashSet<>();
+        Set<UUID> allItemIds = new HashSet<>();
+        for (ScopeSummaryQuery query : queries) {
+            if (query == null || query.changeRequestId() == null || query.requestItemIds() == null) {
+                throw new IllegalArgumentException("CR ID와 요청 항목 ID 목록은 null일 수 없습니다");
+            }
+            if (!changeRequestIds.add(query.changeRequestId())) {
+                throw new IllegalArgumentException("같은 CR ID가 중복되었습니다: " + query.changeRequestId());
+            }
+            allItemIds.addAll(query.requestItemIds());
         }
 
-        Map<ScopeStatus, Long> countByStatus = pmJudgmentRepository.findLatestByRequestItemIds(requestItemIds).stream()
-                .collect(Collectors.groupingBy(PmJudgment::getScopeStatus, Collectors.counting()));
+        Map<UUID, ScopeStatus> latestStatus = findLatestStatus(allItemIds);
+
+        // TODO(G): 검토 버전별 가장 최근 분석(상태·결과)을 한 번에 조회해 AI 집계·분석 상태를 채운다. 없으면 null
+        Map<UUID, ScopeSummary> summaries = new LinkedHashMap<>();
+        for (ScopeSummaryQuery query : queries) {
+            summaries.put(query.changeRequestId(), new ScopeSummary(
+                    query.changeRequestId(),
+                    query.reviewVersionId(),
+                    query.requestItemIds().size(),
+                    countPm(query.requestItemIds(), latestStatus),
+                    null,
+                    null
+            ));
+        }
+        return summaries;
+    }
+
+    // 요청 항목 ID 목록 → PM 집계. C-11과 다른 파트용 요약(summarizeAll)이 함께 쓴다
+    public ScopeSummaryResponse.PmSummary summarizePm(List<UUID> requestItemIds) {
+        return countPm(requestItemIds, findLatestStatus(requestItemIds));
+    }
+
+    // 항목 ID → 가장 최근 판단 값. 판단이 없는 항목은 없다
+    private Map<UUID, ScopeStatus> findLatestStatus(Collection<UUID> requestItemIds) {
+        if (requestItemIds.isEmpty()) {
+            return Map.of();
+        }
+        return pmJudgmentRepository.findLatestByRequestItemIds(requestItemIds).stream()
+                .collect(Collectors.toMap(PmJudgment::getRequestItemId, PmJudgment::getScopeStatus));
+    }
+
+    private ScopeSummaryResponse.PmSummary countPm(List<UUID> requestItemIds, Map<UUID, ScopeStatus> latestStatus) {
+        Map<ScopeStatus, Long> countByStatus = requestItemIds.stream()
+                .map(latestStatus::get)
+                .filter(status -> status != null)
+                .collect(Collectors.groupingBy(status -> status, Collectors.counting()));
 
         int inScope = count(countByStatus, ScopeStatus.IN_SCOPE);
         int outOfScope = count(countByStatus, ScopeStatus.OUT_OF_SCOPE);

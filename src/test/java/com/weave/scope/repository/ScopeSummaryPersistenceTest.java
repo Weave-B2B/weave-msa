@@ -1,8 +1,11 @@
 package com.weave.scope.repository;
 
+import com.weave.scope.dto.ScopeSummary;
+import com.weave.scope.dto.ScopeSummaryQuery;
 import com.weave.scope.dto.ScopeSummaryResponse;
 import com.weave.scope.entity.PmJudgment;
 import com.weave.scope.entity.enums.ScopeStatus;
+import com.weave.scope.facade.ScopeFacade;
 import com.weave.scope.service.ScopeSummaryService;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.DisplayName;
@@ -17,17 +20,18 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * C-11 항목별 최근 판단 쿼리(PostgreSQL DISTINCT ON)와 PM 집계를 로컬 Postgres에서 확인한다.
+ * C-11·ScopeFacade.summarize 항목별 최근 판단 쿼리(PostgreSQL DISTINCT ON)와 PM 집계를 로컬 Postgres에서 확인한다.
  * WEAVE_DB_TEST=true 일 때만 실행. 테스트 데이터는 롤백된다.
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import(ScopeSummaryService.class)
+@Import({ScopeSummaryService.class, ScopeFacade.class})
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
 class ScopeSummaryPersistenceTest {
 
@@ -36,6 +40,9 @@ class ScopeSummaryPersistenceTest {
 
     @Autowired
     private ScopeSummaryService scopeSummaryService;
+
+    @Autowired
+    private ScopeFacade scopeFacade;
 
     @Autowired
     private EntityManager entityManager;
@@ -90,6 +97,28 @@ class ScopeSummaryPersistenceTest {
         ScopeSummaryResponse.PmSummary pm = scopeSummaryService.summarizePm(List.of(changed, outOfScope, unjudged));
 
         assertThat(pm).isEqualTo(new ScopeSummaryResponse.PmSummary(2, 1, 1, 0, 1));
+    }
+
+    @Test
+    @DisplayName("Facade로 여러 CR을 요약하면 CR마다 자기 항목의 최근 판단만 센다")
+    void facadeSummarizesEachChangeRequest() {
+        UUID crA = UUID.randomUUID();
+        UUID crB = UUID.randomUUID();
+        UUID itemA = UUID.randomUUID();
+        UUID itemB1 = UUID.randomUUID();
+        UUID itemB2 = UUID.randomUUID();
+        save(itemA, ScopeStatus.OUT_OF_SCOPE, now.minusDays(1));
+        save(itemA, ScopeStatus.IN_SCOPE, now);
+        save(itemB1, ScopeStatus.UNCLEAR, now);
+        entityManager.flush();
+        entityManager.clear();
+
+        Map<UUID, ScopeSummary> summaries = scopeFacade.summarize(List.of(
+                new ScopeSummaryQuery(crA, UUID.randomUUID(), List.of(itemA)),
+                new ScopeSummaryQuery(crB, UUID.randomUUID(), List.of(itemB1, itemB2))));
+
+        assertThat(summaries.get(crA).pm()).isEqualTo(new ScopeSummaryResponse.PmSummary(1, 1, 0, 0, 0));
+        assertThat(summaries.get(crB).pm()).isEqualTo(new ScopeSummaryResponse.PmSummary(1, 0, 0, 1, 1));
     }
 
     private PmJudgment save(UUID requestItemId, ScopeStatus status, OffsetDateTime judgedAt) {
