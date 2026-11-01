@@ -1,5 +1,6 @@
 package com.weave.project.entity;
 
+import com.weave.project.entity.enums.JobRoleCode;
 import jakarta.persistence.*;
 import java.util.UUID;
 import lombok.AccessLevel;
@@ -24,9 +25,18 @@ public class JobRole {
     @Column(name = "company_id", nullable = false)
     private UUID companyId;
 
+    @Enumerated(EnumType.STRING)
     @Column(name = "job_role_code", nullable = false, length = 50)
-    private String jobRoleCode;
+    private JobRoleCode jobRoleCode;
 
     @Column(name = "job_role_name", nullable = false, length = 100)
     private String jobRoleName;
+
+    public static JobRole create(UUID companyId, JobRoleCode jobRoleCode, String jobRoleName) {
+        JobRole jobRole = new JobRole();
+        jobRole.companyId = companyId;
+        jobRole.jobRoleCode = jobRoleCode;
+        jobRole.jobRoleName = jobRoleName;
+        return jobRole;
+    }
 }

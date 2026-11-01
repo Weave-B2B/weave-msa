@@ -1,5 +1,7 @@
 package com.weave.project.entity;
 
+import com.weave.global.util.BusinessTime;
+import com.weave.project.entity.enums.BaselineStatus;
 import jakarta.persistence.*;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -32,8 +34,9 @@ public class Baseline {
     @Column(name = "baseline_effective_date")
     private LocalDate baselineEffectiveDate;
 
+    @Enumerated(EnumType.STRING)
     @Column(name = "baseline_status", nullable = false, length = 30)
-    private String baselineStatus;
+    private BaselineStatus baselineStatus;
 
     @Column(name = "change_reason", columnDefinition = "text")
     private String changeReason;
@@ -44,4 +47,22 @@ public class Baseline {
     // 작성·처리자 (company_member) — ERD상 관계선 없이 ID만 보관
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
+
+    /** 새 기준선은 ACTIVE로 만든다 (이전 ACTIVE는 서비스에서 SUPERSEDED로 바꾼다) */
+    public static Baseline createActive(Project project, int baselineVersionNo, LocalDate effectiveDate,
+                                        String changeReason, UUID createdBy) {
+        Baseline baseline = new Baseline();
+        baseline.project = project;
+        baseline.baselineVersionNo = baselineVersionNo;
+        baseline.baselineEffectiveDate = effectiveDate;
+        baseline.baselineStatus = BaselineStatus.ACTIVE;
+        baseline.changeReason = changeReason;
+        baseline.createdAt = BusinessTime.now();
+        baseline.createdBy = createdBy;
+        return baseline;
+    }
+
+    public void supersede() {
+        this.baselineStatus = BaselineStatus.SUPERSEDED;
+    }
 }

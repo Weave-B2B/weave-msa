@@ -27,4 +27,11 @@ public class BaselineDocument {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "document_version_id", nullable = false)
     private DocumentVersion documentVersion;
+
+    public static BaselineDocument create(Baseline baseline, DocumentVersion documentVersion) {
+        BaselineDocument baselineDocument = new BaselineDocument();
+        baselineDocument.baseline = baseline;
+        baselineDocument.documentVersion = documentVersion;
+        return baselineDocument;
+    }
 }

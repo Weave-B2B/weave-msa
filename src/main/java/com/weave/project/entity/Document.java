@@ -1,5 +1,7 @@
 package com.weave.project.entity;
 
+import com.weave.global.util.BusinessTime;
+import com.weave.project.entity.enums.DocumentType;
 import jakarta.persistence.*;
 import java.time.OffsetDateTime;
 import java.util.UUID;
@@ -28,8 +30,9 @@ public class Document {
     @Column(name = "document_title", nullable = false, length = 500)
     private String documentTitle;
 
+    @Enumerated(EnumType.STRING)
     @Column(name = "document_type", nullable = false, length = 30)
-    private String documentType;
+    private DocumentType documentType;
 
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
@@ -37,4 +40,14 @@ public class Document {
     // 작성·처리자 (company_member) — ERD상 관계선 없이 ID만 보관
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
+
+    public static Document create(Project project, String documentTitle, DocumentType documentType, UUID createdBy) {
+        Document document = new Document();
+        document.project = project;
+        document.documentTitle = documentTitle;
+        document.documentType = documentType;
+        document.createdAt = BusinessTime.now();
+        document.createdBy = createdBy;
+        return document;
+    }
 }

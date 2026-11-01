@@ -1,0 +1,86 @@
+package com.weave.project.service;
+
+import com.weave.global.auth.CurrentMember;
+import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
+import com.weave.project.dto.IngestResultRequest;
+import com.weave.project.dto.ProcessingRetryResponse;
+import com.weave.project.dto.ProcessingStatusResponse;
+import com.weave.project.entity.DocumentVersion;
+import com.weave.project.entity.Project;
+import com.weave.project.exception.ProjectErrorCode;
+import com.weave.project.repository.DocumentVersionRepository;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.UUID;
+
+/**
+ * A. 문서 색인 상태 (A-20, A-21) + 색인 결과 반영 (A-MQ-02: 지금은 DEV-01, 나중에 SQS 수신부가 같은 메서드를 쓴다)
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+@Transactional(readOnly = true)
+public class DocumentProcessingService {
+
+    private final DocumentVersionRepository documentVersionRepository;
+    private final DocumentService documentService;
+    private final DocumentIngestRequester ingestRequester;
+    private final ProjectAccessChecker accessChecker;
+
+    /** A-20 색인 상태 조회 (프로젝트 멤버) */
+    public ProcessingStatusResponse getStatus(UUID projectId, UUID documentId, UUID documentVersionId,
+                                              CurrentMember member) {
+        Project project = accessChecker.getProjectAsMember(projectId, member);
+        return ProcessingStatusResponse.from(documentService.getVersionInProject(project, documentId, documentVersionId));
+    }
+
+    /** A-21 색인 재시도 (이 프로젝트의 PM) — FAILED이면서 retryable=true일 때만 */
+    @Transactional
+    public ProcessingRetryResponse retry(UUID projectId, UUID documentId, UUID documentVersionId, CurrentMember member) {
+        Project project = accessChecker.getProjectAsPm(projectId, member);
+        DocumentVersion version = documentService.getVersionInProject(project, documentId, documentVersionId);
+        if (!version.isRetryable()) {
+            throw new BusinessException(ProjectErrorCode.PROCESSING_NOT_RETRYABLE);
+        }
+        UUID requestId = version.requestProcessing();   // 이후 이전 요청 ID로 온 결과는 무시됨
+        ingestRequester.request(version);
+        return new ProcessingRetryResponse(version.getDocumentVersionId(), version.getExtractionStatus(), requestId);
+    }
+
+    /**
+     * 색인 결과 반영 (A-MQ-02). requestId가 최신 요청과 다르면 상태를 바꾸지 않고 현재 상태를 돌려준다.
+     * requestId를 비우면 최신 요청으로 본다.
+     */
+    @Transactional
+    public ProcessingStatusResponse applyIngestResult(UUID documentVersionId, IngestResultRequest result) {
+        DocumentVersion version = documentVersionRepository.findById(documentVersionId)
+                .orElseThrow(() -> new BusinessException(ProjectErrorCode.DOCUMENT_VERSION_NOT_FOUND));
+        if (result.status() == IngestResultRequest.Status.FAILED) {
+            requireForFailed("failedStage", result.failedStage());
+            requireForFailed("errorCode", result.errorCode() == null || result.errorCode().isBlank() ? null : result.errorCode());
+            requireForFailed("retryable", result.retryable());
+        }
+
+        if (!version.isLatestRequest(result.requestId())) {
+            log.info("[색인 결과] 이전 요청의 결과라 무시. documentVersionId={}, requestId={}, latestRequestId={}",
+                    documentVersionId, result.requestId(), version.getExtractionRequestId());
+            return ProcessingStatusResponse.from(version);
+        }
+        switch (result.status()) {
+            case READY -> version.markProcessingReady(result.extractionVersion(), result.sectionCount());
+            case FAILED -> version.markProcessingFailed(result.failedStage(), result.errorCode(), result.errorMessage(),
+                    result.retryable(), result.extractionVersion());
+        }
+        return ProcessingStatusResponse.from(version);
+    }
+
+    private void requireForFailed(String field, Object value) {
+        if (value == null) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT, field + ": status가 FAILED일 때 필수입니다.");
+        }
+    }
+}

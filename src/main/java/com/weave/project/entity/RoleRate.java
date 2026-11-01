@@ -8,7 +8,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 /**
- * role_rate — A파트 소유 (ERD v0.6)
+ * role_rate — A파트 소유 (ERD v0.6). 단가는 1MD 기준.
  */
 @Entity
 @Table(name = "role_rate")
@@ -34,4 +34,14 @@ public class RoleRate {
 
     @Column(name = "selling_rate", nullable = false, precision = 18, scale = 2)
     private BigDecimal sellingRate;
+
+    public static RoleRate create(RateCardVersion rateCardVersion, JobRole jobRole,
+                                  BigDecimal internalRate, BigDecimal sellingRate) {
+        RoleRate roleRate = new RoleRate();
+        roleRate.rateCardVersion = rateCardVersion;
+        roleRate.jobRole = jobRole;
+        roleRate.internalRate = internalRate;
+        roleRate.sellingRate = sellingRate;
+        return roleRate;
+    }
 }

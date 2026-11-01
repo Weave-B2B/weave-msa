@@ -1,0 +1,127 @@
+package com.weave.project.service;
+
+import com.weave.global.auth.CurrentMember;
+import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
+import com.weave.global.storage.ObjectStorage;
+import com.weave.global.storage.PresignedUrl;
+import com.weave.project.dto.FileCompleteResponse;
+import com.weave.project.dto.FileDownloadUrlResponse;
+import com.weave.project.dto.FileUploadUrlRequest;
+import com.weave.project.dto.FileUploadUrlResponse;
+import com.weave.project.entity.FileObject;
+import com.weave.project.entity.Project;
+import com.weave.project.entity.enums.FilePurpose;
+import com.weave.project.exception.ProjectErrorCode;
+import com.weave.project.repository.FileObjectRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Map;
+import java.util.OptionalLong;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * A. 파일 (A-08, A-09, A-10). 파일 내용은 서버를 거치지 않고 Presigned URL로 S3에 직접 올리고 받는다.
+ */
+@Service
+@RequiredArgsConstructor
+@Transactional(readOnly = true)
+public class FileObjectService {
+
+    /** 당분간 PDF만 */
+    public static final Set<String> ALLOWED_MIME_TYPES = Set.of("application/pdf");
+
+    private final FileObjectRepository fileObjectRepository;
+    private final ObjectStorage objectStorage;
+    private final ProjectAccessChecker accessChecker;
+
+    /** A-08 업로드 URL 발급 (프로젝트 멤버) */
+    @Transactional
+    public FileUploadUrlResponse issueUploadUrl(UUID projectId, CurrentMember member, FileUploadUrlRequest request) {
+        Project project = accessChecker.getProjectAsMember(projectId, member);
+        if (!ALLOWED_MIME_TYPES.contains(request.mimeType())) {
+            throw new BusinessException(ProjectErrorCode.FILE_TYPE_NOT_ALLOWED);
+        }
+
+        // 키: {companyId}/{projectId}/{임의 UUID} — 원본 파일명은 키에 넣지 않는다
+        String objectKey = member.companyId() + "/" + project.getProjectId() + "/" + UUID.randomUUID();
+        FileObject file = fileObjectRepository.save(FileObject.createPending(member.companyId(), project, objectKey,
+                request.originalFilename(), request.mimeType(), request.sizeBytes(), request.sha256(),
+                request.filePurpose(), member.companyMemberId()));
+
+        PresignedUrl url = objectStorage.presignUpload(objectKey, file.getMimeType());
+        return new FileUploadUrlResponse(file.getFileObjectId(), url.url(), "PUT",
+                Map.of("Content-Type", file.getMimeType()), url.expiresAt());
+    }
+
+    /**
+     * A-09 업로드 완료 처리 (업로드 URL을 발급받은 본인).
+     * S3에 파일이 없거나 크기가 다르면 FAILED로 바꾸고 409 — 상태 변경은 오류여도 커밋한다.
+     */
+    @Transactional(noRollbackFor = BusinessException.class)
+    public FileCompleteResponse complete(UUID projectId, UUID fileObjectId, CurrentMember member) {
+        Project project = accessChecker.getProjectAsMember(projectId, member);
+        FileObject file = getFileInProject(project, fileObjectId, member);
+        if (!file.isCreatedBy(member.companyMemberId())) {
+            throw new BusinessException(GlobalErrorCode.FORBIDDEN);
+        }
+        if (file.isUploaded()) {
+            return new FileCompleteResponse(file.getFileObjectId(), file.getUploadStatus());
+        }
+
+        OptionalLong storedSize = objectStorage.findObjectSize(file.getObjectKey());
+        if (storedSize.isEmpty() || storedSize.getAsLong() != file.getSizeBytes()) {
+            file.markFailed();
+            throw new BusinessException(ProjectErrorCode.FILE_UPLOAD_MISMATCH);
+        }
+        file.markUploaded();
+        return new FileCompleteResponse(file.getFileObjectId(), file.getUploadStatus());
+    }
+
+    /** A-10 다운로드 URL 발급 (프로젝트 멤버). disposition: inline | attachment */
+    public FileDownloadUrlResponse issueDownloadUrl(UUID projectId, UUID fileObjectId, String disposition,
+                                                    CurrentMember member) {
+        boolean inline = switch (disposition) {
+            case "inline" -> true;
+            case "attachment" -> false;
+            default -> throw new BusinessException(GlobalErrorCode.INVALID_INPUT,
+                    "disposition: inline, attachment 중 하나여야 합니다.");
+        };
+        Project project = accessChecker.getProjectAsMember(projectId, member);
+        FileObject file = getFileInProject(project, fileObjectId, member);
+        if (!file.isUploaded()) {
+            throw new BusinessException(ProjectErrorCode.FILE_NOT_UPLOADED);
+        }
+        PresignedUrl url = objectStorage.presignDownload(file.getObjectKey(), file.getOriginalFilename(),
+                file.getMimeType(), inline);
+        return new FileDownloadUrlResponse(url.url(), file.getOriginalFilename(), file.getMimeType(), url.expiresAt());
+    }
+
+    /**
+     * 문서 버전에 쓸 파일 확인 (A-12, A-13).
+     * 같은 회사에 없으면 404, 다른 프로젝트면 403, 업로드 전이면 409, 용도가 CONTRACT_DOCUMENT가 아니면 409.
+     */
+    public FileObject getContractDocumentFile(Project project, UUID fileObjectId) {
+        FileObject file = fileObjectRepository.findByFileObjectIdAndCompanyId(fileObjectId, project.getCompanyId())
+                .orElseThrow(() -> new BusinessException(ProjectErrorCode.FILE_NOT_FOUND));
+        if (!file.belongsTo(project)) {
+            throw new BusinessException(ProjectErrorCode.FILE_PROJECT_MISMATCH);
+        }
+        if (!file.isUploaded()) {
+            throw new BusinessException(ProjectErrorCode.FILE_NOT_UPLOADED);
+        }
+        if (file.getFilePurpose() != FilePurpose.CONTRACT_DOCUMENT) {
+            throw new BusinessException(ProjectErrorCode.FILE_PURPOSE_MISMATCH);
+        }
+        return file;
+    }
+
+    private FileObject getFileInProject(Project project, UUID fileObjectId, CurrentMember member) {
+        return fileObjectRepository.findByFileObjectIdAndCompanyId(fileObjectId, member.companyId())
+                .filter(file -> file.belongsTo(project))
+                .orElseThrow(() -> new BusinessException(ProjectErrorCode.FILE_NOT_FOUND));
+    }
+}
