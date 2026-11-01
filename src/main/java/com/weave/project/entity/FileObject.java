@@ -1,5 +1,8 @@
 package com.weave.project.entity;
 
+import com.weave.global.util.BusinessTime;
+import com.weave.project.entity.enums.FilePurpose;
+import com.weave.project.entity.enums.UploadStatus;
 import jakarta.persistence.*;
 import java.time.OffsetDateTime;
 import java.util.UUID;
@@ -44,11 +47,13 @@ public class FileObject {
     @Column(name = "sha256", nullable = false, length = 64, columnDefinition = "char(64)")
     private String sha256;
 
+    @Enumerated(EnumType.STRING)
     @Column(name = "upload_status", nullable = false, length = 30)
-    private String uploadStatus;
+    private UploadStatus uploadStatus;
 
+    @Enumerated(EnumType.STRING)
     @Column(name = "file_purpose", nullable = false, length = 30)
-    private String filePurpose;
+    private FilePurpose filePurpose;
 
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
@@ -56,4 +61,43 @@ public class FileObject {
     // 작성·처리자 (company_member) — ERD상 관계선 없이 ID만 보관
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
+
+    /** 업로드 URL 발급 시점에 PENDING 상태로 만든다 */
+    public static FileObject createPending(UUID companyId, Project project, String objectKey, String originalFilename,
+                                           String mimeType, long sizeBytes, String sha256, FilePurpose filePurpose,
+                                           UUID createdBy) {
+        FileObject file = new FileObject();
+        file.companyId = companyId;
+        file.project = project;
+        file.objectKey = objectKey;
+        file.originalFilename = originalFilename;
+        file.mimeType = mimeType;
+        file.sizeBytes = sizeBytes;
+        file.sha256 = sha256;
+        file.uploadStatus = UploadStatus.PENDING;
+        file.filePurpose = filePurpose;
+        file.createdAt = BusinessTime.now();
+        file.createdBy = createdBy;
+        return file;
+    }
+
+    public boolean isUploaded() {
+        return uploadStatus == UploadStatus.UPLOADED;
+    }
+
+    public boolean isCreatedBy(UUID companyMemberId) {
+        return createdBy.equals(companyMemberId);
+    }
+
+    public boolean belongsTo(Project other) {
+        return project.getProjectId().equals(other.getProjectId());
+    }
+
+    public void markUploaded() {
+        this.uploadStatus = UploadStatus.UPLOADED;
+    }
+
+    public void markFailed() {
+        this.uploadStatus = UploadStatus.FAILED;
+    }
 }

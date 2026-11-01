@@ -1,0 +1,75 @@
+package com.weave.project.service;
+
+import com.weave.global.auth.CompanyRole;
+import com.weave.global.auth.CurrentMember;
+import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
+import com.weave.project.entity.Project;
+import com.weave.project.exception.ProjectErrorCode;
+import com.weave.project.repository.ProjectRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+
+import java.util.UUID;
+
+/**
+ * A파트 권한 확인.
+ * <ul>
+ *   <li>회사 역할(ADMIN/PM/MEMBER): 실제로 확인한다</li>
+ *   <li>프로젝트 역할(이 프로젝트의 멤버·PM인지): G파트 메서드가 생기기 전까지 항상 통과한다</li>
+ * </ul>
+ * 다른 회사의 프로젝트는 존재를 숨기기 위해 404(PROJECT_NOT_FOUND)로 응답한다.
+ */
+@Component
+@RequiredArgsConstructor
+public class ProjectAccessChecker {
+
+    private final ProjectRepository projectRepository;
+
+    public void requireCompanyRole(CurrentMember member, CompanyRole... roles) {
+        if (!member.hasAnyRole(roles)) {
+            throw new BusinessException(GlobalErrorCode.FORBIDDEN);
+        }
+    }
+
+    /** 같은 회사의 프로젝트 (프로젝트 역할 확인 없음) */
+    public Project getProject(UUID projectId, CurrentMember member) {
+        return projectRepository.findByProjectIdAndCompanyId(projectId, member.companyId())
+                .orElseThrow(() -> new BusinessException(ProjectErrorCode.NOT_FOUND));
+    }
+
+    /** 같은 회사의 프로젝트를 잠가서 조회 (버전 번호를 매기는 작업용) */
+    public Project getProjectForUpdate(UUID projectId, CurrentMember member) {
+        return projectRepository.findForUpdate(projectId, member.companyId())
+                .orElseThrow(() -> new BusinessException(ProjectErrorCode.NOT_FOUND));
+    }
+
+    /** 권한: 프로젝트 멤버 */
+    public Project getProjectAsMember(UUID projectId, CurrentMember member) {
+        Project project = getProject(projectId, member);
+        checkProjectMember(project, member);
+        return project;
+    }
+
+    /** 권한: 이 프로젝트의 PM */
+    public Project getProjectAsPm(UUID projectId, CurrentMember member) {
+        Project project = getProject(projectId, member);
+        checkProjectPm(project, member);
+        return project;
+    }
+
+    /** 권한: 이 프로젝트의 PM (프로젝트 잠금) */
+    public Project getProjectAsPmForUpdate(UUID projectId, CurrentMember member) {
+        Project project = getProjectForUpdate(projectId, member);
+        checkProjectPm(project, member);
+        return project;
+    }
+
+    private void checkProjectMember(Project project, CurrentMember member) {
+        // TODO(G 연결): CommonFacade에 프로젝트 멤버 확인 메서드가 생기면 연결. 그 전까지는 항상 통과.
+    }
+
+    private void checkProjectPm(Project project, CurrentMember member) {
+        // TODO(G 연결): CommonFacade에 프로젝트 PM 확인 메서드가 생기면 연결. 그 전까지는 항상 통과.
+    }
+}

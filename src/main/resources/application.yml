@@ -15,6 +15,12 @@ spring:
       hibernate:
         jdbc:
           time_zone: UTC
+  jackson:
+    # 응답 시각은 UTC(…Z)로 통일
+    time-zone: UTC
+    generator:
+      # 금액·단가를 500000 형태로 (5E+5 방지)
+      write-bigdecimal-as-plain: true
 
 app:
   security:
@@ -25,3 +31,10 @@ app:
       access-token-ttl-seconds: ${APP_ACCESS_TOKEN_TTL_SECONDS:3600}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000}
+
+# 파일 저장소 (S3). 운영은 기본 자격 증명(IRSA 등)을 쓰고, local은 application-local.yml에서 LocalStack으로 덮어씀
+storage:
+  s3:
+    bucket: ${S3_BUCKET:weave-files}
+    region: ${AWS_REGION:ap-northeast-2}
+    presign-expiration: 15m
