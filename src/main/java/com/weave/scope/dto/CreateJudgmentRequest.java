@@ -1,6 +1,5 @@
 package com.weave.scope.dto;
 
-import com.weave.scope.entity.enums.ScopeStatus;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 

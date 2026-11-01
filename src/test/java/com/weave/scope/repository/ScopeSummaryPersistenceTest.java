@@ -1,11 +1,13 @@
 package com.weave.scope.repository;
 
+import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.scope.dto.ScopeStatus;
 import com.weave.scope.dto.ScopeSummary;
 import com.weave.scope.dto.ScopeSummaryQuery;
 import com.weave.scope.dto.ScopeSummaryResponse;
 import com.weave.scope.entity.PmJudgment;
-import com.weave.scope.entity.enums.ScopeStatus;
 import com.weave.scope.facade.ScopeFacade;
+import com.weave.scope.service.JudgmentService;
 import com.weave.scope.service.ScopeSummaryService;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.DisplayName;
@@ -15,6 +17,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -31,7 +34,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({ScopeSummaryService.class, ScopeFacade.class})
+@Import({ScopeSummaryService.class, JudgmentService.class, ScopeFacade.class})
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
 class ScopeSummaryPersistenceTest {
 
@@ -46,6 +49,10 @@ class ScopeSummaryPersistenceTest {
 
     @Autowired
     private EntityManager entityManager;
+
+    // ScopeFacade → JudgmentService가 B Facade를 필요로 한다 (이 테스트에서는 호출하지 않음)
+    @MockitoBean
+    private ChangeRequestFacade changeRequestFacade;
 
     private final OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
 

@@ -1,13 +1,17 @@
 package com.weave.scope.service;
 
+import com.weave.changerequest.dto.ReviewItemsResponse;
+import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
+import com.weave.scope.dto.ConfirmedJudgmentView;
 import com.weave.scope.dto.CreateJudgmentRequest;
 import com.weave.scope.dto.JudgmentHistoryResponse;
 import com.weave.scope.dto.JudgmentResponse;
+import com.weave.scope.dto.ScopeStatus;
 import com.weave.scope.entity.ItemEvidence;
 import com.weave.scope.entity.JudgmentEvidence;
 import com.weave.scope.entity.PmJudgment;
-import com.weave.scope.entity.enums.ScopeStatus;
 import com.weave.scope.exception.ScopeErrorCode;
 import com.weave.scope.repository.ItemEvidenceRepository;
 import com.weave.scope.repository.JudgmentEvidenceRepository;
@@ -51,6 +55,9 @@ class JudgmentServiceTest {
 
     @Mock
     private ItemEvidenceRepository itemEvidenceRepository;
+
+    @Mock
+    private ChangeRequestFacade changeRequestFacade;
 
     @InjectMocks
     private JudgmentService judgmentService;
@@ -236,6 +243,74 @@ class JudgmentServiceTest {
         assertThat(second.evidences().get(1).excludedAt()).isNull();
         assertThat(second.evidences().get(1).excludedBy()).isNull();
         assertThat(second.evidences().get(1).exclusionReason()).isNull();
+    }
+
+    @Test
+    @DisplayName("확정 판단 조회: B 항목 순서대로 항목마다 최근 판단을 주고, 판단 없는 항목은 판단 값이 null")
+    void confirmedJudgmentsPerItem() {
+        UUID reviewVersionId = UUID.randomUUID();
+        ReviewItemsResponse.Item judged = reviewItem();
+        ReviewItemsResponse.Item unjudged = reviewItem();
+        when(changeRequestFacade.getReviewItems(reviewVersionId)).thenReturn(reviewItems(reviewVersionId, judged, unjudged));
+        PmJudgment latest = judgment(judged.requestItemId(), ScopeStatus.OUT_OF_SCOPE, OffsetDateTime.now());
+        when(pmJudgmentRepository.findLatestByRequestItemIds(List.of(judged.requestItemId(), unjudged.requestItemId())))
+                .thenReturn(List.of(latest));
+
+        List<ConfirmedJudgmentView> views = judgmentService.getConfirmedJudgments(reviewVersionId);
+
+        assertThat(views).containsExactly(
+                new ConfirmedJudgmentView(judged.requestItemId(), judged.stableItemKey(), latest.getPmJudgmentId(),
+                        ScopeStatus.OUT_OF_SCOPE, "사유", null, latest.getJudgedAt()),
+                new ConfirmedJudgmentView(unjudged.requestItemId(), unjudged.stableItemKey(),
+                        null, null, null, null, null));
+    }
+
+    @Test
+    @DisplayName("확정 판단 조회: 항목이 없는 검토 버전은 빈 목록, 판단은 조회하지 않는다")
+    void confirmedJudgmentsWithoutItems() {
+        UUID reviewVersionId = UUID.randomUUID();
+        when(changeRequestFacade.getReviewItems(reviewVersionId)).thenReturn(reviewItems(reviewVersionId));
+
+        assertThat(judgmentService.getConfirmedJudgments(reviewVersionId)).isEmpty();
+        verify(pmJudgmentRepository, never()).findLatestByRequestItemIds(anyCollection());
+    }
+
+    @Test
+    @DisplayName("확정 판단 조회: 검토 버전 ID가 null이면 IllegalArgumentException, B를 호출하지 않는다")
+    void confirmedJudgmentsRejectsNullReviewVersion() {
+        assertThatThrownBy(() -> judgmentService.getConfirmedJudgments(null))
+                .isInstanceOf(IllegalArgumentException.class);
+        verify(changeRequestFacade, never()).getReviewItems(any());
+    }
+
+    @Test
+    @DisplayName("확정 판단 조회: 없는 검토 버전이면 B의 404 예외를 그대로 던진다")
+    void confirmedJudgmentsPropagatesMissingReviewVersion() {
+        UUID reviewVersionId = UUID.randomUUID();
+        when(changeRequestFacade.getReviewItems(reviewVersionId))
+                .thenThrow(new BusinessException(GlobalErrorCode.NOT_FOUND, "검토 버전을 찾을 수 없습니다."));
+
+        assertThatThrownBy(() -> judgmentService.getConfirmedJudgments(reviewVersionId))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(GlobalErrorCode.NOT_FOUND);
+        verify(pmJudgmentRepository, never()).findLatestByRequestItemIds(anyCollection());
+    }
+
+    private ReviewItemsResponse.Item reviewItem() {
+        return new ReviewItemsResponse.Item(
+                UUID.randomUUID(), UUID.randomUUID(), "항목 내용", null, null, null, null, null);
+    }
+
+    private ReviewItemsResponse reviewItems(UUID reviewVersionId, ReviewItemsResponse.Item... items) {
+        return new ReviewItemsResponse(
+                reviewVersionId, UUID.randomUUID(), PROJECT_ID, UUID.randomUUID(), List.of(), List.of(items));
+    }
+
+    private PmJudgment judgment(UUID requestItemId, ScopeStatus status, OffsetDateTime judgedAt) {
+        PmJudgment judgment = PmJudgment.create(requestItemId, ACTOR_ID, status, "사유", judgedAt);
+        ReflectionTestUtils.setField(judgment, "pmJudgmentId", UUID.randomUUID());
+        return judgment;
     }
 
     // DB 없이 만든 판단이라 ID는 직접 채운다

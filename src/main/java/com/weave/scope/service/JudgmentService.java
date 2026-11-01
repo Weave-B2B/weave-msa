@@ -1,6 +1,9 @@
 package com.weave.scope.service;
 
+import com.weave.changerequest.dto.ReviewItemsResponse;
+import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.global.exception.BusinessException;
+import com.weave.scope.dto.ConfirmedJudgmentView;
 import com.weave.scope.dto.CreateJudgmentRequest;
 import com.weave.scope.dto.JudgmentHistoryResponse;
 import com.weave.scope.dto.JudgmentResponse;
@@ -22,10 +25,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * C-09: 범위 판단 확정, C-10: 범위 판단 이력 조회
+ * C-09: 범위 판단 확정, C-10: 범위 판단 이력 조회, ScopeFacade.getConfirmedJudgments: 검토 버전의 항목별 현재 판단 (E)
  *
  * G의 프로젝트 접근 권한·감사 기록, B의 요청 항목 확인은 Facade 연동 후 추가한다.
  */
@@ -37,6 +41,7 @@ public class JudgmentService {
     private final PmJudgmentRepository pmJudgmentRepository;
     private final JudgmentEvidenceRepository judgmentEvidenceRepository;
     private final ItemEvidenceRepository itemEvidenceRepository;
+    private final ChangeRequestFacade changeRequestFacade;
 
     @Transactional
     public JudgmentResponse create(
@@ -113,6 +118,44 @@ public class JudgmentService {
         }
 
         return new JudgmentHistoryResponse(requestItemId, history);
+    }
+
+    public List<ConfirmedJudgmentView> getConfirmedJudgments(UUID reviewVersionId) {
+        // 입력 오류는 호출 측(다른 파트 코드) 버그라 API 오류 코드가 아니라 IllegalArgumentException으로 막는다
+        if (reviewVersionId == null) {
+            throw new IllegalArgumentException("reviewVersionId가 null입니다");
+        }
+
+        // 없는 검토 버전이면 B가 BusinessException(NOT_FOUND)을 던진다
+        List<ReviewItemsResponse.Item> items = changeRequestFacade.getReviewItems(reviewVersionId).items();
+        if (items.isEmpty()) {
+            return List.of();
+        }
+
+        Map<UUID, PmJudgment> latestByItem = pmJudgmentRepository
+                .findLatestByRequestItemIds(items.stream().map(ReviewItemsResponse.Item::requestItemId).toList())
+                .stream()
+                .collect(Collectors.toMap(PmJudgment::getRequestItemId, Function.identity()));
+
+        // TODO(G): 최근 완료 범위 분석의 assessments[].approved_change_ref를 approvedChangeRef에 넣는다 (E 확인은 결과 수신 때 끝남)
+        return items.stream()
+                .map(item -> {
+                    PmJudgment judgment = latestByItem.get(item.requestItemId());
+                    if (judgment == null) {
+                        return new ConfirmedJudgmentView(
+                                item.requestItemId(), item.stableItemKey(), null, null, null, null, null);
+                    }
+                    return new ConfirmedJudgmentView(
+                            item.requestItemId(),
+                            item.stableItemKey(),
+                            judgment.getPmJudgmentId(),
+                            judgment.getScopeStatus(),
+                            judgment.getJudgmentReason(),
+                            null,
+                            judgment.getJudgedAt()
+                    );
+                })
+                .toList();
     }
 
     private JudgmentHistoryResponse.Evidence toEvidence(ItemEvidence evidence) {

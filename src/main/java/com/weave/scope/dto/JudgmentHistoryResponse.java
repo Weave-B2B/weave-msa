@@ -1,7 +1,6 @@
 package com.weave.scope.dto;
 
 import com.weave.scope.entity.enums.EvidenceOrigin;
-import com.weave.scope.entity.enums.ScopeStatus;
 
 import java.time.OffsetDateTime;
 import java.util.List;

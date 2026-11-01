@@ -1,7 +1,9 @@
 package com.weave.scope.facade;
 
+import com.weave.scope.dto.ConfirmedJudgmentView;
 import com.weave.scope.dto.ScopeSummary;
 import com.weave.scope.dto.ScopeSummaryQuery;
+import com.weave.scope.service.JudgmentService;
 import com.weave.scope.service.ScopeSummaryService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -20,6 +22,7 @@ import java.util.UUID;
 public class ScopeFacade {
 
     private final ScopeSummaryService scopeSummaryService;
+    private final JudgmentService judgmentService;
 
     /**
      * 여러 CR의 범위 요약 (B CR-02 목록 화면의 "범위 판단" 표시용).
@@ -29,5 +32,15 @@ public class ScopeFacade {
      */
     public Map<UUID, ScopeSummary> summarize(List<ScopeSummaryQuery> queries) {
         return scopeSummaryService.summarizeAll(queries);
+    }
+
+    /**
+     * 검토 버전의 요청 항목별 현재 범위 판단 (E 협의안 작성용: 포함 항목 결정, UNCLEAR 항목 협의 차단).
+     * 항목마다 가장 최근 판단 1건, B 항목 순서 유지. 판단이 없는 항목도 포함하고 판단 값은 null.
+     * reviewVersionId null은 IllegalArgumentException, 없는 검토 버전은 B의 BusinessException(NOT_FOUND).
+     * approvedChangeRef는 G 분석 조회 연동 전까지 null.
+     */
+    public List<ConfirmedJudgmentView> getConfirmedJudgments(UUID reviewVersionId) {
+        return judgmentService.getConfirmedJudgments(reviewVersionId);
     }
 }

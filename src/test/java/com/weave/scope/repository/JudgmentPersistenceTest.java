@@ -1,9 +1,9 @@
 package com.weave.scope.repository;
 
+import com.weave.scope.dto.ScopeStatus;
 import com.weave.scope.entity.ItemEvidence;
 import com.weave.scope.entity.JudgmentEvidence;
 import com.weave.scope.entity.PmJudgment;
-import com.weave.scope.entity.enums.ScopeStatus;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
