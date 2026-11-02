@@ -1,6 +1,10 @@
 package com.weave.scope.service;
 
+import com.weave.changerequest.dto.RequestItemContext;
 import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
+import com.weave.project.dto.ChunkView;
+import com.weave.project.facade.ProjectFacade;
 import com.weave.scope.dto.CreateEvidenceRequest;
 import com.weave.scope.dto.EvidenceDetailResponse;
 import com.weave.scope.dto.EvidenceExclusionResponse;
@@ -15,19 +19,27 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * C-05: 근거 인용 상세 조회, C-07: 근거 수동 추가, C-08: 근거 제외
  *
- * G의 프로젝트 접근 권한·감사 기록, B의 요청 항목 확인, A의 청크 확인은 Facade 연동 후 추가한다.
+ * C-07은 G 권한·B 요청 항목·A 청크를 확인하고, 저장과 G 감사 기록을 한 트랜잭션으로 한다.
+ * C-05·C-08의 G·B·A 연동은 다음 단계에서 추가한다.
  */
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class EvidenceService {
 
+    private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+
     private final ItemEvidenceRepository itemEvidenceRepository;
+    private final ScopeAccessChecker scopeAccessChecker;
+    private final ProjectFacade projectFacade;
+    private final ScopeAuditRecorder scopeAuditRecorder;
 
     // 제외된 근거도 조회한다 (판단 이력에서 당시 근거를 확인할 수 있어야 하므로)
     public EvidenceDetailResponse findDetail(UUID projectId, UUID evidenceId) {
@@ -66,12 +78,10 @@ public class EvidenceService {
             UUID actorMemberId,
             CreateEvidenceRequest request
     ) {
-        // TODO(G): 경로 프로젝트 접근 권한 확인
-        // TODO(B): 요청 항목 존재·경로 프로젝트 소속 확인 (아니면 404), 검토 버전 동결이면 ScopeErrorCode.REVIEW_VERSION_FROZEN, 검토 버전의 기준선 ID 조회
-        // TODO(A): 청크 존재 확인 (아니면 404), 기준선 소속 아니면 ScopeErrorCode.CHUNK_NOT_IN_BASELINE,
-        //          청크 본문에 quote가 없으면 ScopeErrorCode.QUOTE_NOT_IN_CHUNK (공백 차이 무시)
-        // A 연동 전에는 인용문 위치를 확인하지 못하므로 false로 저장한다
-        boolean locationVerified = false;
+        RequestItemContext item = scopeAccessChecker.requireEditableItem(actorMemberId, projectId, requestItemId);
+        verifyQuoteInBaselineChunk(request.documentChunkId(), request.quote(), item.baselineId());
+        // 위 확인을 통과했으므로 인용문 위치가 확인된 근거다
+        boolean locationVerified = true;
 
         // DB UNIQUE는 ai_analysis_id가 NULL인 수동 근거의 중복을 막지 못해 코드에서 확인한다
         if (itemEvidenceRepository.existsByRequestItemIdAndDocumentChunkIdAndExcludedAtIsNull(
@@ -89,7 +99,7 @@ public class EvidenceService {
                 OffsetDateTime.now(ZoneOffset.UTC)
         ));
 
-        // TODO(G): 감사 기록
+        scopeAuditRecorder.recordEvidenceCreated(projectId, actorMemberId, evidence);
 
         return new EvidenceResponse(
                 evidence.getItemEvidenceId(),
@@ -130,5 +140,24 @@ public class EvidenceService {
                 evidence.getExcludedBy(),
                 evidence.getExcludedAt()
         );
+    }
+
+    // 청크 존재(404) → 검토 버전의 기준선에 포함된 문서인지(400) → 청크 본문에 인용문이 있는지(400)
+    private void verifyQuoteInBaselineChunk(UUID documentChunkId, String quote, UUID baselineId) {
+        ChunkView chunk = projectFacade.getChunks(List.of(documentChunkId)).get(documentChunkId);
+        if (chunk == null) {
+            throw new BusinessException(GlobalErrorCode.NOT_FOUND, "문서 청크를 찾을 수 없습니다.");
+        }
+        if (!chunk.baselineIds().contains(baselineId)) {
+            throw new BusinessException(ScopeErrorCode.CHUNK_NOT_IN_BASELINE);
+        }
+        if (!removeWhitespace(chunk.chunkText()).contains(removeWhitespace(quote))) {
+            throw new BusinessException(ScopeErrorCode.QUOTE_NOT_IN_CHUNK);
+        }
+    }
+
+    // 문서 추출 때 줄바꿈·띄어쓰기가 원문과 달라질 수 있어 공백을 모두 빼고 비교한다
+    private static String removeWhitespace(String text) {
+        return text == null ? "" : WHITESPACE.matcher(text).replaceAll("");
     }
 }

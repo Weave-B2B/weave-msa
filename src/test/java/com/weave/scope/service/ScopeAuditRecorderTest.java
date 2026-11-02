@@ -7,7 +7,9 @@ import com.weave.global.exception.GlobalErrorCode;
 import com.weave.project.dto.ProjectMembershipContext;
 import com.weave.project.facade.ProjectFacade;
 import com.weave.scope.dto.ScopeStatus;
+import com.weave.scope.entity.ItemEvidence;
 import com.weave.scope.entity.PmJudgment;
+import com.weave.scope.entity.enums.ConflictType;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -88,6 +90,35 @@ class ScopeAuditRecorderTest {
         AuditRecord record = captureRecord();
         assertThat(record.before()).isEmpty();
         assertThat(record.after()).containsEntry("evidenceIds", List.of());
+    }
+
+    @Test
+    @DisplayName("근거 추가 감사 기록: before는 비어 있고 after에 추가한 근거가 들어간다")
+    void recordEvidenceCreated() {
+        when(projectFacade.findMembershipContext(PROJECT_ID))
+                .thenReturn(Optional.of(new ProjectMembershipContext(PROJECT_ID, COMPANY_ID)));
+        UUID chunkId = UUID.randomUUID();
+        ItemEvidence evidence = ItemEvidence.createManual(REQUEST_ITEM_ID, chunkId, "리뷰·별점은 최초 범위 제외",
+                ConflictType.VERSION_CONFLICT, true, ACTOR_ID, OffsetDateTime.now(ZoneOffset.UTC));
+        ReflectionTestUtils.setField(evidence, "itemEvidenceId", UUID.randomUUID());
+
+        scopeAuditRecorder.recordEvidenceCreated(PROJECT_ID, ACTOR_ID, evidence);
+
+        AuditRecord record = captureRecord();
+        assertThat(record.companyId()).isEqualTo(COMPANY_ID);
+        assertThat(record.targetType()).isEqualTo("ITEM_EVIDENCE");
+        assertThat(record.targetId()).isEqualTo(evidence.getItemEvidenceId());
+        assertThat(record.action()).isEqualTo("CREATE");
+        assertThat(record.changedBy()).isEqualTo(ACTOR_ID);
+        assertThat(record.occurredAt()).isEqualTo(evidence.getCreatedAt());
+        assertThat(record.before()).isEmpty();
+        assertThat(record.after())
+                .containsEntry("requestItemId", REQUEST_ITEM_ID.toString())
+                .containsEntry("documentChunkId", chunkId.toString())
+                .containsEntry("quote", "리뷰·별점은 최초 범위 제외")
+                .containsEntry("evidenceOrigin", "MANUAL")
+                .containsEntry("conflictType", "VERSION_CONFLICT")
+                .containsEntry("locationVerified", true);
     }
 
     @Test

@@ -1,22 +1,39 @@
 package com.weave.scope;
 
 import com.jayway.jsonpath.JsonPath;
+import com.weave.changerequest.dto.RequestItemContext;
+import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.common.dto.AuditRecord;
+import com.weave.common.facade.CommonFacade;
+import com.weave.project.dto.ChunkView;
+import com.weave.project.dto.ProjectMembershipContext;
+import com.weave.project.facade.ProjectFacade;
 import jakarta.persistence.EntityManager;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -26,6 +43,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * C-05·C-07·C-08 통합 테스트: 앱 전체 + 로컬 Postgres로 HTTP 요청부터 DB 저장까지 확인한다.
  * 경우별 검증은 단위 테스트가 맡고, 여기서는 대표 흐름만 본다.
+ * G 권한·감사 기록, B 요청 항목, A 청크·회사 ID는 Mock (모든 청크가 이 항목 기준선의 문서이고 본문에 인용문이 있음).
+ * 실제 G·A·B 데이터 흐름은 Postman으로 확인한다.
  * WEAVE_DB_TEST=true 일 때만 실행. 테스트 데이터는 롤백된다.
  */
 @SpringBootTest
@@ -49,6 +68,30 @@ class EvidenceIntegrationTest {
     private final UUID requestItemId = UUID.randomUUID();
     private final UUID actorId = UUID.randomUUID();
     private final UUID chunkId = UUID.randomUUID();
+    private final UUID baselineId = UUID.randomUUID();
+
+    @MockitoBean
+    private CommonFacade commonFacade;
+
+    @MockitoBean
+    private ChangeRequestFacade changeRequestFacade;
+
+    @MockitoBean
+    private ProjectFacade projectFacade;
+
+    @BeforeEach
+    void setUp() {
+        when(changeRequestFacade.getRequestItemContext(any())).thenAnswer(invocation -> new RequestItemContext(
+                invocation.getArgument(0), UUID.randomUUID(), projectId, UUID.randomUUID(), baselineId, null));
+        when(projectFacade.getChunks(any())).thenAnswer(invocation -> {
+            Collection<UUID> ids = invocation.getArgument(0);
+            return ids.stream().collect(Collectors.toMap(id -> id, id -> new ChunkView(id,
+                    "리뷰·별점·사진 첨부는 최초 범위 제외", 2, "F-11", 0, 20, UUID.randomUUID(), 1,
+                    UUID.randomUUID(), "기능명세서", "FUNCTIONAL_SPEC", Set.of(baselineId))));
+        });
+        when(projectFacade.findMembershipContext(projectId))
+                .thenReturn(Optional.of(new ProjectMembershipContext(projectId, UUID.randomUUID())));
+    }
 
     @Test
     @DisplayName("근거를 추가하면 201과 함께 수동 근거 1건이 저장된다")
@@ -58,6 +101,7 @@ class EvidenceIntegrationTest {
                 .andExpect(jsonPath("$.itemEvidenceId").isNotEmpty())
                 .andExpect(jsonPath("$.requestItemId").value(requestItemId.toString()))
                 .andExpect(jsonPath("$.evidenceOrigin").value("MANUAL"))
+                .andExpect(jsonPath("$.locationVerified").value(true))
                 .andExpect(jsonPath("$.createdAt").isNotEmpty());
         // 테스트 트랜잭션 안이라 JPA가 아직 INSERT를 보내지 않았을 수 있다 → SQL 조회 전에 flush
         entityManager.flush();
@@ -67,6 +111,11 @@ class EvidenceIntegrationTest {
                         + " and evidence_origin = 'MANUAL' and created_by = ?",
                 Integer.class, requestItemId, chunkId, actorId);
         assertThat(evidences).isEqualTo(1);
+
+        ArgumentCaptor<AuditRecord> audit = ArgumentCaptor.forClass(AuditRecord.class);
+        verify(commonFacade).recordAudit(audit.capture());
+        assertThat(audit.getValue().targetType()).isEqualTo("ITEM_EVIDENCE");
+        assertThat(audit.getValue().changedBy()).isEqualTo(actorId);
     }
 
     @Test

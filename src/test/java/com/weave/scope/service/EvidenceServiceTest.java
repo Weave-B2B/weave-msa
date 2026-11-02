@@ -1,6 +1,10 @@
 package com.weave.scope.service;
 
+import com.weave.changerequest.dto.RequestItemContext;
 import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
+import com.weave.project.dto.ChunkView;
+import com.weave.project.facade.ProjectFacade;
 import com.weave.scope.dto.CreateEvidenceRequest;
 import com.weave.scope.dto.EvidenceDetailResponse;
 import com.weave.scope.dto.EvidenceExclusionResponse;
@@ -23,12 +27,17 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -41,9 +50,20 @@ class EvidenceServiceTest {
     private static final UUID REQUEST_ITEM_ID = UUID.randomUUID();
     private static final UUID ACTOR_ID = UUID.randomUUID();
     private static final UUID CHUNK_ID = UUID.randomUUID();
+    private static final UUID BASELINE_ID = UUID.randomUUID();
+    private static final String CHUNK_TEXT = "[A-F11][OUT] 구매 후기·별점·사진 리뷰: 리뷰·별점은 최초 범위 제외. 인용문";
 
     @Mock
     private ItemEvidenceRepository itemEvidenceRepository;
+
+    @Mock
+    private ScopeAccessChecker scopeAccessChecker;
+
+    @Mock
+    private ProjectFacade projectFacade;
+
+    @Mock
+    private ScopeAuditRecorder scopeAuditRecorder;
 
     @InjectMocks
     private EvidenceService evidenceService;
@@ -58,6 +78,11 @@ class EvidenceServiceTest {
             ReflectionTestUtils.setField(evidence, "itemEvidenceId", savedEvidenceId);
             return evidence;
         });
+        // 기본: 권한·항목 확인 통과(동결 안 됨), 청크는 검토 버전의 기준선 문서이고 본문에 인용문이 있음
+        lenient().when(scopeAccessChecker.requireEditableItem(ACTOR_ID, PROJECT_ID, REQUEST_ITEM_ID))
+                .thenReturn(new RequestItemContext(REQUEST_ITEM_ID, UUID.randomUUID(), PROJECT_ID, UUID.randomUUID(),
+                        BASELINE_ID, null));
+        lenient().when(projectFacade.getChunks(List.of(CHUNK_ID))).thenReturn(Map.of(CHUNK_ID, chunk(CHUNK_TEXT, Set.of(BASELINE_ID))));
     }
 
     @Test
@@ -85,13 +110,99 @@ class EvidenceServiceTest {
     }
 
     @Test
-    @DisplayName("A 연동 전에는 인용문 위치를 확인하지 못해 locationVerified는 false다")
-    void locationIsNotVerifiedBeforeChunkLookup() {
+    @DisplayName("청크·기준선·인용문 확인을 통과하면 locationVerified는 true다")
+    void locationIsVerifiedAfterChunkCheck() {
         EvidenceResponse response = evidenceService.create(PROJECT_ID, REQUEST_ITEM_ID, ACTOR_ID,
                 new CreateEvidenceRequest(CHUNK_ID, "인용문", null));
 
-        assertThat(response.locationVerified()).isFalse();
+        assertThat(response.locationVerified()).isTrue();
         assertThat(response.conflictType()).isNull();
+    }
+
+    @Test
+    @DisplayName("근거 추가 전에 권한·항목·동결을 변경용으로 확인한다")
+    void createChecksEditableItemFirst() {
+        evidenceService.create(PROJECT_ID, REQUEST_ITEM_ID, ACTOR_ID, new CreateEvidenceRequest(CHUNK_ID, "인용문", null));
+
+        verify(scopeAccessChecker).requireEditableItem(ACTOR_ID, PROJECT_ID, REQUEST_ITEM_ID);
+    }
+
+    @Test
+    @DisplayName("동결된 검토 버전이면 409, A를 조회하지 않고 저장하지 않는다")
+    void createOnFrozenReviewVersionReturns409() {
+        when(scopeAccessChecker.requireEditableItem(ACTOR_ID, PROJECT_ID, REQUEST_ITEM_ID))
+                .thenThrow(new BusinessException(ScopeErrorCode.REVIEW_VERSION_FROZEN));
+
+        assertCreateError(new CreateEvidenceRequest(CHUNK_ID, "인용문", null), ScopeErrorCode.REVIEW_VERSION_FROZEN);
+        verify(projectFacade, never()).getChunks(any());
+    }
+
+    @Test
+    @DisplayName("없는 청크면 404")
+    void missingChunkReturns404() {
+        when(projectFacade.getChunks(List.of(CHUNK_ID))).thenReturn(Map.of());
+
+        assertCreateError(new CreateEvidenceRequest(CHUNK_ID, "인용문", null), GlobalErrorCode.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("검토 버전의 기준선에 없는 문서의 청크면 400")
+    void chunkOutsideBaselineReturns400() {
+        when(projectFacade.getChunks(List.of(CHUNK_ID)))
+                .thenReturn(Map.of(CHUNK_ID, chunk(CHUNK_TEXT, Set.of(UUID.randomUUID()))));
+
+        assertCreateError(new CreateEvidenceRequest(CHUNK_ID, "인용문", null), ScopeErrorCode.CHUNK_NOT_IN_BASELINE);
+    }
+
+    @Test
+    @DisplayName("청크 본문에 없는 인용문이면 400")
+    void quoteNotInChunkReturns400() {
+        assertCreateError(new CreateEvidenceRequest(CHUNK_ID, "사진 첨부는 범위 포함", null), ScopeErrorCode.QUOTE_NOT_IN_CHUNK);
+    }
+
+    @Test
+    @DisplayName("인용문과 청크 본문의 띄어쓰기·줄바꿈이 달라도 같은 문장이면 통과한다")
+    void quoteMatchesIgnoringWhitespace() {
+        EvidenceResponse response = evidenceService.create(PROJECT_ID, REQUEST_ITEM_ID, ACTOR_ID,
+                new CreateEvidenceRequest(CHUNK_ID, "리뷰·별점은\n최초범위   제외", null));
+
+        assertThat(response.locationVerified()).isTrue();
+    }
+
+    @Test
+    @DisplayName("근거를 추가하면 저장한 근거로 감사 기록을 남긴다")
+    void createRecordsAudit() {
+        evidenceService.create(PROJECT_ID, REQUEST_ITEM_ID, ACTOR_ID, new CreateEvidenceRequest(CHUNK_ID, "인용문", null));
+
+        ArgumentCaptor<ItemEvidence> audited = ArgumentCaptor.forClass(ItemEvidence.class);
+        verify(scopeAuditRecorder).recordEvidenceCreated(eq(PROJECT_ID),
+                eq(ACTOR_ID), audited.capture());
+        assertThat(audited.getValue().getItemEvidenceId()).isEqualTo(savedEvidenceId);
+    }
+
+    @Test
+    @DisplayName("감사 기록이 실패하면 예외를 그대로 던진다 (트랜잭션이 저장도 취소)")
+    void createPropagatesAuditFailure() {
+        doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN)).when(scopeAuditRecorder).recordEvidenceCreated(any(), any(), any());
+
+        assertThatThrownBy(() -> evidenceService.create(PROJECT_ID, REQUEST_ITEM_ID, ACTOR_ID,
+                new CreateEvidenceRequest(CHUNK_ID, "인용문", null)))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    // 검증에 실패하면 저장·감사 기록을 하지 않는다
+    private void assertCreateError(CreateEvidenceRequest request, Object expectedCode) {
+        assertThatThrownBy(() -> evidenceService.create(PROJECT_ID, REQUEST_ITEM_ID, ACTOR_ID, request))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(expectedCode);
+        verify(itemEvidenceRepository, never()).save(any());
+        verify(scopeAuditRecorder, never()).recordEvidenceCreated(any(), any(), any());
+    }
+
+    private ChunkView chunk(String text, Set<UUID> baselineIds) {
+        return new ChunkView(CHUNK_ID, text, 2, "F-11", 0, text.length(), UUID.randomUUID(), 1,
+                UUID.randomUUID(), "기능명세서", "FUNCTIONAL_SPEC", baselineIds);
     }
 
     @Test
@@ -106,8 +217,9 @@ class EvidenceServiceTest {
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ScopeErrorCode.EVIDENCE_DUPLICATE);
 
-        // 중복이면 저장하지 않는다
+        // 중복이면 저장·감사 기록을 하지 않는다
         verify(itemEvidenceRepository, never()).save(any());
+        verify(scopeAuditRecorder, never()).recordEvidenceCreated(any(), any(), any());
     }
 
     @Test

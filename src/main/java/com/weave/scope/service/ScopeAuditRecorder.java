@@ -6,6 +6,7 @@ import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.project.dto.ProjectMembershipContext;
 import com.weave.project.facade.ProjectFacade;
+import com.weave.scope.entity.ItemEvidence;
 import com.weave.scope.entity.PmJudgment;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -26,6 +27,7 @@ import java.util.UUID;
 public class ScopeAuditRecorder {
 
     static final String TARGET_PM_JUDGMENT = "PM_JUDGMENT";
+    static final String TARGET_ITEM_EVIDENCE = "ITEM_EVIDENCE";
     static final String ACTION_CREATE = "CREATE";
 
     private final CommonFacade commonFacade;
@@ -48,6 +50,31 @@ public class ScopeAuditRecorder {
                 after,
                 null,
                 saved.getJudgedAt()
+        ));
+    }
+
+    /** C-07: before 없음, after = 추가한 근거 */
+    public void recordEvidenceCreated(UUID projectId, UUID actorMemberId, ItemEvidence evidence) {
+        Map<String, Object> after = new LinkedHashMap<>();
+        after.put("itemEvidenceId", evidence.getItemEvidenceId().toString());
+        after.put("requestItemId", evidence.getRequestItemId().toString());
+        after.put("documentChunkId", evidence.getDocumentChunkId().toString());
+        after.put("quote", evidence.getQuote());
+        after.put("evidenceOrigin", evidence.getEvidenceOrigin().name());
+        after.put("conflictType", evidence.getConflictType() == null ? null : evidence.getConflictType().name());
+        after.put("locationVerified", evidence.getLocationVerified());
+
+        commonFacade.recordAudit(new AuditRecord(
+                companyIdOf(projectId),
+                projectId,
+                TARGET_ITEM_EVIDENCE,
+                evidence.getItemEvidenceId(),
+                ACTION_CREATE,
+                actorMemberId,
+                Map.of(),
+                after,
+                null,
+                evidence.getCreatedAt()
         ));
     }
 
