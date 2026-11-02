@@ -3,6 +3,7 @@ package com.weave.agreement.controller;
 import static com.weave.agreement.dto.AgreementDtos.*;
 
 import com.weave.agreement.service.AgreementService;
+import com.weave.global.auth.CurrentMember;
 import jakarta.validation.Valid;
 import java.net.URI;
 import java.util.List;
@@ -15,60 +16,62 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/v1/agreements")
 @RequiredArgsConstructor
 public class AgreementController {
-    private static final String ACTOR_HEADER = "X-Company-Member-Id";
     private final AgreementService agreementService;
 
     @PostMapping("/proposal-ai-jobs")
-    public ResponseEntity<AiDraftResponse> requestAiDraft(@RequestHeader(ACTOR_HEADER) UUID actorId,
+    public ResponseEntity<AiDraftResponse> requestAiDraft(CurrentMember member,
             @Valid @RequestBody AiDraftRequest request) {
-        return ResponseEntity.accepted().body(agreementService.requestAiDraft(request, actorId));
+        return ResponseEntity.accepted().body(
+                agreementService.requestAiDraft(request, member.companyMemberId()));
     }
 
     @PostMapping("/proposals")
-    public ResponseEntity<ProposalResponse> createVersion(@RequestHeader(ACTOR_HEADER) UUID actorId,
+    public ResponseEntity<ProposalResponse> createVersion(CurrentMember member,
             @Valid @RequestBody ProposalCreateRequest request) {
-        ProposalResponse response = agreementService.createVersion(request, actorId);
+        ProposalResponse response = agreementService.createVersion(request, member.companyMemberId());
         return ResponseEntity.created(URI.create("/api/v1/agreements/proposals/" + response.proposalVersionId()))
                 .body(response);
     }
 
     @GetMapping("/reviews/{reviewVersionId}/proposals")
-    public List<ProposalResponse> listVersions(@RequestHeader(ACTOR_HEADER) UUID actorId,
+    public List<ProposalResponse> listVersions(CurrentMember member,
             @PathVariable UUID reviewVersionId) {
-        return agreementService.listVersions(reviewVersionId, actorId);
+        return agreementService.listVersions(reviewVersionId, member.companyMemberId());
     }
 
     @GetMapping("/proposals/{proposalVersionId}")
-    public ProposalResponse getProposal(@RequestHeader(ACTOR_HEADER) UUID actorId,
+    public ProposalResponse getProposal(CurrentMember member,
             @PathVariable UUID proposalVersionId) {
-        return agreementService.getProposal(proposalVersionId, actorId);
+        return agreementService.getProposal(proposalVersionId, member.companyMemberId());
     }
 
     @PatchMapping("/proposals/{proposalVersionId}")
-    public ProposalResponse updateDraft(@RequestHeader(ACTOR_HEADER) UUID actorId,
+    public ProposalResponse updateDraft(CurrentMember member,
             @PathVariable UUID proposalVersionId, @Valid @RequestBody ProposalUpdateRequest request) {
-        return agreementService.updateDraft(proposalVersionId, request, actorId);
+        return agreementService.updateDraft(proposalVersionId, request, member.companyMemberId());
     }
 
     @PostMapping("/proposals/{proposalVersionId}/deliveries")
-    public ResponseEntity<DeliveryResponse> recordDelivery(@RequestHeader(ACTOR_HEADER) UUID actorId,
+    public ResponseEntity<DeliveryResponse> recordDelivery(CurrentMember member,
             @PathVariable UUID proposalVersionId, @Valid @RequestBody DeliveryCreateRequest request) {
-        DeliveryResponse response = agreementService.recordDelivery(proposalVersionId, request, actorId);
+        DeliveryResponse response = agreementService.recordDelivery(
+                proposalVersionId, request, member.companyMemberId());
         return ResponseEntity.created(URI.create("/api/v1/agreements/deliveries/" + response.deliveryRecordId()))
                 .body(response);
     }
 
     @GetMapping("/reviews/{reviewVersionId}/history")
-    public List<HistoryEvent> getHistory(@RequestHeader(ACTOR_HEADER) UUID actorId,
+    public List<HistoryEvent> getHistory(CurrentMember member,
             @PathVariable UUID reviewVersionId) {
-        return agreementService.getHistory(reviewVersionId, actorId);
+        return agreementService.getHistory(reviewVersionId, member.companyMemberId());
     }
 
     @PostMapping("/deliveries/{deliveryRecordId}/responses")
-    public ResponseEntity<CustomerResponseView> recordResponse(@RequestHeader(ACTOR_HEADER) UUID actorId,
+    public ResponseEntity<CustomerResponseView> recordResponse(CurrentMember member,
             @PathVariable UUID deliveryRecordId,
             @Valid @RequestBody CustomerResponseCreateRequest request) {
-        CustomerResponseView response = agreementService.recordResponse(deliveryRecordId, request, actorId);
+        CustomerResponseView response = agreementService.recordResponse(
+                deliveryRecordId, request, member.companyMemberId());
         return ResponseEntity.created(URI.create("/api/v1/agreements/responses/" + response.customerResponseId()))
                 .body(response);
     }

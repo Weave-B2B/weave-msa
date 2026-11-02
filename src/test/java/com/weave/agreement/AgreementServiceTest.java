@@ -10,7 +10,6 @@ import com.weave.agreement.entity.*;
 import com.weave.agreement.exception.AgreementErrorCode;
 import com.weave.agreement.repository.*;
 import com.weave.agreement.service.AgreementService;
-import com.weave.changerequest.dto.CurrentReviewItems;
 import com.weave.changerequest.dto.ReviewContext;
 import com.weave.changerequest.dto.ReviewItemsResponse;
 import com.weave.changerequest.facade.ChangeRequestFacade;
@@ -22,6 +21,7 @@ import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.project.facade.ProjectFacade;
 import com.weave.project.dto.AgreementBaselineCommand;
+import com.weave.project.dto.ProjectMembershipContext;
 import com.weave.scope.dto.ConfirmedJudgmentView;
 import com.weave.scope.dto.ScopeStatus;
 import com.weave.scope.facade.ScopeFacade;
@@ -48,6 +48,7 @@ class AgreementServiceTest {
 
     private final UUID actorId = UUID.randomUUID();
     private final UUID projectId = UUID.randomUUID();
+    private final UUID companyId = UUID.randomUUID();
     private final UUID reviewId = UUID.randomUUID();
     private final UUID proposalId = UUID.randomUUID();
     private final UUID baselineId = UUID.randomUUID();
@@ -61,13 +62,14 @@ class AgreementServiceTest {
         UUID requestItemId = UUID.randomUUID();
         UUID stableItemKey = UUID.randomUUID();
         when(changeRequests.getReviewContext(reviewId))
-                .thenReturn(new ReviewContext(reviewId, projectId, baselineId, OffsetDateTime.now()));
+                .thenReturn(new ReviewContext(reviewId, projectId, baselineId, OffsetDateTime.now(),
+                        changeRequestId, 1, true));
+        when(projects.findMembershipContext(projectId))
+                .thenReturn(Optional.of(new ProjectMembershipContext(projectId, companyId)));
         when(changeRequests.getReviewItems(reviewId)).thenReturn(new ReviewItemsResponse(
                 reviewId, changeRequestId, projectId, baselineId, List.of(),
                 List.of(new ReviewItemsResponse.Item(requestItemId, stableItemKey, "변경 항목",
                         "CHANGE", null, null, null, "CUSTOMER"))));
-        when(changeRequests.getCurrentReviewItems(changeRequestId)).thenReturn(
-                new CurrentReviewItems(changeRequestId, projectId, reviewId, List.of(requestItemId)));
         when(scopes.getConfirmedJudgments(reviewId)).thenReturn(List.of(new ConfirmedJudgmentView(
                 requestItemId, stableItemKey, UUID.randomUUID(), ScopeStatus.OUT_OF_SCOPE,
                 "계약 범위 밖", null, OffsetDateTime.now())));
@@ -85,6 +87,11 @@ class AgreementServiceTest {
         assertEquals(1, response.versionNo());
         assertEquals(ProposalStatus.DRAFT, response.status());
         assertEquals(64, response.contentHash().length());
+        verify(common).recordAudit(argThat(audit -> audit.companyId().equals(companyId)
+                && audit.projectId().equals(projectId)
+                && audit.targetType().equals("PROPOSAL_VERSION")
+                && audit.action().equals("CREATED")
+                && audit.after().get("contentHash").equals(response.contentHash())));
     }
 
     @Test
@@ -138,8 +145,8 @@ class AgreementServiceTest {
     @Test
     void 최신_검토_버전이_아니면_협의안을_만들_수_없다() {
         var items = changeRequests.getReviewItems(reviewId);
-        when(changeRequests.getCurrentReviewItems(items.changeRequestId())).thenReturn(
-                new CurrentReviewItems(items.changeRequestId(), projectId, UUID.randomUUID(), List.of()));
+        when(changeRequests.getReviewContext(reviewId)).thenReturn(new ReviewContext(
+                reviewId, projectId, baselineId, OffsetDateTime.now(), items.changeRequestId(), 1, false));
 
         BusinessException exception = assertThrows(BusinessException.class, () -> service.createVersion(
                 new ProposalCreateRequest(reviewId, "협의안", new BigDecimal("100.00"), "KRW"), actorId));
@@ -175,9 +182,11 @@ class AgreementServiceTest {
                 deliveryId, CustomerResponseStatus.APPROVED)).thenReturn(false);
         when(responses.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
+        UUID requestItemId = changeRequests.getReviewItems(reviewId).items().getFirst().requestItemId();
         FinalAgreementInput agreement = new FinalAgreementInput(projectId, null, null,
                 CommercialDecision.PAID, new BigDecimal("100.00"), "KRW", true, true,
-                List.of(new AgreementItemInput(UUID.randomUUID(), "범위", new BigDecimal("90.00"), ChargeType.PAID)));
+                List.of(new AgreementItemInput(requestItemId, "범위",
+                        new BigDecimal("90.00"), ChargeType.PAID)));
         CustomerResponseCreateRequest request = new CustomerResponseCreateRequest(
                 CustomerResponseStatus.APPROVED, "승인", "고객", null, OffsetDateTime.now(), List.of(), agreement);
 
@@ -247,7 +256,7 @@ class AgreementServiceTest {
             field.set(agreement, UUID.randomUUID());
             return agreement;
         });
-        when(items.saveAll(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(items.saveAllAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
         FinalAgreementInput agreement = new FinalAgreementInput(projectId, documentVersionId, baselineId,
                 CommercialDecision.PAID, new BigDecimal("100.00"), "KRW", true, true,
                 List.of(new AgreementItemInput(requestItemId, "추가 범위",
@@ -262,6 +271,38 @@ class AgreementServiceTest {
                         && command.previousBaselineId().equals(baselineId)
                         && command.agreementDocumentVersionId().equals(documentVersionId)
                         && command.requestedBy().equals(actorId)));
+        verify(common).recordAudit(argThat(audit -> audit.targetType().equals("CHANGE_AGREEMENT")
+                && audit.action().equals("FINALIZED")
+                && audit.after().get("agreedAmount").equals(new BigDecimal("100.00"))));
+        verify(common).recordAudit(argThat(audit -> audit.targetType().equals("CUSTOMER_RESPONSE")
+                && audit.action().equals("RECORDED")
+                && audit.after().get("status").equals("APPROVED")));
+    }
+
+    @Test
+    void 다른_검토버전에서_이미_합의된_논리항목은_다시_확정할_수_없다() {
+        UUID deliveryId = UUID.randomUUID();
+        UUID approvalId = UUID.randomUUID();
+        UUID requestItemId = changeRequests.getReviewItems(reviewId).items().getFirst().requestItemId();
+        DeliveryRecord delivery = mock(DeliveryRecord.class);
+        when(delivery.getInternalApprovalId()).thenReturn(approvalId);
+        when(deliveries.findWithLockByDeliveryRecordId(deliveryId)).thenReturn(Optional.of(delivery));
+        when(estimates.get(approvalId)).thenReturn(new InternalApprovalView(approvalId, proposalId, "APPROVED"));
+        when(proposals.findById(proposalId)).thenReturn(Optional.of(proposal()));
+        when(responses.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(items.existsByStableItemKeyIn(any())).thenReturn(true);
+        FinalAgreementInput agreement = new FinalAgreementInput(projectId, null, baselineId,
+                CommercialDecision.PAID, new BigDecimal("100.00"), "KRW", true, true,
+                List.of(new AgreementItemInput(requestItemId, "이미 합의된 범위",
+                        new BigDecimal("100.00"), ChargeType.PAID)));
+
+        BusinessException exception = assertThrows(BusinessException.class, () ->
+                service.recordResponse(deliveryId, new CustomerResponseCreateRequest(
+                        CustomerResponseStatus.APPROVED, "중복 승인", "고객", null,
+                        OffsetDateTime.now(), List.of(), agreement), actorId));
+
+        assertEquals(AgreementErrorCode.ITEM_ALREADY_FINALIZED, exception.getErrorCode());
+        verify(agreements, never()).save(any());
     }
 
     private ProposalVersion proposal() {

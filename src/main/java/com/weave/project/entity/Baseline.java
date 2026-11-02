@@ -48,6 +48,10 @@ public class Baseline {
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
 
+    /** E의 최종 변경 합의로 생성된 기준선인 경우 그 합의 ID. 다른 파트 엔티티 FK는 강제하지 않는다. */
+    @Column(name = "change_agreement_id", unique = true)
+    private UUID changeAgreementId;
+
     /** 새 기준선은 ACTIVE로 만든다 (이전 ACTIVE는 서비스에서 SUPERSEDED로 바꾼다) */
     public static Baseline createActive(Project project, int baselineVersionNo, LocalDate effectiveDate,
                                         String changeReason, UUID createdBy) {
@@ -64,5 +68,15 @@ public class Baseline {
 
     public void supersede() {
         this.baselineStatus = BaselineStatus.SUPERSEDED;
+    }
+
+    public void linkChangeAgreement(UUID changeAgreementId) {
+        if (changeAgreementId == null) {
+            throw new IllegalArgumentException("changeAgreementId is required");
+        }
+        if (this.changeAgreementId != null && !this.changeAgreementId.equals(changeAgreementId)) {
+            throw new IllegalStateException("baseline is already linked to another agreement");
+        }
+        this.changeAgreementId = changeAgreementId;
     }
 }
