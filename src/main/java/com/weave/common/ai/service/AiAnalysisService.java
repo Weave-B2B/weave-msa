@@ -1,31 +1,119 @@
 package com.weave.common.ai.service;
 
-import com.weave.common.ai.repository.AiAnalysisRepository;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.weave.common.ai.dto.AiAnalysisSummary;
+import com.weave.common.ai.dto.AiAnalysisView;
 import com.weave.common.ai.dto.AiJobView;
+import com.weave.common.ai.dto.LatestAnalysisView;
 import com.weave.common.ai.entity.AiAnalysis;
+import com.weave.common.ai.facade.AiResultHandler;
+import com.weave.common.ai.repository.AiAnalysisRepository;
+import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.OffsetDateTime;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/**
- * G. AI 분석 작업 관리 — 분석 요청 기록, SQS 송수신 결과 반영, 재시도.
- * 분석 결과를 업무 데이터에 반영하는 일(요청 항목·근거·공수 초안)은 B·C·D가 맡는다.
- */
+/** Records AI work, exposes immutable input/result data, and dispatches result application to the owner module. */
 @Service
 @RequiredArgsConstructor
-@Transactional(readOnly = true)
 public class AiAnalysisService {
-
     private final AiAnalysisRepository aiAnalysisRepository;
     private final Clock clock;
+    private final ObjectMapper objectMapper;
+    private final List<AiResultHandler> resultHandlers;
 
+    /** Retained for E's current proposal-draft flow. */
     @Transactional
     public AiJobView requestProposalDraft(UUID reviewVersionId, UUID requestedBy, String inputHash) {
-        AiAnalysis saved = aiAnalysisRepository.save(AiAnalysis.pendingProposalDraft(
-                reviewVersionId, requestedBy, inputHash, OffsetDateTime.now(clock)));
+        AiAnalysis saved = aiAnalysisRepository.save(AiAnalysis.pendingProposalDraft(reviewVersionId, requestedBy, inputHash, OffsetDateTime.now(clock)));
         return new AiJobView(saved.getAiAnalysisId(), saved.getAnalysisStatus());
     }
+
+    @Transactional
+    public AiJobView request(UUID reviewVersionId, UUID requestedBy, String analysisType, JsonNode input) {
+        if (reviewVersionId == null || requestedBy == null || analysisType == null || analysisType.isBlank() || input == null) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "분석 요청 정보가 올바르지 않습니다.");
+        }
+        String snapshot = write(input);
+        AiAnalysis saved = aiAnalysisRepository.save(AiAnalysis.queued(reviewVersionId, analysisType.trim().toUpperCase(), snapshot,
+                sha256(snapshot), requestedBy, OffsetDateTime.now(clock)));
+        return new AiJobView(saved.getAiAnalysisId(), saved.getAnalysisStatus());
+    }
+
+    @Transactional(readOnly = true)
+    public AiAnalysisView get(UUID analysisId) { return toView(require(analysisId)); }
+
+    @Transactional(readOnly = true)
+    public Map<UUID, LatestAnalysisView> latest(Collection<UUID> reviewVersionIds, String analysisType) {
+        if (reviewVersionIds == null || reviewVersionIds.isEmpty()) return Map.of();
+        List<AiAnalysis> analyses = aiAnalysisRepository.findAllByReviewVersionIdInAndAnalysisTypeOrderByAnalysisCreatedAtDesc(
+                reviewVersionIds.stream().filter(java.util.Objects::nonNull).distinct().toList(), type(analysisType));
+        Map<UUID, List<AiAnalysis>> grouped = new LinkedHashMap<>();
+        analyses.forEach(a -> grouped.computeIfAbsent(a.getReviewVersionId(), ignored -> new java.util.ArrayList<>()).add(a));
+        Map<UUID, LatestAnalysisView> result = new LinkedHashMap<>();
+        grouped.forEach((reviewVersionId, entries) -> {
+            AiAnalysis mostRecent = entries.stream().max(Comparator.comparing(AiAnalysis::getAnalysisCreatedAt)).orElseThrow();
+            AiAnalysis completed = entries.stream().filter(a -> "COMPLETED".equals(a.getAnalysisStatus()))
+                    .max(Comparator.comparing(AiAnalysis::getAnalysisCreatedAt)).orElse(null);
+            result.put(reviewVersionId, new LatestAnalysisView(reviewVersionId, mostRecent.getAnalysisStatus(), completed == null ? null : toView(completed)));
+        });
+        return Map.copyOf(result);
+    }
+
+    @Transactional(readOnly = true)
+    public List<AiAnalysisSummary> history(Collection<UUID> reviewVersionIds, String analysisType) {
+        if (reviewVersionIds == null || reviewVersionIds.isEmpty()) return List.of();
+        return aiAnalysisRepository.findAllByReviewVersionIdInAndAnalysisTypeOrderByAnalysisCreatedAtDesc(
+                        reviewVersionIds.stream().filter(java.util.Objects::nonNull).distinct().toList(), type(analysisType))
+                .stream().map(a -> new AiAnalysisSummary(a.getAiAnalysisId(), a.getReviewVersionId(), a.getAnalysisType(),
+                        a.getAnalysisStatus(), a.getRequestedBy(), a.getAnalysisCreatedAt(), a.getCompletedAt())).toList();
+    }
+
+    /** Queue consumers call this; duplicate completed deliveries are no-ops. */
+    @Transactional
+    public void complete(UUID analysisId, JsonNode output) {
+        AiAnalysis analysis = require(analysisId);
+        if ("COMPLETED".equals(analysis.getAnalysisStatus())) return;
+        if (output == null) throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "분석 결과는 필수입니다.");
+        handler(analysis.getAnalysisType()).ifPresent(h -> h.onCompleted(analysis.getAiAnalysisId(), analysis.getReviewVersionId(), output));
+        analysis.complete(write(output), OffsetDateTime.now(clock));
+    }
+
+    @Transactional
+    public void fail(UUID analysisId, String errorCode, boolean retryable) {
+        AiAnalysis analysis = require(analysisId);
+        if ("COMPLETED".equals(analysis.getAnalysisStatus())) return;
+        handler(analysis.getAnalysisType()).ifPresent(h -> h.onFailed(analysis.getAiAnalysisId(), errorCode, retryable));
+        analysis.fail(errorCode, retryable, OffsetDateTime.now(clock));
+    }
+
+    private AiAnalysis require(UUID id) {
+        if (id == null) throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "aiAnalysisId는 필수입니다.");
+        return aiAnalysisRepository.findById(id).orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "AI 분석을 찾을 수 없습니다."));
+    }
+    private Optional<AiResultHandler> handler(String analysisType) { return resultHandlers.stream().filter(h -> analysisType.equalsIgnoreCase(h.analysisType())).findFirst(); }
+    private String type(String value) {
+        if (value == null || value.isBlank()) throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "analysisType은 필수입니다.");
+        return value.trim().toUpperCase();
+    }
+    private AiAnalysisView toView(AiAnalysis a) { return new AiAnalysisView(a.getAiAnalysisId(), a.getReviewVersionId(), a.getAnalysisType(),
+            a.getAnalysisStatus(), read(a.getInputSnapshot()), read(a.getResult()), a.getErrorCode(), Boolean.TRUE.equals(a.getRetryable()),
+            a.getRequestedBy(), a.getAnalysisCreatedAt(), a.getCompletedAt()); }
+    private String write(JsonNode value) { try { return objectMapper.writeValueAsString(value); } catch (JsonProcessingException e) { throw new IllegalStateException("AI JSON을 저장할 수 없습니다.", e); } }
+    private JsonNode read(String value) { try { return value == null ? null : objectMapper.readTree(value); } catch (JsonProcessingException e) { throw new IllegalStateException("저장된 AI JSON이 올바르지 않습니다.", e); } }
+    private String sha256(String value) { try { byte[] hash = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)); StringBuilder out = new StringBuilder(64); for (byte b : hash) out.append(String.format("%02x", b)); return out.toString(); } catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); } }
 }
