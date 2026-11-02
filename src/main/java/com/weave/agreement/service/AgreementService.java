@@ -13,6 +13,10 @@ import com.weave.estimate.facade.EstimateFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.project.facade.ProjectFacade;
+import com.weave.project.dto.AgreementBaselineCommand;
+import com.weave.scope.dto.ConfirmedJudgmentView;
+import com.weave.scope.dto.ScopeStatus;
+import com.weave.scope.facade.ScopeFacade;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -41,12 +45,14 @@ public class AgreementService {
     private final ProjectFacade projectFacade;
     private final CommonFacade commonFacade;
     private final AiAnalysisFacade aiAnalysisFacade;
+    private final ScopeFacade scopeFacade;
     private final Clock clock;
 
     @Transactional
     public AiDraftResponse requestAiDraft(AiDraftRequest request, UUID actorId) {
         var review = changeRequestFacade.getReviewContext(request.reviewVersionId());
         commonFacade.assertProjectAccess(actorId, review.projectId());
+        validateProposalSource(review.reviewVersionId(), review.frozen());
         var job = aiAnalysisFacade.requestProposalDraft(request.reviewVersionId(), actorId, request.inputHash());
         return new AiDraftResponse(job.aiAnalysisId(), job.status());
     }
@@ -55,6 +61,7 @@ public class AgreementService {
     public ProposalResponse createVersion(ProposalCreateRequest request, UUID actorId) {
         var review = changeRequestFacade.getReviewContext(request.reviewVersionId());
         commonFacade.assertProjectAccess(actorId, review.projectId());
+        validateProposalSource(review.reviewVersionId(), review.frozen());
         var latest = proposalRepository.findFirstByReviewVersionIdOrderByProposalVersionNoDesc(request.reviewVersionId());
         if (latest.isPresent() && latest.get().getFrozenAt() == null)
             throw new BusinessException(AgreementErrorCode.PROPOSAL_DRAFT_EXISTS);
@@ -161,6 +168,9 @@ public class AgreementService {
         if (!projectId.equals(input.projectId()))
             throw new BusinessException(GlobalErrorCode.FORBIDDEN, "다른 프로젝트의 합의를 생성할 수 없습니다.");
         UUID baselineId = input.baselineId() == null ? reviewBaselineId : input.baselineId();
+        if (!Objects.equals(reviewBaselineId, baselineId))
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT,
+                    "최종 합의의 기준선은 협의안이 참조한 검토 버전의 기준선과 같아야 합니다.");
         projectFacade.validateAgreementReferences(projectId, baselineId, input.documentVersionId());
         List<UUID> requestItemIds = input.items().stream().map(AgreementItemInput::requestItemId).toList();
         if (requestItemIds.stream().distinct().count() != requestItemIds.size())
@@ -182,6 +192,11 @@ public class AgreementService {
         List<AgreementItem> items = agreementItemRepository.saveAll(input.items().stream()
                 .map(i -> AgreementItem.create(agreement, i.requestItemId(), i.agreedScope(),
                         money(i.agreedAmount()), i.chargeType())).toList());
+        if (input.documentVersionId() != null) {
+            projectFacade.createBaselineFromAgreement(new AgreementBaselineCommand(
+                    projectId, baselineId, agreement.getChangeAgreementId(), input.documentVersionId(),
+                    finalizedAt.toLocalDate(), "고객 최종 변경 합의 반영", actorId));
+        }
         return toFinalAgreement(agreement, items);
     }
 
@@ -203,6 +218,41 @@ public class AgreementService {
         if (input.commercialDecision() == CommercialDecision.REJECTED)
             throw new BusinessException(AgreementErrorCode.INVALID_STATUS_TRANSITION,
                     "승인 응답을 거절 합의로 확정할 수 없습니다.");
+    }
+
+    /** B의 최신 동결본과 C의 현재 PM 확정 판단을 협의안 생성 시점에 함께 확인한다. */
+    private void validateProposalSource(UUID reviewVersionId, boolean frozen) {
+        if (!frozen) {
+            throw new BusinessException(AgreementErrorCode.REVIEW_NOT_FROZEN);
+        }
+
+        var reviewItems = changeRequestFacade.getReviewItems(reviewVersionId);
+        var current = changeRequestFacade.getCurrentReviewItems(reviewItems.changeRequestId());
+        if (!reviewVersionId.equals(current.reviewVersionId())) {
+            throw new BusinessException(AgreementErrorCode.REVIEW_NOT_CURRENT);
+        }
+
+        List<ConfirmedJudgmentView> judgments = scopeFacade.getConfirmedJudgments(reviewVersionId);
+        Map<UUID, ConfirmedJudgmentView> judgmentByItem = new HashMap<>();
+        for (ConfirmedJudgmentView judgment : judgments) {
+            if (judgmentByItem.put(judgment.requestItemId(), judgment) != null) {
+                throw new BusinessException(AgreementErrorCode.SCOPE_JUDGMENT_REQUIRED,
+                        "동일 변경 항목의 현재 범위 판단이 중복되었습니다.");
+            }
+        }
+        if (reviewItems.items().isEmpty()) {
+            throw new BusinessException(AgreementErrorCode.SCOPE_JUDGMENT_REQUIRED,
+                    "협의할 변경 항목이 없습니다.");
+        }
+        for (var item : reviewItems.items()) {
+            ConfirmedJudgmentView judgment = judgmentByItem.get(item.requestItemId());
+            if (judgment == null || judgment.pmJudgmentId() == null || judgment.scopeStatus() == null) {
+                throw new BusinessException(AgreementErrorCode.SCOPE_JUDGMENT_REQUIRED);
+            }
+            if (judgment.scopeStatus() == ScopeStatus.UNCLEAR) {
+                throw new BusinessException(AgreementErrorCode.SCOPE_JUDGMENT_UNCLEAR);
+            }
+        }
     }
 
     private ProposalVersion requireProposal(UUID id) {
