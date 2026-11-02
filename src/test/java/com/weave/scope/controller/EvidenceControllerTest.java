@@ -193,7 +193,7 @@ class EvidenceControllerTest {
     @DisplayName("근거 상세를 조회하면 200과 근거를 돌려준다 (인용 위치는 A 연동 전이라 null)")
     void findDetailReturns200() throws Exception {
         UUID evidenceId = UUID.randomUUID();
-        when(evidenceService.findDetail(PROJECT_ID, evidenceId)).thenReturn(new EvidenceDetailResponse(
+        when(evidenceService.findDetail(PROJECT_ID, evidenceId, ACTOR_ID)).thenReturn(new EvidenceDetailResponse(
                 evidenceId, REQUEST_ITEM_ID, "인용문", EvidenceOrigin.MANUAL, null, null, false,
                 ACTOR_ID, OffsetDateTime.now(ZoneOffset.UTC), false, null, null, null, null));
 
@@ -213,7 +213,7 @@ class EvidenceControllerTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("GLOBAL_UNAUTHORIZED"));
 
-        verify(evidenceService, never()).findDetail(any(), any());
+        verify(evidenceService, never()).findDetail(any(), any(), any());
     }
 
     @Test
@@ -225,6 +225,6 @@ class EvidenceControllerTest {
                 .andExpect(jsonPath("$.code").value("GLOBAL_INVALID_INPUT"))
                 .andExpect(jsonPath("$.message").value(startsWith("evidenceId:")));
 
-        verify(evidenceService, never()).findDetail(any(), any());
+        verify(evidenceService, never()).findDetail(any(), any(), any());
     }
 }

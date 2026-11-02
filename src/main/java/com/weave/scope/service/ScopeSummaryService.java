@@ -1,5 +1,9 @@
 package com.weave.scope.service;
 
+import com.weave.changerequest.dto.CurrentReviewItems;
+import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
 import com.weave.scope.dto.ScopeStatus;
 import com.weave.scope.dto.ScopeSummary;
 import com.weave.scope.dto.ScopeSummaryQuery;
@@ -22,7 +26,7 @@ import java.util.stream.Collectors;
 /**
  * C-11: CR 범위 요약 조회, 다른 파트용 여러 CR 범위 요약 (ScopeFacade.summarize)
  *
- * G의 프로젝트 접근 권한·AI 분석 결과, B의 CR·현재 검토 버전·요청 항목 목록은 Facade 연동 후 추가한다.
+ * C-11은 G 권한·B CR(현재 검토 버전·요청 항목 목록)을 확인한다. G AI 분석 결과 집계는 다음 이슈에서 추가한다.
  */
 @Service
 @RequiredArgsConstructor
@@ -30,14 +34,19 @@ import java.util.stream.Collectors;
 public class ScopeSummaryService {
 
     private final PmJudgmentRepository pmJudgmentRepository;
+    private final ScopeAccessChecker scopeAccessChecker;
+    private final ChangeRequestFacade changeRequestFacade;
 
-    public ScopeSummaryResponse summarize(UUID projectId, UUID changeRequestId) {
-        // TODO(G): 경로 프로젝트 접근 권한 확인
-        // TODO(B): CR 존재·경로 프로젝트 소속 확인 (아니면 404), 현재 검토 버전 ID와 그 버전의 요청 항목 ID 목록 조회
-        //          B 연동 전에는 집계 대상 항목을 알 수 없어 검토 버전 null, 항목 0건으로 응답한다
-        //          집계(summarizePm)는 테스트 코드로 검증함. 연결 후 통합 테스트·Postman으로 API 전체 확인
-        UUID reviewVersionId = null;
-        List<UUID> requestItemIds = List.of();
+    public ScopeSummaryResponse summarize(UUID projectId, UUID changeRequestId, UUID actorMemberId) {
+        scopeAccessChecker.requireProjectAccess(actorMemberId, projectId);
+        // 없는 CR이면 B가 404를 던진다. 검토 전 CR은 검토 버전 null, 항목 0건
+        CurrentReviewItems current = changeRequestFacade.getCurrentReviewItems(changeRequestId);
+        // 다른 프로젝트의 CR은 존재를 숨기기 위해 없는 CR과 같은 404 (B와 같은 message)
+        if (!projectId.equals(current.projectId())) {
+            throw new BusinessException(GlobalErrorCode.NOT_FOUND, "변경 요청을 찾을 수 없습니다.");
+        }
+        UUID reviewVersionId = current.reviewVersionId();
+        List<UUID> requestItemIds = current.requestItemIds();
 
         // TODO(G): 검토 버전의 가장 최근 완료 분석 결과(assessments[].label)로 AI 집계. 없으면 null
         ScopeSummaryResponse.AiSummary ai = null;

@@ -8,6 +8,8 @@ import com.weave.scope.dto.ScopeSummaryResponse;
 import com.weave.scope.entity.PmJudgment;
 import com.weave.scope.facade.ScopeFacade;
 import com.weave.scope.service.JudgmentService;
+import com.weave.scope.service.ScopeAccessChecker;
+import com.weave.scope.service.ScopeAuditRecorder;
 import com.weave.scope.service.ScopeSummaryService;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.DisplayName;
@@ -53,6 +55,13 @@ class ScopeSummaryPersistenceTest {
     // ScopeFacade → JudgmentService가 B Facade를 필요로 한다 (이 테스트에서는 호출하지 않음)
     @MockitoBean
     private ChangeRequestFacade changeRequestFacade;
+
+    // JudgmentService의 권한·항목 확인·감사 기록 (이 테스트에서는 호출하지 않음)
+    @MockitoBean
+    private ScopeAccessChecker scopeAccessChecker;
+
+    @MockitoBean
+    private ScopeAuditRecorder scopeAuditRecorder;
 
     private final OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
 
