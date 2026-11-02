@@ -1,5 +1,9 @@
 package com.weave.scope.service;
 
+import com.weave.changerequest.dto.CurrentReviewItems;
+import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
 import com.weave.scope.dto.ScopeStatus;
 import com.weave.scope.dto.ScopeSummary;
 import com.weave.scope.dto.ScopeSummaryQuery;
@@ -23,7 +27,9 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -35,8 +41,17 @@ class ScopeSummaryServiceTest {
     @Mock
     private PmJudgmentRepository pmJudgmentRepository;
 
+    @Mock
+    private ScopeAccessChecker scopeAccessChecker;
+
+    @Mock
+    private ChangeRequestFacade changeRequestFacade;
+
     @InjectMocks
     private ScopeSummaryService scopeSummaryService;
+
+    private static final UUID PROJECT_ID = UUID.randomUUID();
+    private static final UUID ACTOR_ID = UUID.randomUUID();
 
     @Test
     @DisplayName("항목별 최근 판단을 상태별로 세고, 판단 없는 항목은 unjudged로 센다")
@@ -66,17 +81,78 @@ class ScopeSummaryServiceTest {
     }
 
     @Test
-    @DisplayName("B 연동 전에는 검토 버전 null, 항목 0건, AI 집계 null로 응답한다")
-    void summarizeBeforeChangeRequestLookup() {
+    @DisplayName("CR 범위 요약: B 현재 검토 버전의 항목으로 PM 판단을 집계한다 (AI 집계는 null)")
+    void summarizeCountsCurrentReviewItems() {
         UUID changeRequestId = UUID.randomUUID();
+        UUID reviewVersionId = UUID.randomUUID();
+        List<UUID> itemIds = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        when(changeRequestFacade.getCurrentReviewItems(changeRequestId))
+                .thenReturn(new CurrentReviewItems(changeRequestId, PROJECT_ID, reviewVersionId, itemIds));
+        when(pmJudgmentRepository.findLatestByRequestItemIds(itemIds)).thenReturn(List.of(
+                judgment(itemIds.get(0), ScopeStatus.IN_SCOPE),
+                judgment(itemIds.get(1), ScopeStatus.OUT_OF_SCOPE)));
 
-        ScopeSummaryResponse response = scopeSummaryService.summarize(UUID.randomUUID(), changeRequestId);
+        ScopeSummaryResponse response = scopeSummaryService.summarize(PROJECT_ID, changeRequestId, ACTOR_ID);
 
+        verify(scopeAccessChecker).requireProjectAccess(ACTOR_ID, PROJECT_ID);
         assertThat(response.changeRequestId()).isEqualTo(changeRequestId);
+        assertThat(response.reviewVersionId()).isEqualTo(reviewVersionId);
+        assertThat(response.totalItems()).isEqualTo(3);
+        assertThat(response.pm()).isEqualTo(new ScopeSummaryResponse.PmSummary(2, 1, 1, 0, 1));
+        assertThat(response.ai()).isNull();
+    }
+
+    @Test
+    @DisplayName("CR 범위 요약: 검토 전 CR은 검토 버전 null, 항목 0건이고 판단을 조회하지 않는다")
+    void summarizeChangeRequestWithoutReview() {
+        UUID changeRequestId = UUID.randomUUID();
+        when(changeRequestFacade.getCurrentReviewItems(changeRequestId))
+                .thenReturn(new CurrentReviewItems(changeRequestId, PROJECT_ID, null, List.of()));
+
+        ScopeSummaryResponse response = scopeSummaryService.summarize(PROJECT_ID, changeRequestId, ACTOR_ID);
+
         assertThat(response.reviewVersionId()).isNull();
         assertThat(response.totalItems()).isZero();
-        assertThat(response.pm().judgedItems()).isZero();
-        assertThat(response.ai()).isNull();
+        assertThat(response.pm().unjudged()).isZero();
+        verify(pmJudgmentRepository, never()).findLatestByRequestItemIds(anyCollection());
+    }
+
+    @Test
+    @DisplayName("CR 범위 요약: 다른 프로젝트의 CR이면 없는 CR과 같은 404")
+    void summarizeOtherProjectChangeRequestReturns404() {
+        UUID changeRequestId = UUID.randomUUID();
+        when(changeRequestFacade.getCurrentReviewItems(changeRequestId))
+                .thenReturn(new CurrentReviewItems(changeRequestId, UUID.randomUUID(), UUID.randomUUID(), List.of(UUID.randomUUID())));
+
+        assertThatThrownBy(() -> scopeSummaryService.summarize(PROJECT_ID, changeRequestId, ACTOR_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(GlobalErrorCode.NOT_FOUND);
+        verify(pmJudgmentRepository, never()).findLatestByRequestItemIds(anyCollection());
+    }
+
+    @Test
+    @DisplayName("CR 범위 요약: 없는 CR이면 B 404를 그대로 던진다")
+    void summarizeMissingChangeRequestPropagatesB() {
+        UUID changeRequestId = UUID.randomUUID();
+        when(changeRequestFacade.getCurrentReviewItems(changeRequestId))
+                .thenThrow(new BusinessException(GlobalErrorCode.NOT_FOUND, "변경 요청을 찾을 수 없습니다."));
+
+        assertThatThrownBy(() -> scopeSummaryService.summarize(PROJECT_ID, changeRequestId, ACTOR_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(GlobalErrorCode.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("CR 범위 요약: 권한이 없으면 B를 조회하지 않는다")
+    void summarizeWithoutAccessDoesNotLookUpChangeRequest() {
+        doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN))
+                .when(scopeAccessChecker).requireProjectAccess(ACTOR_ID, PROJECT_ID);
+
+        assertThatThrownBy(() -> scopeSummaryService.summarize(PROJECT_ID, UUID.randomUUID(), ACTOR_ID))
+                .isInstanceOf(BusinessException.class);
+        verify(changeRequestFacade, never()).getCurrentReviewItems(any());
     }
 
     @Test
