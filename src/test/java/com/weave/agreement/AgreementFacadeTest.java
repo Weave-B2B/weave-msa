@@ -12,12 +12,12 @@ import com.weave.agreement.entity.ChangeAgreement;
 import com.weave.agreement.facade.AgreementFacade;
 import com.weave.agreement.repository.AgreementItemRepository;
 import com.weave.agreement.repository.ChangeAgreementRepository;
-import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.Optional;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -25,8 +25,7 @@ class AgreementFacadeTest {
 
     private final ChangeAgreementRepository agreements = mock(ChangeAgreementRepository.class);
     private final AgreementItemRepository items = mock(AgreementItemRepository.class);
-    private final ChangeRequestFacade changeRequests = mock(ChangeRequestFacade.class);
-    private final AgreementFacade facade = new AgreementFacade(agreements, items, changeRequests);
+    private final AgreementFacade facade = new AgreementFacade(agreements, items);
 
     @Test
     void F에_확정_합의_항목을_엔티티가_아닌_뷰로_제공한다() {
@@ -67,5 +66,20 @@ class AgreementFacadeTest {
                         agreementId, UUID.randomUUID(), UUID.randomUUID()));
 
         assertEquals(GlobalErrorCode.INVALID_INPUT, exception.getErrorCode());
+    }
+
+    @Test
+    void 같은_프로젝트와_논리항목의_approvedChangeRef를_검증한다() {
+        UUID agreementId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        UUID stableItemKey = UUID.randomUUID();
+        ChangeAgreement agreement = mock(ChangeAgreement.class);
+        AgreementItem item = mock(AgreementItem.class);
+        when(agreements.findById(agreementId)).thenReturn(Optional.of(agreement));
+        when(agreement.getProjectId()).thenReturn(projectId);
+        when(items.findByChangeAgreementChangeAgreementId(agreementId)).thenReturn(List.of(item));
+        when(item.getStableItemKey()).thenReturn(stableItemKey);
+
+        facade.validateApprovedChangeReference(agreementId, projectId, stableItemKey);
     }
 }

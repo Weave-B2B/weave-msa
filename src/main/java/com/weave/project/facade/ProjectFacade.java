@@ -211,11 +211,12 @@ public class ProjectFacade {
      */
     @Transactional
     public BaselineCreationResult createBaselineFromAgreement(AgreementBaselineCommand command) {
-        if (command.agreementDocumentVersionId() == null || command.requestedBy() == null
+        if (command.changeAgreementId() == null || command.agreementDocumentVersionId() == null
+                || command.requestedBy() == null
                 || command.baselineEffectiveDate() == null
                 || command.changeReason() == null || command.changeReason().isBlank()) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT,
-                    "agreementDocumentVersionId, baselineEffectiveDate, changeReason, requestedBy는 필수입니다.");
+                    "changeAgreementId, agreementDocumentVersionId, baselineEffectiveDate, changeReason, requestedBy는 필수입니다.");
         }
         Project project = getProject(command.projectId());
         project = projectRepository.findForUpdate(project.getProjectId(), project.getCompanyId())
@@ -234,11 +235,11 @@ public class ProjectFacade {
                 .findFirst()
                 .orElseThrow(() -> new BusinessException(ProjectErrorCode.DOCUMENT_VERSION_NOT_FOUND));
 
-        // TODO(E 연결): changeAgreementId 저장 (baseline 테이블에 컬럼 추가 필요)
         BaselineCreateResponse created = baselineService.createWithNewVersion(project, agreementVersion,
                 new BaselineChangeRequest(command.baselineEffectiveDate(), command.changeReason()),
                 command.requestedBy());
         Baseline baseline = baselineRepository.findById(created.baselineId()).orElseThrow();
+        baseline.linkChangeAgreement(command.changeAgreementId());
         return new BaselineCreationResult(baseline.getBaselineId(), baseline.getBaselineVersionNo(),
                 created.previousBaselineId(), agreementVersion.getDocumentVersionId(), baseline.getCreatedAt());
     }

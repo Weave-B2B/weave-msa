@@ -30,6 +30,7 @@ import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.dao.DataIntegrityViolationException;
 
 @Service
 @RequiredArgsConstructor
@@ -193,6 +194,19 @@ public class AgreementService {
         if (requestItemIds.stream().distinct().count() != requestItemIds.size())
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "합의 항목이 중복되었습니다.");
         changeRequestFacade.validateRequestItems(proposal.getReviewVersionId(), requestItemIds);
+        Map<UUID, UUID> stableKeyByItem = new HashMap<>();
+        changeRequestFacade.getReviewItems(proposal.getReviewVersionId()).items().stream()
+                .filter(item -> requestItemIds.contains(item.requestItemId()))
+                .forEach(item -> stableKeyByItem.put(item.requestItemId(), item.stableItemKey()));
+        if (stableKeyByItem.size() != requestItemIds.size()
+                || stableKeyByItem.values().stream().anyMatch(Objects::isNull)
+                || new HashSet<>(stableKeyByItem.values()).size() != stableKeyByItem.size()) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT,
+                    "합의 항목의 stableItemKey 정보가 올바르지 않습니다.");
+        }
+        if (agreementItemRepository.existsByStableItemKeyIn(stableKeyByItem.values())) {
+            throw new BusinessException(AgreementErrorCode.ITEM_ALREADY_FINALIZED);
+        }
         BigDecimal total = input.items().stream().map(AgreementItemInput::agreedAmount)
                 .map(this::money).reduce(BigDecimal.ZERO.setScale(2), BigDecimal::add);
         BigDecimal agreedAmount = money(input.agreedAmount());
@@ -206,9 +220,15 @@ public class AgreementService {
         ChangeAgreement agreement = agreementRepository.save(ChangeAgreement.create(response, projectId,
                 input.documentVersionId(), baselineId, input.commercialDecision(), agreedAmount, input.currency(),
                 input.completionRequired(), input.acceptanceRequired(), finalizedAt, actorId));
-        List<AgreementItem> items = agreementItemRepository.saveAll(input.items().stream()
-                .map(i -> AgreementItem.create(agreement, i.requestItemId(), i.agreedScope(),
-                        money(i.agreedAmount()), i.chargeType())).toList());
+        List<AgreementItem> items;
+        try {
+            items = agreementItemRepository.saveAllAndFlush(input.items().stream()
+                    .map(i -> AgreementItem.create(agreement, i.requestItemId(),
+                            stableKeyByItem.get(i.requestItemId()), i.agreedScope(),
+                            money(i.agreedAmount()), i.chargeType())).toList());
+        } catch (DataIntegrityViolationException exception) {
+            throw new BusinessException(AgreementErrorCode.ITEM_ALREADY_FINALIZED);
+        }
         if (input.documentVersionId() != null) {
             projectFacade.createBaselineFromAgreement(new AgreementBaselineCommand(
                     projectId, baselineId, agreement.getChangeAgreementId(), input.documentVersionId(),
