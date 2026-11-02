@@ -13,7 +13,11 @@ import org.springframework.http.HttpStatus;
 @RequiredArgsConstructor
 public enum ChangeRequestErrorCode implements ErrorCode {
 
-    ; // TODO: 오류 코드 추가
+    REVIEW_VERSION_OUTDATED(HttpStatus.CONFLICT, "CR_REVIEW_VERSION_OUTDATED",
+            "현재 검토 버전이 변경되었습니다. 다시 조회해 주세요.", false),
+    REVIEW_VERSION_NOT_FROZEN(HttpStatus.CONFLICT, "CR_REVIEW_VERSION_NOT_FROZEN",
+            "수정 중인 검토 버전이 있습니다. 기존 버전을 사용해 주세요.", false);
+
 
     private final HttpStatus status;
     private final String code;

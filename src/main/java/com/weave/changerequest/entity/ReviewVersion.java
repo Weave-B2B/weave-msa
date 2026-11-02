@@ -12,7 +12,10 @@ import lombok.NoArgsConstructor;
  * review_version — B파트 소유 (ERD v0.6)
  */
 @Entity
-@Table(name = "review_version")
+@Table(name = "review_version", uniqueConstraints = @UniqueConstraint(
+        name = "uk_review_version_cr_no",
+        columnNames = {"change_request_id", "review_version_no"}
+))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class ReviewVersion {
@@ -73,4 +76,27 @@ public class ReviewVersion {
     // 작성·처리자 (company_member) — ERD상 관계선 없이 ID만 보관
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
+
+    /** 새 버전은 판단·산정·승인이 없는 DRAFT로 시작한다. */
+    public static ReviewVersion createDraft(
+            ChangeRequest changeRequest,
+            UUID baselineId,
+            int versionNo,
+            OffsetDateTime createdAt,
+            UUID createdBy
+    ) {
+        ReviewVersion review = new ReviewVersion();
+        review.changeRequest = changeRequest;
+        review.projectId = changeRequest.getProjectId();
+        review.baselineId = baselineId;
+        review.reviewVersionNo = versionNo;
+        review.reviewStatus = "DRAFT";
+        review.scheduleStatus = "UNKNOWN";
+        // 초안의 초기값이다. 실행·검수 조건 확정은 이후 업무에서 수행한다.
+        review.completionRequired = false;
+        review.acceptanceRequired = false;
+        review.createdAt = createdAt;
+        review.createdBy = createdBy;
+        return review;
+    }
 }

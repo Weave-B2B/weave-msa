@@ -47,4 +47,11 @@ public interface ReviewVersionRepository
     List<ReviewVersion> findAllForChangeRequest(
             @Param("changeRequestId") UUID changeRequestId
     );
+
+    @Query("""
+            select coalesce(max(v.reviewVersionNo), 0)
+            from ReviewVersion v
+            where v.changeRequest.changeRequestId = :changeRequestId
+            """)
+    int findMaxVersionNo(@Param("changeRequestId") UUID changeRequestId);
 }
