@@ -161,7 +161,9 @@ public class CommonFacade {
     }
     private CompanyMember requireActiveMember(UUID companyMemberId) {
         require(companyMemberId, "companyMemberId");
-        CompanyMember member = companyMemberRepository.findByCompanyMemberId(companyMemberId)
+        // findByCompanyMemberId is intentionally pessimistic for membership activation writes.
+        // Authorization is a read-only path and must not issue SELECT ... FOR UPDATE.
+        CompanyMember member = companyMemberRepository.findById(companyMemberId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.UNAUTHORIZED));
         if (!isActive(member.getMemberStatus())) throw new BusinessException(GlobalErrorCode.FORBIDDEN);
         return member;
