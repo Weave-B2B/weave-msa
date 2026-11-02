@@ -1,6 +1,7 @@
 package com.weave.scope.controller;
 
 import com.weave.scope.dto.AiScopeLabel;
+import com.weave.scope.dto.ScopeAnalysisComparisonResponse;
 import com.weave.scope.dto.ScopeAnalysisResponse;
 import com.weave.scope.service.ScopeAnalysisService;
 import org.junit.jupiter.api.DisplayName;
@@ -76,6 +77,36 @@ class ScopeAnalysisControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.analysis").doesNotExist())
                 .andExpect(jsonPath("$.items").isEmpty());
+    }
+
+    @Test
+    @DisplayName("비교를 조회하면 200과 항목별 변화를 돌려준다")
+    void compareReturns200() throws Exception {
+        UUID baseId = UUID.randomUUID();
+        UUID targetId = UUID.randomUUID();
+        UUID key = UUID.randomUUID();
+        when(scopeAnalysisService.compare(PROJECT_ID, CHANGE_REQUEST_ID, baseId, targetId, ACTOR_ID)).thenReturn(
+                new ScopeAnalysisComparisonResponse(CHANGE_REQUEST_ID, null, null, List.of(new ScopeAnalysisComparisonResponse.Item(
+                        key, ScopeAnalysisComparisonResponse.Change.ADDED, null,
+                        new ScopeAnalysisComparisonResponse.Side(UUID.randomUUID(), AiScopeLabel.IN_SCOPE), List.of(), List.of()))));
+
+        mockMvc.perform(get(URL + "/comparison", PROJECT_ID, CHANGE_REQUEST_ID)
+                        .param("baseAnalysisId", baseId.toString())
+                        .param("targetAnalysisId", targetId.toString())
+                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].stableItemKey").value(key.toString()))
+                .andExpect(jsonPath("$.items[0].change").value("ADDED"))
+                .andExpect(jsonPath("$.items[0].target.label").value("IN_SCOPE"));
+    }
+
+    @Test
+    @DisplayName("행위자 없이 비교를 조회하면 401")
+    void compareWithoutActorReturns401() throws Exception {
+        mockMvc.perform(get(URL + "/comparison", PROJECT_ID, CHANGE_REQUEST_ID))
+                .andExpect(status().isUnauthorized());
+
+        verify(scopeAnalysisService, never()).compare(any(), any(), any(), any(), any());
     }
 
     @Test

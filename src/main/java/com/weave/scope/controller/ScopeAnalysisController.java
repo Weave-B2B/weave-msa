@@ -2,6 +2,7 @@ package com.weave.scope.controller;
 
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
+import com.weave.scope.dto.ScopeAnalysisComparisonResponse;
 import com.weave.scope.dto.ScopeAnalysisResponse;
 import com.weave.scope.service.ScopeAnalysisService;
 import lombok.RequiredArgsConstructor;
@@ -16,7 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.UUID;
 
 /**
- * AI 범위 분석 — C-04
+ * AI 범위 분석 — C-04, C-12
  */
 @RestController
 @RequestMapping("/api/v1/projects/{projectId}/change-requests/{changeRequestId}/scope-analysis")
@@ -44,6 +45,30 @@ public class ScopeAnalysisController {
         requireActor(actorMemberId);
 
         return ResponseEntity.ok(scopeAnalysisService.findResult(projectId, changeRequestId, aiAnalysisId, actorMemberId));
+    }
+
+    // C-12 범위 분석 결과 비교
+    @GetMapping("/comparison")
+    public ResponseEntity<ScopeAnalysisComparisonResponse> compare(
+            @PathVariable("projectId") UUID projectId,
+
+            @PathVariable("changeRequestId") UUID changeRequestId,
+
+            // 둘 다 지정하거나 둘 다 비운다. 비우면 같은 CR의 최근 완료 분석 두 개
+            @RequestParam(value = "baseAnalysisId", required = false) UUID baseAnalysisId,
+
+            @RequestParam(value = "targetAnalysisId", required = false) UUID targetAnalysisId,
+
+            @RequestAttribute(
+                    value = "authenticatedCompanyMemberId",
+                    required = false
+            )
+            UUID actorMemberId
+    ) {
+        requireActor(actorMemberId);
+
+        return ResponseEntity.ok(scopeAnalysisService.compare(
+                projectId, changeRequestId, baseAnalysisId, targetAnalysisId, actorMemberId));
     }
 
     private void requireActor(UUID actorMemberId) {
