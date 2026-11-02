@@ -15,7 +15,7 @@ public record ConfirmedJudgmentView(
         UUID pmJudgmentId,
         ScopeStatus scopeStatus,
         String judgmentReason,
-        // AI가 approved_change 라벨과 함께 준 변경합의서 참조 (AI 결과 수신 때 E로 확인된 값). G 분석 조회 연동 전까지 null
+        // AI가 approved_change 라벨과 함께 준 변경합의서 참조 (검토 버전의 가장 최근 완료 범위 분석, 결과 수신 때 E로 확인된 값). 없으면 null
         String approvedChangeRef,
         OffsetDateTime judgedAt
 ) {

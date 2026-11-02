@@ -8,7 +8,7 @@ import java.util.UUID;
  */
 public record ScopeSummaryResponse(
         UUID changeRequestId,
-        // 집계 기준 검토 버전 (CR의 현재 검토 버전). B 연동 전에는 null
+        // 집계 기준 검토 버전 (CR의 현재 검토 버전). 검토 시작 전이면 null
         UUID reviewVersionId,
         int totalItems,
         PmSummary pm,

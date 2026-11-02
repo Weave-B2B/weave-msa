@@ -1,7 +1,12 @@
 package com.weave.scope;
 
 import com.weave.changerequest.dto.CurrentReviewItems;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.common.ai.dto.AiAnalysisView;
+import com.weave.common.ai.dto.LatestAnalysisView;
+import com.weave.common.ai.facade.AiAnalysisFacade;
 import com.weave.common.facade.CommonFacade;
 import com.weave.scope.dto.ScopeStatus;
 import com.weave.scope.entity.PmJudgment;
@@ -20,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.mockito.Mockito.when;
@@ -29,7 +35,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * C-11 통합 테스트: 앱 전체 + 로컬 Postgres로 HTTP 요청부터 응답까지 확인한다.
- * G 권한·B 현재 검토 버전 항목은 Mock (집계 경우별 검증은 ScopeSummaryServiceTest·ScopeSummaryPersistenceTest).
+ * G 권한·AI 분석, B 현재 검토 버전 항목은 Mock (집계 경우별 검증은 ScopeSummaryServiceTest·ScopeSummaryPersistenceTest).
  * WEAVE_DB_TEST=true 일 때만 실행. 테스트 데이터는 롤백된다.
  */
 @SpringBootTest
@@ -55,12 +61,16 @@ class ScopeSummaryIntegrationTest {
     @MockitoBean
     private ChangeRequestFacade changeRequestFacade;
 
+    // 분석이 없으면 빈 Map (Mock 기본값) → ai null
+    @MockitoBean
+    private AiAnalysisFacade aiAnalysisFacade;
+
     private final UUID projectId = UUID.randomUUID();
     private final UUID changeRequestId = UUID.randomUUID();
     private final UUID actorId = UUID.randomUUID();
 
     @Test
-    @DisplayName("B 현재 검토 버전의 항목으로 PM 판단을 집계한다 (AI 집계는 null)")
+    @DisplayName("B 현재 검토 버전의 항목으로 PM 판단을 집계한다 (분석이 없으면 AI 집계 null)")
     void summaryCountsCurrentReviewItems() throws Exception {
         UUID reviewVersionId = UUID.randomUUID();
         UUID judged = UUID.randomUUID();
@@ -80,6 +90,34 @@ class ScopeSummaryIntegrationTest {
                 .andExpect(jsonPath("$.pm.outOfScope").value(1))
                 .andExpect(jsonPath("$.pm.unjudged").value(1))
                 .andExpect(jsonPath("$.ai").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("최근 완료 범위 분석의 라벨을 세고 PM 판단과 다른 항목을 센다")
+    void summaryCountsAiLabels() throws Exception {
+        UUID reviewVersionId = UUID.randomUUID();
+        UUID judged = UUID.randomUUID();
+        UUID unjudged = UUID.randomUUID();
+        UUID analysisId = UUID.randomUUID();
+        when(changeRequestFacade.getCurrentReviewItems(changeRequestId))
+                .thenReturn(new CurrentReviewItems(changeRequestId, projectId, reviewVersionId, List.of(judged, unjudged)));
+        pmJudgmentRepository.save(PmJudgment.create(judged, actorId, ScopeStatus.IN_SCOPE, "범위 안",
+                OffsetDateTime.now(ZoneOffset.UTC)));
+        entityManager.flush();
+        ObjectNode result = new ObjectMapper().createObjectNode();
+        result.putObject("meta").put("schema_version", "0.3.0");
+        result.putArray("assessments").addObject().put("item_id", judged.toString()).put("label", "out_of_scope");
+        when(aiAnalysisFacade.getLatestAnalyses(List.of(reviewVersionId), "SCOPE")).thenReturn(Map.of(reviewVersionId,
+                new LatestAnalysisView(reviewVersionId, "COMPLETED", new AiAnalysisView(analysisId, reviewVersionId, "SCOPE",
+                        "COMPLETED", null, result, null, false, actorId, OffsetDateTime.now(ZoneOffset.UTC),
+                        OffsetDateTime.now(ZoneOffset.UTC)))));
+
+        mockMvc.perform(get(URL, projectId, changeRequestId).requestAttr("authenticatedCompanyMemberId", actorId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ai.aiAnalysisId").value(analysisId.toString()))
+                .andExpect(jsonPath("$.ai.outOfScope").value(1))
+                .andExpect(jsonPath("$.ai.notAnalyzed").value(1))
+                .andExpect(jsonPath("$.ai.mismatched").value(1));
     }
 
     @Test

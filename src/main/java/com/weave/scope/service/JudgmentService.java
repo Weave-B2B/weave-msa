@@ -2,7 +2,13 @@ package com.weave.scope.service;
 
 import com.weave.changerequest.dto.ReviewItemsResponse;
 import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.common.ai.dto.AiAnalysisView;
+import com.weave.common.ai.dto.LatestAnalysisView;
+import com.weave.common.ai.facade.AiAnalysisFacade;
 import com.weave.global.exception.BusinessException;
+import com.weave.scope.analysis.ScopeAnalysisResult;
+import com.weave.scope.analysis.ScopeAnalysisResultReader;
+import com.weave.scope.dto.AiScopeLabel;
 import com.weave.scope.dto.ConfirmedJudgmentView;
 import com.weave.scope.dto.CreateJudgmentRequest;
 import com.weave.scope.dto.JudgmentHistoryResponse;
@@ -44,6 +50,8 @@ public class JudgmentService {
     private final ChangeRequestFacade changeRequestFacade;
     private final ScopeAccessChecker scopeAccessChecker;
     private final ScopeAuditRecorder scopeAuditRecorder;
+    private final AiAnalysisFacade aiAnalysisFacade;
+    private final ScopeAnalysisResultReader resultReader;
 
     @Transactional
     public JudgmentResponse create(
@@ -143,13 +151,14 @@ public class JudgmentService {
                 .stream()
                 .collect(Collectors.toMap(PmJudgment::getRequestItemId, Function.identity()));
 
-        // TODO(G): 최근 완료 범위 분석의 assessments[].approved_change_ref를 approvedChangeRef에 넣는다 (E 확인은 결과 수신 때 끝남)
+        Map<UUID, String> approvedChangeRefs = findApprovedChangeRefs(reviewVersionId);
         return items.stream()
                 .map(item -> {
                     PmJudgment judgment = latestByItem.get(item.requestItemId());
                     if (judgment == null) {
                         return new ConfirmedJudgmentView(
-                                item.requestItemId(), item.stableItemKey(), null, null, null, null, null);
+                                item.requestItemId(), item.stableItemKey(), null, null, null,
+                                approvedChangeRefs.get(item.requestItemId()), null);
                     }
                     return new ConfirmedJudgmentView(
                             item.requestItemId(),
@@ -157,11 +166,26 @@ public class JudgmentService {
                             judgment.getPmJudgmentId(),
                             judgment.getScopeStatus(),
                             judgment.getJudgmentReason(),
-                            null,
+                            approvedChangeRefs.get(item.requestItemId()),
                             judgment.getJudgedAt()
                     );
                 })
                 .toList();
+    }
+
+    // 검토 버전의 가장 최근 완료 범위 분석에서 APPROVED_CHANGE 항목의 변경합의서 참조. E 확인은 결과를 받을 때 끝난 값이다
+    private Map<UUID, String> findApprovedChangeRefs(UUID reviewVersionId) {
+        LatestAnalysisView latest = aiAnalysisFacade
+                .getLatestAnalyses(List.of(reviewVersionId), ScopeAnalysisService.ANALYSIS_TYPE)
+                .get(reviewVersionId);
+        AiAnalysisView completed = latest == null ? null : latest.latestCompleted();
+        if (completed == null) {
+            return Map.of();
+        }
+        return resultReader.read(completed.result()).assessments().stream()
+                .filter(a -> a.label() == AiScopeLabel.APPROVED_CHANGE && a.approvedChangeRef() != null)
+                .collect(Collectors.toMap(ScopeAnalysisResult.Assessment::requestItemId,
+                        ScopeAnalysisResult.Assessment::approvedChangeRef));
     }
 
     private JudgmentHistoryResponse.Evidence toEvidence(ItemEvidence evidence) {
