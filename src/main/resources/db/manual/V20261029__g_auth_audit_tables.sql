@@ -33,3 +33,12 @@ CREATE INDEX IF NOT EXISTS idx_audit_event_target_time
     ON audit_event(company_id, target_type, target_id, occurred_at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_event_actor_time
     ON audit_event(actor_user_id, occurred_at DESC);
+
+-- Active rows must be unique; a removed row can later be reactivated instead.
+CREATE UNIQUE INDEX IF NOT EXISTS ux_project_member_active_assignment
+    ON project_member(project_id, company_member_id)
+    WHERE removed_at IS NULL;
+
+-- Application-level checks alone cannot prevent two simultaneous invitations.
+CREATE UNIQUE INDEX IF NOT EXISTS ux_company_member_company_email_ci
+    ON company_member(company_id, LOWER(member_email));

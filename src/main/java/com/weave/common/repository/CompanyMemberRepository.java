@@ -1,7 +1,9 @@
 package com.weave.common.repository;
 
 import com.weave.common.entity.CompanyMember;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 
 import java.util.List;
 import java.util.Optional;
@@ -21,6 +23,10 @@ public interface CompanyMemberRepository extends JpaRepository<CompanyMember, UU
     List<CompanyMember> findAllByCompany_CompanyIdAndMemberEmailIgnoreCase(UUID companyId, String memberEmail);
 
     Optional<CompanyMember> findByCompanyMemberIdAndCompany_CompanyId(UUID companyMemberId, UUID companyId);
+
+    /** Serializes concurrent activation attempts for the same company member. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<CompanyMember> findByCompanyMemberId(UUID companyMemberId);
 
     List<CompanyMember> findAllByCompany_CompanyIdAndUser_UserIdAndMemberStatusIgnoreCase(
             UUID companyId, UUID userId, String memberStatus);

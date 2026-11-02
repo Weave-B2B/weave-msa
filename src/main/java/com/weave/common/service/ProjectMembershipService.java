@@ -62,7 +62,7 @@ public class ProjectMembershipService {
         CompanyMember caller = requireActiveCompanyMembership(project.companyId(), currentUserId);
         authorizeProjectManagement(projectId, caller);
 
-        CompanyMember target = companyMemberRepository.findById(request.companyMemberId())
+        CompanyMember target = companyMemberRepository.findByCompanyMemberId(request.companyMemberId())
                 .orElseThrow(() -> new BusinessException(CommonErrorCode.MEMBER_NOT_FOUND));
         if (!target.getCompany().getCompanyId().equals(project.companyId())) {
             throw new BusinessException(CommonErrorCode.PROJECT_MEMBER_COMPANY_MISMATCH);
