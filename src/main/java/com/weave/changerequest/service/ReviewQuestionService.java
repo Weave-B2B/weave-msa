@@ -10,6 +10,7 @@ import com.weave.changerequest.repository.QuestionAnswerRepository;
 import com.weave.changerequest.repository.RequestItemRepository;
 import com.weave.changerequest.repository.ReviewVersionRepository;
 import com.weave.common.facade.CommonFacade;
+import com.weave.common.dto.ChangeRequestAction;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import jakarta.persistence.EntityManager;
@@ -28,6 +29,8 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class ReviewQuestionService {
+
+    private final ChangeRequestAuditService audit;
     private final ChangeRequestRepository changeRequestRepository;
     private final ReviewVersionRepository reviewVersionRepository;
     private final RequestItemRepository requestItemRepository;
@@ -53,7 +56,7 @@ public class ReviewQuestionService {
         if (!violations.isEmpty()) {
             throw invalid(violations.iterator().next().getMessage());
         }
-        commonFacade.assertProjectAccess(actorMemberId, projectId);
+        commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.UPDATE);
 
         // CR-09・CR-14・동결 기능과 동일한 잠금 순서.
         var cr = changeRequestRepository.findForReviewCreation(projectId, changeRequestId)
@@ -120,7 +123,12 @@ public class ReviewQuestionService {
             ));
         }
         var retired = active.stream().filter(q -> !unchangedIds.contains(q.getQuestionAnswerId())).toList();
-        if (!retired.isEmpty() || !newQuestions.isEmpty()) {
+        boolean changed = !retired.isEmpty() || !newQuestions.isEmpty();
+        var before = new LinkedHashMap<String, Object>();
+        if (changed) {
+            before.put("itemRevision", review.getItemRevision());
+            before.put("questionRevision", review.getQuestionRevision());
+            before.put("questions", audit.questionState(active));
             retired.forEach(q -> q.retire(now, actorMemberId, request.reason()));
             entityManager.flush();
             questionAnswerRepository.saveAll(newQuestions);
@@ -128,7 +136,16 @@ public class ReviewQuestionService {
             cr.markNeedsReanalysis();
             entityManager.flush();
         }
-        return reviewQueryService.getDetail(projectId, changeRequestId, reviewVersionId);
+        var result = reviewQueryService.getDetail(projectId, changeRequestId, reviewVersionId);
+        if (changed) {
+            var after = audit.snapshot(Map.of(
+                    "itemRevision", result.itemRevision(), "questionRevision", result.questionRevision(),
+                    "questions", result.questions(), "changedPart", "QUESTIONS"
+            ));
+            audit.record(projectId, actorMemberId, "REVIEW_VERSION", reviewVersionId,
+                    "UPDATE", before, after, request.reason(), now);
+        }
+        return result;
     }
 
     private BusinessException invalid(String message) {

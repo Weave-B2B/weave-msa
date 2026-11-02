@@ -14,7 +14,7 @@ import java.util.UUID;
 /**
  * CR-05: 변경 요청 기본 정보 수정.
  *
- * G의 수정 권한·담당자 검증 완료 전에는 외부에 제공하지 않는다.
+ * G의 수정 권한·담당자 검증·감사 기록을 서비스에서 처리한다.
  */
 @RestController
 @RequestMapping("/api/v1")
@@ -44,6 +44,7 @@ public class ChangeRequestUpdateController {
         changeRequestUpdateService.update(
                 projectId,
                 changeRequestId,
+                actorMemberId,
                 request
         );
 

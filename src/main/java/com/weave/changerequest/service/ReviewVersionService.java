@@ -8,6 +8,7 @@ import com.weave.changerequest.repository.ChangeRequestRepository;
 import com.weave.changerequest.repository.RequestItemRepository;
 import com.weave.changerequest.repository.ReviewVersionRepository;
 import com.weave.common.facade.CommonFacade;
+import com.weave.common.dto.ChangeRequestAction;
 import com.weave.project.facade.ProjectFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
@@ -24,6 +25,8 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class ReviewVersionService {
+
+    private final ChangeRequestAuditService audit;
 
     private final ChangeRequestRepository changeRequestRepository;
     private final ReviewVersionRepository reviewVersionRepository;
@@ -46,7 +49,7 @@ public class ReviewVersionService {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
         }
 
-        commonFacade.assertProjectAccess(actorMemberId, projectId);
+        commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.UPDATE);
 
         // 같은 CR의 버전 생성 요청을 직렬화해 중복 생성을 막는다.
         var cr = changeRequestRepository.findForReviewCreation(projectId, changeRequestId)
@@ -98,6 +101,16 @@ public class ReviewVersionService {
         }
 
         cr.changeCurrentReviewVersion(review);
+
+        var after = new java.util.LinkedHashMap<String, Object>();
+        after.put("changeRequestId", changeRequestId);
+        after.put("reviewVersionId", review.getReviewVersionId());
+        after.put("reviewVersionNo", review.getReviewVersionNo());
+        after.put("baselineId", baselineId);
+        after.put("sourceReviewVersionId", currentId);
+        after.put("copiedItemCount", copiedItemCount);
+        audit.record(projectId, actorMemberId, "REVIEW_VERSION", review.getReviewVersionId(),
+                "CREATE", java.util.Map.of(), after, null, now);
 
         return new CreateReviewVersionResponse(
                 changeRequestId, review.getReviewVersionId(), review.getReviewVersionNo(),

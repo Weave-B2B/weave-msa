@@ -6,6 +6,8 @@ import com.weave.changerequest.entity.QuestionAnswer;
 import com.weave.changerequest.repository.QuestionAnswerRepository;
 import com.weave.changerequest.repository.RequestItemRepository;
 import com.weave.changerequest.repository.ReviewVersionRepository;
+import com.weave.common.facade.CommonFacade;
+import com.weave.common.dto.ChangeRequestAction;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -17,7 +19,7 @@ import java.util.UUID;
 /**
  * CR-10: 검토 상세 조회.
  *
- * G의 회사·프로젝트 접근 권한은 추후 연동한다.
+ * HTTP 조회는 G의 프로젝트 접근 검사를 수행한다.
  * C의 근거·판단과 D의 산정 결과는 이번 응답에 포함하지 않는다.
  */
 @Service
@@ -25,10 +27,24 @@ import java.util.UUID;
 @Transactional(readOnly = true)
 public class ReviewQueryService {
 
+    private final CommonFacade commonFacade;
+
     private final ReviewVersionRepository reviewVersionRepository;
     private final RequestItemRepository requestItemRepository;
     private final QuestionAnswerRepository questionAnswerRepository;
 
+    public ReviewDetailResponse getDetail(UUID projectId, UUID changeRequestId, UUID reviewVersionId, UUID actorMemberId) {
+        if (actorMemberId == null) {
+            throw new BusinessException(GlobalErrorCode.UNAUTHORIZED);
+        }
+        if (projectId == null || changeRequestId == null || reviewVersionId == null) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
+        }
+        commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.READ);
+        return getDetail(projectId, changeRequestId, reviewVersionId);
+    }
+
+    /** B 내부 조회용. HTTP 경로는 요청자 인자가 있는 메서드를 사용한다. */
     public ReviewDetailResponse getDetail(
             UUID projectId,
             UUID changeRequestId,

@@ -97,7 +97,7 @@ public class ChangeRequestFacade {
         );
     }
 
-    /** D의 신규 승인 흐름: 확인한 항목·질문 개정 번호가 모두 같을 때만 동결한다. */
+    /** 기존 호출 호환: 항목·질문 개정 번호 검사. 권한·감사 기록은 호출 측에서 처리한다. */
     @Transactional
     public ReviewContext freezeReviewVersion(
             UUID projectId, UUID changeRequestId, UUID reviewVersionId,
@@ -107,6 +107,16 @@ public class ChangeRequestFacade {
                 projectId, changeRequestId, reviewVersionId,
                 expectedItemRevision, expectedQuestionRevision
         );
+    }
+
+    /** 신규 D 연결은 요청자까지 전달해 G 권한 검사·감사 기록을 함께 처리한다. */
+    @Transactional
+    public ReviewContext freezeReviewVersion(
+            UUID projectId, UUID changeRequestId, UUID reviewVersionId,
+            long expectedItemRevision, long expectedQuestionRevision, UUID actorMemberId
+    ) {
+        return reviewVersionFreezeService.freeze(projectId, changeRequestId, reviewVersionId,
+                expectedItemRevision, expectedQuestionRevision, actorMemberId);
     }
 
     public ReviewContext getReviewContext(UUID reviewVersionId) {

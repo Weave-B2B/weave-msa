@@ -9,6 +9,7 @@ import com.weave.scope.dto.ScopeSummary;
 import com.weave.scope.dto.ScopeSummaryQuery;
 import com.weave.scope.facade.ScopeFacade;
 import com.weave.common.facade.CommonFacade;
+import com.weave.common.dto.ChangeRequestAction;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.project.facade.ProjectFacade;
@@ -28,7 +29,7 @@ import java.util.stream.Collectors;
  * CR-02: 프로젝트별 변경 요청 목록 조회.
  *
  * A의 프로젝트 존재 확인과 G의 프로젝트 접근 검사를 사용한다.
- * C의 범위 요약을 일괄 조회한다. 실제 인증 연결·역할별 정책은 추후 연동한다.
+ * C의 범위 요약을 일괄 조회한다. G 조회 권한을 확인하며, 실제 JWT 요청자 전달은 추후 연동한다.
  */
 @Service
 @RequiredArgsConstructor
@@ -84,7 +85,7 @@ public class ChangeRequestListService {
         }
 
         projectFacade.requireProject(projectId);
-        commonFacade.assertProjectAccess(actorMemberId, projectId);
+        commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.READ);
 
         var pageable = PageRequest.of(
                 query.page(),

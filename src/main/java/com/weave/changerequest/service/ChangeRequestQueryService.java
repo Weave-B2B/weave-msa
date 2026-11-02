@@ -6,6 +6,8 @@ import com.weave.changerequest.repository.RequestAttachmentRepository;
 import com.weave.changerequest.repository.RequestSourceRepository;
 import com.weave.project.dto.FileSummary;
 import com.weave.project.facade.ProjectFacade;
+import com.weave.common.facade.CommonFacade;
+import com.weave.common.dto.ChangeRequestAction;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -22,6 +24,8 @@ import java.util.stream.Collectors;
 @Transactional(readOnly = true)
 public class ChangeRequestQueryService {
 
+    private final CommonFacade commonFacade;
+
     private final ChangeRequestRepository changeRequestRepository;
     private final RequestSourceRepository requestSourceRepository;
     private final RequestAttachmentRepository requestAttachmentRepository;
@@ -31,8 +35,20 @@ public class ChangeRequestQueryService {
      * B파트 내부 상세 조회.
      *
      * 프로젝트 ID 일치 검사는 사용자 접근 권한 검사를 대체하지 않는다.
-     * G의 회사·프로젝트 접근 권한 검증은 별도 연동해야 한다.
+     * HTTP 조회는 요청자 인자가 있는 오버로드에서 G 권한을 검사한다.
      */
+    public ChangeRequestDetailResponse getDetail(UUID projectId, UUID changeRequestId, UUID actorMemberId) {
+        if (actorMemberId == null) {
+            throw new BusinessException(GlobalErrorCode.UNAUTHORIZED);
+        }
+        if (projectId == null || changeRequestId == null) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
+        }
+        commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.READ);
+        return getDetail(projectId, changeRequestId);
+    }
+
+    /** B 내부 조회용. HTTP 경로는 요청자 인자가 있는 메서드를 사용한다. */
     public ChangeRequestDetailResponse getDetail(
             UUID projectId,
             UUID changeRequestId
