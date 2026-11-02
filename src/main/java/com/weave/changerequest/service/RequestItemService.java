@@ -3,10 +3,12 @@ package com.weave.changerequest.service;
 import com.weave.changerequest.dto.ReviewDetailResponse;
 import com.weave.changerequest.dto.SaveRequestItemsRequest;
 import com.weave.changerequest.entity.RequestItem;
+import com.weave.changerequest.entity.QuestionAnswer;
 import com.weave.changerequest.entity.RequestSource;
 import com.weave.changerequest.exception.ChangeRequestErrorCode;
 import com.weave.changerequest.repository.ChangeRequestRepository;
 import com.weave.changerequest.repository.RequestItemRepository;
+import com.weave.changerequest.repository.QuestionAnswerRepository;
 import com.weave.changerequest.repository.RequestSourceRepository;
 import com.weave.changerequest.repository.ReviewVersionRepository;
 import com.weave.common.facade.CommonFacade;
@@ -31,6 +33,7 @@ public class RequestItemService {
     private final ChangeRequestRepository changeRequestRepository;
     private final ReviewVersionRepository reviewVersionRepository;
     private final RequestItemRepository requestItemRepository;
+    private final QuestionAnswerRepository questionAnswerRepository;
     private final RequestSourceRepository requestSourceRepository;
     private final CommonFacade commonFacade;
     private final ReviewQueryService reviewQueryService;
@@ -129,6 +132,16 @@ public class RequestItemService {
 
         var retired = active.stream().filter(i -> !unchangedIds.contains(i.getRequestItemId())).toList();
         if (!retired.isEmpty() || !newItems.isEmpty()) {
+            var retiredIds = retired.stream().map(RequestItem::getRequestItemId).collect(Collectors.toSet());
+            var linkedQuestions = retiredIds.isEmpty() ? List.<QuestionAnswer>of()
+                    : questionAnswerRepository.findAllForReview(reviewVersionId).stream()
+                            .filter(q -> q.getRequestItem() != null
+                                    && retiredIds.contains(q.getRequestItem().getRequestItemId()))
+                            .toList();
+            linkedQuestions.forEach(q -> q.retire(now, actorMemberId, "연결 항목 변경: " + request.reason()));
+            if (!linkedQuestions.isEmpty()) {
+                review.advanceQuestionRevision();
+            }
             retired.forEach(i -> i.retire(now, actorMemberId, request.reason()));
             // 새 행을 넣기 전에 유효 키를 비워 같은 stable_item_key의 교체를 허용한다.
             entityManager.flush();

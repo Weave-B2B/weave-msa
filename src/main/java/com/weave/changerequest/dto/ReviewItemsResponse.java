@@ -11,14 +11,21 @@ public record ReviewItemsResponse(
         UUID baselineId,
         List<Source> sources,
         List<Item> items,
-        long itemRevision
+        long itemRevision,
+        long questionRevision
 ) {
     public ReviewItemsResponse(UUID reviewVersionId, UUID changeRequestId,
                                UUID projectId, UUID baselineId,
                                List<Source> sources, List<Item> items) {
-        this(reviewVersionId, changeRequestId, projectId, baselineId, sources, items, 0);
+        this(reviewVersionId, changeRequestId, projectId, baselineId, sources, items, 0, 0);
     }
 
+
+    public ReviewItemsResponse(UUID reviewVersionId, UUID changeRequestId,
+                               UUID projectId, UUID baselineId,
+                               List<Source> sources, List<Item> items, long itemRevision) {
+        this(reviewVersionId, changeRequestId, projectId, baselineId, sources, items, itemRevision, 0);
+    }
 
     public record Source(
             UUID requestSourceId,

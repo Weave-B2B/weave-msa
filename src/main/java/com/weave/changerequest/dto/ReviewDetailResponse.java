@@ -17,7 +17,9 @@ public record ReviewDetailResponse(
         List<ItemResponse> items,
         List<QuestionResponse> questions,
         long itemRevision,
-        List<ItemResponse> retiredItems
+        List<ItemResponse> retiredItems,
+        long questionRevision,
+        List<QuestionResponse> retiredQuestions
 ) {
 
     public record ItemResponse(
@@ -46,7 +48,15 @@ public record ReviewDetailResponse(
             String answer,
             String questionStatus,
             OffsetDateTime answeredAt,
-            OffsetDateTime createdAt
+            OffsetDateTime createdAt,
+            UUID stableQuestionKey,
+            UUID previousQuestionAnswerId,
+            UUID createdBy,
+            UUID answeredBy,
+            boolean retired,
+            OffsetDateTime retiredAt,
+            UUID retiredBy,
+            String retirementReason
     ) {
     }
 }

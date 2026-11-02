@@ -2,6 +2,7 @@ package com.weave.changerequest.service;
 
 import com.weave.changerequest.dto.ReviewDetailResponse;
 import com.weave.changerequest.entity.RequestItem;
+import com.weave.changerequest.entity.QuestionAnswer;
 import com.weave.changerequest.repository.QuestionAnswerRepository;
 import com.weave.changerequest.repository.RequestItemRepository;
 import com.weave.changerequest.repository.ReviewVersionRepository;
@@ -53,21 +54,11 @@ public class ReviewQueryService {
         var retiredItems = history.stream().filter(RequestItem::retired)
                 .map(this::toItemResponse).toList();
 
-        var questions = questionAnswerRepository
-                .findAllForReview(reviewVersionId)
-                .stream()
-                .map(question -> new ReviewDetailResponse.QuestionResponse(
-                        question.getQuestionAnswerId(),
-                        question.getRequestItem() == null
-                                ? null
-                                : question.getRequestItem().getRequestItemId(),
-                        question.getQuestion(),
-                        question.getAnswer(),
-                        question.getQuestionStatus(),
-                        question.getAnsweredAt(),
-                        question.getCreatedAt()
-                ))
-                .toList();
+        var questionHistory = questionAnswerRepository.findHistoryForReview(reviewVersionId);
+        var questions = questionHistory.stream().filter(QuestionAnswer::current)
+                .map(this::toQuestionResponse).toList();
+        var retiredQuestions = questionHistory.stream().filter(q -> !q.current())
+                .map(this::toQuestionResponse).toList();
 
         return new ReviewDetailResponse(
                 review.getReviewVersionId(),
@@ -82,7 +73,9 @@ public class ReviewQueryService {
                 items,
                 questions,
                 review.getItemRevision(),
-                retiredItems
+                retiredItems,
+                review.getQuestionRevision(),
+                retiredQuestions
         );
     }
 
@@ -95,6 +88,18 @@ public class ReviewQueryService {
                 item.getItemOrigin(), item.getItemEditReason(), item.getCreatedAt(), item.getCreatedBy(),
                 item.getRetiredAt(), item.getRetiredBy(), item.getRetirementReason(),
                 item.getPredecessorItemIds()
+        );
+    }
+
+    private ReviewDetailResponse.QuestionResponse toQuestionResponse(QuestionAnswer q) {
+        return new ReviewDetailResponse.QuestionResponse(
+                q.getQuestionAnswerId(), q.getRequestItem() == null ? null
+                        : q.getRequestItem().getRequestItemId(),
+                q.getQuestion(), q.getAnswer(), q.getQuestionStatus(), q.getAnsweredAt(),
+                q.getCreatedAt(), q.getStableQuestionKey(), q.getPreviousVersion() == null ? null
+                        : q.getPreviousVersion().getQuestionAnswerId(),
+                q.getCreatedBy(), q.getAnsweredBy(), !q.current(), q.getRetiredAt(),
+                q.getRetiredBy(), q.getRetirementReason()
         );
     }
 }

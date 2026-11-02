@@ -97,6 +97,18 @@ public class ChangeRequestFacade {
         );
     }
 
+    /** D의 신규 승인 흐름: 확인한 항목·질문 개정 번호가 모두 같을 때만 동결한다. */
+    @Transactional
+    public ReviewContext freezeReviewVersion(
+            UUID projectId, UUID changeRequestId, UUID reviewVersionId,
+            long expectedItemRevision, long expectedQuestionRevision
+    ) {
+        return reviewVersionFreezeService.freeze(
+                projectId, changeRequestId, reviewVersionId,
+                expectedItemRevision, expectedQuestionRevision
+        );
+    }
+
     public ReviewContext getReviewContext(UUID reviewVersionId) {
         var review = requireReview(reviewVersionId);
 
@@ -248,39 +260,41 @@ public class ChangeRequestFacade {
                 review.getBaselineId(),
                 List.copyOf(sources.values()),
                 items,
-                review.getItemRevision()
+                review.getItemRevision(),
+                review.getQuestionRevision()
         );
     }
 
+    /** 현재 유효한 질문 목록. 답변 안 된 질문도 포함하므로 C가 상태를 확인한다. */
     public List<ReviewQuestionView> getReviewQuestions(UUID reviewVersionId) {
+        return buildReviewQuestions(reviewVersionId, false);
+    }
+
+    /** 이전 질문·답변 및 제외 이력을 조회한다. 분석 입력에는 사용하지 않는다. */
+    public List<ReviewQuestionView> getReviewQuestionHistory(UUID reviewVersionId) {
+        return buildReviewQuestions(reviewVersionId, true);
+    }
+
+    private List<ReviewQuestionView> buildReviewQuestions(UUID reviewVersionId, boolean includeHistory) {
         requireReview(reviewVersionId);
-
-        return questionAnswerRepository.findAllForReview(reviewVersionId)
-                .stream()
-                .filter(question -> question.getRequestItem() == null
-                        || !question.getRequestItem().retired())
-                .map(question -> {
-                    var item = question.getRequestItem();
-
-                    if (item != null && !reviewVersionId.equals(
-                            item.getReviewVersion().getReviewVersionId()
-                    )) {
-                        throw new BusinessException(
-                                GlobalErrorCode.CONFLICT,
-                                "질문에 연결된 항목의 검토 버전이 올바르지 않습니다."
-                        );
-                    }
-
-                    return new ReviewQuestionView(
-                            question.getQuestionAnswerId(),
-                            item == null ? null : item.getRequestItemId(),
-                            question.getQuestion(),
-                            question.getAnswer(),
-                            question.getAnsweredAt(),
-                            question.getQuestionStatus()
-                    );
-                })
-                .toList();
+        var questions = includeHistory
+                ? questionAnswerRepository.findHistoryForReview(reviewVersionId)
+                : questionAnswerRepository.findAllForReview(reviewVersionId);
+        return questions.stream().map(q -> {
+            var item = q.getRequestItem();
+            if (item != null && !reviewVersionId.equals(item.getReviewVersion().getReviewVersionId())) {
+                throw new BusinessException(GlobalErrorCode.CONFLICT,
+                        "질문에 연결된 항목의 검토 버전이 올바르지 않습니다.");
+            }
+            return new ReviewQuestionView(
+                    q.getQuestionAnswerId(), item == null ? null : item.getRequestItemId(),
+                    q.getQuestion(), q.getAnswer(), q.getAnsweredAt(), q.getQuestionStatus(),
+                    q.getStableQuestionKey(), q.getPreviousVersion() == null ? null
+                            : q.getPreviousVersion().getQuestionAnswerId(),
+                    q.getCreatedAt(), q.getCreatedBy(), q.getAnsweredBy(), !q.current(),
+                    q.getRetiredAt(), q.getRetiredBy(), q.getRetirementReason()
+            );
+        }).toList();
     }
 
     public List<ReviewVersionView> getReviewVersions(UUID changeRequestId) {

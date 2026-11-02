@@ -85,6 +85,14 @@ public class ReviewVersion {
         reviewContentHash = null;
     }
 
+    @Column(name = "question_revision", nullable = false)
+    private long questionRevision;
+
+    public void advanceQuestionRevision() {
+        questionRevision = Math.addExact(questionRevision, 1);
+        reviewContentHash = null;
+    }
+
     /** 새 버전은 판단·산정·승인이 없는 DRAFT로 시작한다. */
     public static ReviewVersion createDraft(
             ChangeRequest changeRequest,

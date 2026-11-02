@@ -32,7 +32,7 @@ public class ReviewVersionFreezeService {
     /** 기존 호출 호환용. 신규 승인 흐름은 개정 번호를 받는 호출을 사용한다. */
     @Transactional
     public ReviewContext freeze(UUID projectId, UUID changeRequestId, UUID reviewVersionId) {
-        return freezeInternal(projectId, changeRequestId, reviewVersionId, null);
+        return freezeInternal(projectId, changeRequestId, reviewVersionId, null, null);
     }
 
     @Transactional
@@ -41,11 +41,22 @@ public class ReviewVersionFreezeService {
         if (expectedItemRevision < 0) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
         }
-        return freezeInternal(projectId, changeRequestId, reviewVersionId, expectedItemRevision);
+        return freezeInternal(projectId, changeRequestId, reviewVersionId, expectedItemRevision, null);
+    }
+
+    @Transactional
+    public ReviewContext freeze(UUID projectId, UUID changeRequestId, UUID reviewVersionId,
+                                long expectedItemRevision, long expectedQuestionRevision) {
+        if (expectedItemRevision < 0 || expectedQuestionRevision < 0) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
+        }
+        return freezeInternal(projectId, changeRequestId, reviewVersionId,
+                expectedItemRevision, expectedQuestionRevision);
     }
 
     private ReviewContext freezeInternal(
-            UUID projectId, UUID changeRequestId, UUID reviewVersionId, Long expectedItemRevision
+            UUID projectId, UUID changeRequestId, UUID reviewVersionId,
+            Long expectedItemRevision, Long expectedQuestionRevision
     ) {
         if (projectId == null || changeRequestId == null || reviewVersionId == null) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
@@ -70,6 +81,9 @@ public class ReviewVersionFreezeService {
         }
         if (expectedItemRevision != null && expectedItemRevision != review.getItemRevision()) {
             throw new BusinessException(ChangeRequestErrorCode.ITEMS_OUTDATED);
+        }
+        if (expectedQuestionRevision != null && expectedQuestionRevision != review.getQuestionRevision()) {
+            throw new BusinessException(ChangeRequestErrorCode.QUESTIONS_OUTDATED);
         }
         if (review.getFrozenAt() == null && !"DRAFT".equals(review.getReviewStatus())) {
             throw new BusinessException(GlobalErrorCode.CONFLICT,
