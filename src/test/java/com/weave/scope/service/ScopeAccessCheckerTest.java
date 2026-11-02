@@ -1,5 +1,6 @@
 package com.weave.scope.service;
 
+import com.weave.changerequest.dto.CurrentReviewItems;
 import com.weave.changerequest.dto.RequestItemContext;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.facade.CommonFacade;
@@ -16,6 +17,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -41,6 +43,43 @@ class ScopeAccessCheckerTest {
 
     @InjectMocks
     private ScopeAccessChecker scopeAccessChecker;
+
+    @Test
+    @DisplayName("권한이 있고 경로 프로젝트의 CR이면 B 현재 검토 버전 정보를 돌려준다")
+    void requireChangeRequestReturnsCurrent() {
+        UUID changeRequestId = UUID.randomUUID();
+        CurrentReviewItems current = new CurrentReviewItems(changeRequestId, PROJECT_ID, UUID.randomUUID(), List.of());
+        when(changeRequestFacade.getCurrentReviewItems(changeRequestId)).thenReturn(current);
+
+        assertThat(scopeAccessChecker.requireChangeRequest(ACTOR_ID, PROJECT_ID, changeRequestId)).isEqualTo(current);
+        verify(commonFacade).assertProjectAccess(ACTOR_ID, PROJECT_ID);
+    }
+
+    @Test
+    @DisplayName("다른 프로젝트의 CR은 없는 CR과 같은 404")
+    void requireChangeRequestOfOtherProjectReturns404() {
+        UUID changeRequestId = UUID.randomUUID();
+        when(changeRequestFacade.getCurrentReviewItems(changeRequestId)).thenReturn(
+                new CurrentReviewItems(changeRequestId, UUID.randomUUID(), UUID.randomUUID(), List.of()));
+
+        assertThatThrownBy(() -> scopeAccessChecker.requireChangeRequest(ACTOR_ID, PROJECT_ID, changeRequestId))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> {
+                    assertThat(((BusinessException) e).getErrorCode()).isEqualTo(GlobalErrorCode.NOT_FOUND);
+                    assertThat(e.getMessage()).isEqualTo("변경 요청을 찾을 수 없습니다.");
+                });
+    }
+
+    @Test
+    @DisplayName("CR 확인도 권한이 없으면 B를 조회하지 않는다")
+    void requireChangeRequestWithoutAccessDoesNotLookUp() {
+        doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN))
+                .when(commonFacade).assertProjectAccess(ACTOR_ID, PROJECT_ID);
+
+        assertThatThrownBy(() -> scopeAccessChecker.requireChangeRequest(ACTOR_ID, PROJECT_ID, UUID.randomUUID()))
+                .isInstanceOf(BusinessException.class);
+        verify(changeRequestFacade, never()).getCurrentReviewItems(any());
+    }
 
     @Test
     @DisplayName("권한이 있고 경로 프로젝트의 항목이면 B 항목 정보를 돌려준다")

@@ -1,0 +1,103 @@
+package com.weave.scope.controller;
+
+import com.weave.scope.dto.AiScopeLabel;
+import com.weave.scope.dto.ScopeAnalysisResponse;
+import com.weave.scope.service.ScopeAnalysisService;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.UUID;
+
+import static org.hamcrest.Matchers.startsWith;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@WebMvcTest(ScopeAnalysisController.class)
+class ScopeAnalysisControllerTest {
+
+    private static final UUID PROJECT_ID = UUID.randomUUID();
+    private static final UUID CHANGE_REQUEST_ID = UUID.randomUUID();
+    private static final UUID ACTOR_ID = UUID.randomUUID();
+    private static final String URL = "/api/v1/projects/{projectId}/change-requests/{changeRequestId}/scope-analysis";
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @MockitoBean
+    private ScopeAnalysisService scopeAnalysisService;
+
+    @Test
+    @DisplayName("분석 결과를 조회하면 200과 항목별 라벨·근거를 돌려준다")
+    void findResultReturns200() throws Exception {
+        UUID reviewVersionId = UUID.randomUUID();
+        UUID analysisId = UUID.randomUUID();
+        UUID itemId = UUID.randomUUID();
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        when(scopeAnalysisService.findResult(PROJECT_ID, CHANGE_REQUEST_ID, null, ACTOR_ID)).thenReturn(new ScopeAnalysisResponse(
+                CHANGE_REQUEST_ID, reviewVersionId, "COMPLETED",
+                new ScopeAnalysisResponse.Analysis(analysisId, reviewVersionId, "COMPLETED", "READY_FOR_REVIEW", ACTOR_ID, now, now),
+                List.of(new ScopeAnalysisResponse.Item(itemId, AiScopeLabel.OUT_OF_SCOPE, "이유", "strong", List.of(), List.of(), null,
+                        List.of(new ScopeAnalysisResponse.Evidence(UUID.randomUUID(), "인용문", true, false, null))))));
+
+        mockMvc.perform(get(URL, PROJECT_ID, CHANGE_REQUEST_ID)
+                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.latestStatus").value("COMPLETED"))
+                .andExpect(jsonPath("$.analysis.aiAnalysisId").value(analysisId.toString()))
+                .andExpect(jsonPath("$.analysis.resultStatus").value("READY_FOR_REVIEW"))
+                .andExpect(jsonPath("$.items[0].requestItemId").value(itemId.toString()))
+                .andExpect(jsonPath("$.items[0].label").value("OUT_OF_SCOPE"))
+                .andExpect(jsonPath("$.items[0].evidences[0].quote").value("인용문"))
+                .andExpect(jsonPath("$.items[0].evidences[0].excluded").value(false));
+    }
+
+    @Test
+    @DisplayName("분석 ID를 지정하면 서비스에 그대로 넘긴다")
+    void findResultWithAnalysisId() throws Exception {
+        UUID analysisId = UUID.randomUUID();
+        when(scopeAnalysisService.findResult(PROJECT_ID, CHANGE_REQUEST_ID, analysisId, ACTOR_ID))
+                .thenReturn(new ScopeAnalysisResponse(CHANGE_REQUEST_ID, null, null, null, List.of()));
+
+        mockMvc.perform(get(URL, PROJECT_ID, CHANGE_REQUEST_ID)
+                        .param("aiAnalysisId", analysisId.toString())
+                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.analysis").doesNotExist())
+                .andExpect(jsonPath("$.items").isEmpty());
+    }
+
+    @Test
+    @DisplayName("행위자 없이 조회하면 401")
+    void findResultWithoutActorReturns401() throws Exception {
+        mockMvc.perform(get(URL, PROJECT_ID, CHANGE_REQUEST_ID))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("GLOBAL_UNAUTHORIZED"));
+
+        verify(scopeAnalysisService, never()).findResult(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("분석 ID가 UUID 형식이 아니면 400")
+    void invalidAnalysisIdReturns400() throws Exception {
+        mockMvc.perform(get(URL, PROJECT_ID, CHANGE_REQUEST_ID)
+                        .param("aiAnalysisId", "not-a-uuid")
+                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("GLOBAL_INVALID_INPUT"))
+                .andExpect(jsonPath("$.message").value(startsWith("aiAnalysisId:")));
+
+        verify(scopeAnalysisService, never()).findResult(any(), any(), any(), any());
+    }
+}

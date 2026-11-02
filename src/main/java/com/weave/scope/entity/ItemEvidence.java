@@ -96,6 +96,27 @@ public class ItemEvidence {
         return evidence;
     }
 
+    // AI 범위 분석 결과의 근거 (결과 처리기): 출처는 AI, 그 분석과 연결. 작성자 없음
+    public static ItemEvidence createAi(
+            UUID requestItemId,
+            UUID documentChunkId,
+            UUID aiAnalysisId,
+            String quote,
+            boolean locationVerified,
+            OffsetDateTime createdAt
+    ) {
+        ItemEvidence evidence = new ItemEvidence();
+        evidence.requestItemId = requestItemId;
+        evidence.documentChunkId = documentChunkId;
+        evidence.aiAnalysisId = aiAnalysisId;
+        evidence.quote = quote;
+        evidence.evidenceOrigin = EvidenceOrigin.AI;
+        evidence.locationVerified = locationVerified;
+        evidence.createdAt = createdAt;
+
+        return evidence;
+    }
+
     // 근거 제외 (C-08): 행은 지우지 않고 사유·제외자·시각만 기록한다
     public void exclude(String exclusionReason, UUID excludedBy, OffsetDateTime excludedAt) {
         if (this.excludedAt != null) {

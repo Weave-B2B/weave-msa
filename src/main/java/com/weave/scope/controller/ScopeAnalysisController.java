@@ -1,0 +1,54 @@
+package com.weave.scope.controller;
+
+import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
+import com.weave.scope.dto.ScopeAnalysisResponse;
+import com.weave.scope.service.ScopeAnalysisService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestAttribute;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.UUID;
+
+/**
+ * AI 범위 분석 — C-04
+ */
+@RestController
+@RequestMapping("/api/v1/projects/{projectId}/change-requests/{changeRequestId}/scope-analysis")
+@RequiredArgsConstructor
+public class ScopeAnalysisController {
+
+    private final ScopeAnalysisService scopeAnalysisService;
+
+    // C-04 항목별 범위 분석 결과 조회
+    @GetMapping
+    public ResponseEntity<ScopeAnalysisResponse> findResult(
+            @PathVariable("projectId") UUID projectId,
+
+            @PathVariable("changeRequestId") UUID changeRequestId,
+
+            // 지정하면 그 분석, 없으면 현재 검토 버전의 가장 최근 완료 분석
+            @RequestParam(value = "aiAnalysisId", required = false) UUID aiAnalysisId,
+
+            @RequestAttribute(
+                    value = "authenticatedCompanyMemberId",
+                    required = false
+            )
+            UUID actorMemberId
+    ) {
+        requireActor(actorMemberId);
+
+        return ResponseEntity.ok(scopeAnalysisService.findResult(projectId, changeRequestId, aiAnalysisId, actorMemberId));
+    }
+
+    private void requireActor(UUID actorMemberId) {
+        if (actorMemberId == null) {
+            throw new BusinessException(GlobalErrorCode.UNAUTHORIZED);
+        }
+    }
+}

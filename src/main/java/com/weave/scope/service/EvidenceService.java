@@ -47,7 +47,7 @@ public class EvidenceService {
         scopeAccessChecker.requireItemOfEvidence(projectId, evidence.getRequestItemId());
 
         // 청크를 찾지 못해도 근거는 보여 준다 (인용 위치만 null)
-        EvidenceDetailResponse.Source source = toSource(
+        EvidenceDetailResponse.Source source = EvidenceDetailResponse.Source.from(
                 projectFacade.getChunks(List.of(evidence.getDocumentChunkId())).get(evidence.getDocumentChunkId()));
 
         return new EvidenceDetailResponse(
@@ -141,23 +141,6 @@ public class EvidenceService {
                 .orElseThrow(() -> new BusinessException(ScopeErrorCode.EVIDENCE_NOT_FOUND));
     }
 
-    private EvidenceDetailResponse.Source toSource(ChunkView chunk) {
-        if (chunk == null) {
-            return null;
-        }
-        return new EvidenceDetailResponse.Source(
-                chunk.documentChunkId(),
-                chunk.documentId(),
-                chunk.documentTitle(),
-                chunk.documentType(),
-                chunk.documentVersionId(),
-                chunk.documentVersionNo(),
-                chunk.pageNumber(),
-                chunk.paragraphRef(),
-                chunk.startOffset(),
-                chunk.endOffset()
-        );
-    }
 
     // 청크 존재(404) → 검토 버전의 기준선에 포함된 문서인지(400) → 청크 본문에 인용문이 있는지(400)
     private void verifyQuoteInBaselineChunk(UUID documentChunkId, String quote, UUID baselineId) {
