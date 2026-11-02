@@ -133,4 +133,8 @@ public class ChangeRequest {
         }
         this.reviewVersion = reviewVersion;
     }
+
+    public void markNeedsReanalysis() {
+        needsReanalysis = true;
+    }
 }

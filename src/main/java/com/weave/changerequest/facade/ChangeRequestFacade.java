@@ -87,6 +87,16 @@ public class ChangeRequestFacade {
         return reviewVersionFreezeService.freeze(projectId, changeRequestId, reviewVersionId);
     }
 
+    /** D가 확인한 항목 개정 번호와 일치할 때만 동결한다. */
+    @Transactional
+    public ReviewContext freezeReviewVersion(
+            UUID projectId, UUID changeRequestId, UUID reviewVersionId, long expectedItemRevision
+    ) {
+        return reviewVersionFreezeService.freeze(
+                projectId, changeRequestId, reviewVersionId, expectedItemRevision
+        );
+    }
+
     public ReviewContext getReviewContext(UUID reviewVersionId) {
         var review = requireReview(reviewVersionId);
 
@@ -123,7 +133,9 @@ public class ChangeRequestFacade {
                 review.getProjectId(),
                 review.getReviewVersionId(),
                 review.getBaselineId(),
-                review.getFrozenAt()
+                review.getFrozenAt(),
+                item.getStableItemKey(),
+                item.getRetiredAt()
         );
     }
 
@@ -168,7 +180,17 @@ public class ChangeRequestFacade {
         );
     }
 
+    /** 현재 유효 항목만 반환한다. */
     public ReviewItemsResponse getReviewItems(UUID reviewVersionId) {
+        return buildReviewItems(reviewVersionId, false);
+    }
+
+    /** 제외된 과거 항목까지 포함한다. 이력 확인용이며 현재 집계에 사용하지 않는다. */
+    public ReviewItemsResponse getReviewItemHistory(UUID reviewVersionId) {
+        return buildReviewItems(reviewVersionId, true);
+    }
+
+    private ReviewItemsResponse buildReviewItems(UUID reviewVersionId, boolean includeRetired) {
         var review = requireReview(reviewVersionId);
         UUID changeRequestId =
                 review.getChangeRequest().getChangeRequestId();
@@ -176,8 +198,10 @@ public class ChangeRequestFacade {
         var sources =
                 new LinkedHashMap<UUID, ReviewItemsResponse.Source>();
 
-        var items = requestItemRepository.findAllForReview(reviewVersionId)
-                .stream()
+        var rows = includeRetired
+                ? requestItemRepository.findHistoryForReview(reviewVersionId)
+                : requestItemRepository.findAllForReview(reviewVersionId);
+        var items = rows.stream()
                 .map(item -> {
                     var source = item.getRequestSource();
 
@@ -210,7 +234,9 @@ public class ChangeRequestFacade {
                                     : source.getRequestSourceId(),
                             item.getSourceStart(),
                             item.getSourceEnd(),
-                            item.getItemOrigin()
+                            item.getItemOrigin(),
+                            item.getRetiredAt(),
+                            item.getPredecessorItemIds()
                     );
                 })
                 .toList();
@@ -221,7 +247,8 @@ public class ChangeRequestFacade {
                 review.getProjectId(),
                 review.getBaselineId(),
                 List.copyOf(sources.values()),
-                items
+                items,
+                review.getItemRevision()
         );
     }
 
@@ -230,6 +257,8 @@ public class ChangeRequestFacade {
 
         return questionAnswerRepository.findAllForReview(reviewVersionId)
                 .stream()
+                .filter(question -> question.getRequestItem() == null
+                        || !question.getRequestItem().retired())
                 .map(question -> {
                     var item = question.getRequestItem();
 

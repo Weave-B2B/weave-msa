@@ -77,6 +77,14 @@ public class ReviewVersion {
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
 
+    @Column(name = "item_revision", nullable = false)
+    private long itemRevision;
+
+    public void advanceItemRevision() {
+        itemRevision = Math.addExact(itemRevision, 1);
+        reviewContentHash = null;
+    }
+
     /** 새 버전은 판단·산정·승인이 없는 DRAFT로 시작한다. */
     public static ReviewVersion createDraft(
             ChangeRequest changeRequest,

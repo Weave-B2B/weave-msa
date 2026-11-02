@@ -1,6 +1,7 @@
 package com.weave.changerequest.service;
 
 import com.weave.changerequest.dto.ReviewDetailResponse;
+import com.weave.changerequest.entity.RequestItem;
 import com.weave.changerequest.repository.QuestionAnswerRepository;
 import com.weave.changerequest.repository.RequestItemRepository;
 import com.weave.changerequest.repository.ReviewVersionRepository;
@@ -46,25 +47,11 @@ public class ReviewQueryService {
                 .orElseThrow(() ->
                         new BusinessException(GlobalErrorCode.NOT_FOUND));
 
-        var items = requestItemRepository
-                .findAllForReview(reviewVersionId)
-                .stream()
-                .map(item -> new ReviewDetailResponse.ItemResponse(
-                        item.getRequestItemId(),
-                        item.getStableItemKey(),
-                        item.getRequestSource() == null
-                                ? null
-                                : item.getRequestSource().getRequestSourceId(),
-                        item.getItemType(),
-                        item.getContent(),
-                        item.getSourceStart(),
-                        item.getSourceEnd(),
-                        item.getItemOrigin(),
-                        item.getItemEditReason(),
-                        item.getCreatedAt(),
-                        item.getCreatedBy()
-                ))
-                .toList();
+        var history = requestItemRepository.findHistoryForReview(reviewVersionId);
+        var items = history.stream().filter(item -> !item.retired())
+                .map(this::toItemResponse).toList();
+        var retiredItems = history.stream().filter(RequestItem::retired)
+                .map(this::toItemResponse).toList();
 
         var questions = questionAnswerRepository
                 .findAllForReview(reviewVersionId)
@@ -93,7 +80,21 @@ public class ReviewQueryService {
                 review.getCreatedAt(),
                 review.getCreatedBy(),
                 items,
-                questions
+                questions,
+                review.getItemRevision(),
+                retiredItems
+        );
+    }
+
+    private ReviewDetailResponse.ItemResponse toItemResponse(RequestItem item) {
+        return new ReviewDetailResponse.ItemResponse(
+                item.getRequestItemId(), item.getStableItemKey(),
+                item.getRequestSource() == null ? null
+                        : item.getRequestSource().getRequestSourceId(),
+                item.getItemType(), item.getContent(), item.getSourceStart(), item.getSourceEnd(),
+                item.getItemOrigin(), item.getItemEditReason(), item.getCreatedAt(), item.getCreatedBy(),
+                item.getRetiredAt(), item.getRetiredBy(), item.getRetirementReason(),
+                item.getPredecessorItemIds()
         );
     }
 }

@@ -29,11 +29,23 @@ public class ReviewVersionFreezeService {
     private final EntityManager entityManager;
     private final Clock clock;
 
+    /** 기존 호출 호환용. 신규 승인 흐름은 개정 번호를 받는 호출을 사용한다. */
     @Transactional
-    public ReviewContext freeze(
-            UUID projectId,
-            UUID changeRequestId,
-            UUID reviewVersionId
+    public ReviewContext freeze(UUID projectId, UUID changeRequestId, UUID reviewVersionId) {
+        return freezeInternal(projectId, changeRequestId, reviewVersionId, null);
+    }
+
+    @Transactional
+    public ReviewContext freeze(UUID projectId, UUID changeRequestId,
+                                UUID reviewVersionId, long expectedItemRevision) {
+        if (expectedItemRevision < 0) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
+        }
+        return freezeInternal(projectId, changeRequestId, reviewVersionId, expectedItemRevision);
+    }
+
+    private ReviewContext freezeInternal(
+            UUID projectId, UUID changeRequestId, UUID reviewVersionId, Long expectedItemRevision
     ) {
         if (projectId == null || changeRequestId == null || reviewVersionId == null) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
@@ -55,6 +67,9 @@ public class ReviewVersionFreezeService {
         if (cr.getReviewVersion() == null
                 || !reviewVersionId.equals(cr.getReviewVersion().getReviewVersionId())) {
             throw new BusinessException(ChangeRequestErrorCode.REVIEW_VERSION_OUTDATED);
+        }
+        if (expectedItemRevision != null && expectedItemRevision != review.getItemRevision()) {
+            throw new BusinessException(ChangeRequestErrorCode.ITEMS_OUTDATED);
         }
         if (review.getFrozenAt() == null && !"DRAFT".equals(review.getReviewStatus())) {
             throw new BusinessException(GlobalErrorCode.CONFLICT,
