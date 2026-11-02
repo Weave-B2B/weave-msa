@@ -8,6 +8,7 @@ import com.weave.changerequest.dto.ReviewItemsResponse;
 import com.weave.changerequest.dto.ReviewQuestionView;
 import com.weave.changerequest.dto.ReviewVersionView;
 import com.weave.changerequest.entity.ReviewVersion;
+import com.weave.changerequest.service.ReviewVersionFreezeService;
 import com.weave.changerequest.repository.ChangeRequestRepository;
 import com.weave.changerequest.repository.QuestionAnswerRepository;
 import com.weave.changerequest.repository.RequestItemRepository;
@@ -43,6 +44,7 @@ public class ChangeRequestFacade {
     private final RequestItemRepository requestItemRepository;
     private final ChangeRequestRepository changeRequestRepository;
     private final QuestionAnswerRepository questionAnswerRepository;
+    private final ReviewVersionFreezeService reviewVersionFreezeService;
 
     public Map<UUID, ChangeRequestCount> countChangeRequests(
             Collection<UUID> projectIds
@@ -70,6 +72,19 @@ public class ChangeRequestFacade {
         return changeRequestRepository.countCurrentBaselineTargets(
                 baselineId, CLOSED_STATUSES
         );
+    }
+
+    /**
+     * 내부 승인 요청 시 호출. 호출 측에서 권한·판단·산정 완료를 검증한다.
+     * 승인 요청 저장과 같은 트랜잭션으로 묶어 실패 시 동결도 취소한다.
+     */
+    @Transactional
+    public ReviewContext freezeReviewVersion(
+            UUID projectId,
+            UUID changeRequestId,
+            UUID reviewVersionId
+    ) {
+        return reviewVersionFreezeService.freeze(projectId, changeRequestId, reviewVersionId);
     }
 
     public ReviewContext getReviewContext(UUID reviewVersionId) {

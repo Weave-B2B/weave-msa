@@ -1,0 +1,69 @@
+package com.weave.changerequest.service;
+
+import com.weave.changerequest.dto.ReviewContext;
+import com.weave.changerequest.exception.ChangeRequestErrorCode;
+import com.weave.changerequest.repository.ChangeRequestRepository;
+import com.weave.changerequest.repository.ReviewVersionRepository;
+import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.OffsetDateTime;
+import java.util.UUID;
+
+/**
+ * D가 승인 요청을 저장하는 트랜잭션 안에서 호출한다.
+ * 호출하는 파트가 사용자 인증·승인 요청 권한·판단/산정 완료 조건을 먼저 확인한다.
+ */
+@Service
+@RequiredArgsConstructor
+public class ReviewVersionFreezeService {
+
+    private final ChangeRequestRepository changeRequestRepository;
+    private final ReviewVersionRepository reviewVersionRepository;
+    private final EntityManager entityManager;
+    private final Clock clock;
+
+    @Transactional
+    public ReviewContext freeze(
+            UUID projectId,
+            UUID changeRequestId,
+            UUID reviewVersionId
+    ) {
+        if (projectId == null || changeRequestId == null || reviewVersionId == null) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
+        }
+
+        // CR-09와 같은 잠금 순서: CR 행 → 검토 버전 행.
+        var cr = changeRequestRepository.findForReviewCreation(projectId, changeRequestId)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
+        entityManager.flush();
+        entityManager.refresh(cr, LockModeType.PESSIMISTIC_WRITE);
+
+        var review = reviewVersionRepository.findForDetail(
+                projectId, changeRequestId, reviewVersionId
+        ).orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
+
+        // 동일 트랜잭션에서 앞서 조회했던 검토 버전도 최신 동결 값을 확인한다.
+        entityManager.refresh(review, LockModeType.PESSIMISTIC_WRITE);
+
+        if (cr.getReviewVersion() == null
+                || !reviewVersionId.equals(cr.getReviewVersion().getReviewVersionId())) {
+            throw new BusinessException(ChangeRequestErrorCode.REVIEW_VERSION_OUTDATED);
+        }
+        if (review.getFrozenAt() == null && !"DRAFT".equals(review.getReviewStatus())) {
+            throw new BusinessException(GlobalErrorCode.CONFLICT,
+                    "초안 검토 버전만 동결할 수 있습니다.");
+        }
+
+        review.freeze(OffsetDateTime.now(clock));
+        return new ReviewContext(
+                reviewVersionId, projectId, review.getBaselineId(), review.getFrozenAt()
+        );
+    }
+}

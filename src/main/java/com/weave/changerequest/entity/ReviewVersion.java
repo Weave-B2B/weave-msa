@@ -99,4 +99,12 @@ public class ReviewVersion {
         review.createdBy = createdBy;
         return review;
     }
+
+    /** 동결을 반복 요청해도 최초 동결 시각을 유지한다. */
+    public void freeze(OffsetDateTime frozenAt) {
+        if (this.frozenAt == null) {
+            this.frozenAt = frozenAt;
+            this.reviewStatus = "FROZEN";
+        }
+    }
 }
