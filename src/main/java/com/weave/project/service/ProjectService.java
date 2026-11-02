@@ -59,7 +59,9 @@ public class ProjectService {
         RateCardVersion rateCard = rateCardVersionRepository
                 .findFirstByProjectAndRateEffectiveDateLessThanEqualOrderByRateCardVersionNoDesc(project, BusinessTime.today())
                 .orElse(null);
-        // TODO(B·E·F 연결): summary 집계
+        // TODO(B 연결): summary 집계 — ChangeRequestFacade.countChangeRequests (dev에 있음)
+        // TODO(E 연결, 보류): summary 집계 — AgreementFacade.sumAgreementAmounts (E 미구현)
+        // TODO(F 연결, 보류): summary 집계 — BillingFacade.sumBillingAmounts (F 미구현)
         return ProjectDetailResponse.of(project, baseline, rateCard, ProjectDetailResponse.Summary.empty());
     }
 
