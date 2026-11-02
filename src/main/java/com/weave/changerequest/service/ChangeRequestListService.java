@@ -4,6 +4,10 @@ import com.weave.changerequest.dto.ChangeRequestListQuery;
 import com.weave.changerequest.dto.ChangeRequestListResponse;
 import com.weave.changerequest.repository.ChangeRequestRepository;
 import com.weave.changerequest.repository.ChangeRequestSpecifications;
+import com.weave.changerequest.repository.RequestItemRepository;
+import com.weave.scope.dto.ScopeSummary;
+import com.weave.scope.dto.ScopeSummaryQuery;
+import com.weave.scope.facade.ScopeFacade;
 import com.weave.common.facade.CommonFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
@@ -16,12 +20,15 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.UUID;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * CR-02: 프로젝트별 변경 요청 목록 조회.
  *
  * A의 프로젝트 존재 확인과 G의 프로젝트 접근 검사를 사용한다.
- * 실제 인증 연결, 역할별 정책, 표시 정보는 추후 연동한다.
+ * C의 범위 요약을 일괄 조회한다. 실제 인증 연결·역할별 정책은 추후 연동한다.
  */
 @Service
 @RequiredArgsConstructor
@@ -32,6 +39,8 @@ public class ChangeRequestListService {
     private final Validator validator;
     private final ProjectFacade projectFacade;
     private final CommonFacade commonFacade;
+    private final RequestItemRepository requestItemRepository;
+    private final ScopeFacade scopeFacade;
 
     public ChangeRequestListResponse getList(
             UUID projectId,
@@ -91,6 +100,45 @@ public class ChangeRequestListService {
                 pageable
         );
 
+        var reviewIds = result.getContent().stream()
+                .filter(cr -> cr.getReviewVersion() != null)
+                .map(cr -> cr.getReviewVersion().getReviewVersionId())
+                .distinct()
+                .toList();
+
+        Map<UUID, List<UUID>> itemIdsByReview = reviewIds.isEmpty()
+                ? Map.of()
+                : requestItemRepository.findIdsForReviews(reviewIds).stream()
+                        .collect(Collectors.groupingBy(
+                                RequestItemRepository.ReviewItemId::getReviewVersionId,
+                                Collectors.mapping(
+                                        RequestItemRepository.ReviewItemId::getRequestItemId,
+                                        Collectors.toList()
+                                )
+                        ));
+
+        var summaryQueries = result.getContent().stream().map(cr -> {
+            var review = cr.getReviewVersion();
+            if (review != null && (!cr.getProjectId().equals(review.getProjectId())
+                    || !cr.getChangeRequestId().equals(
+                            review.getChangeRequest().getChangeRequestId()))) {
+                throw new BusinessException(
+                        GlobalErrorCode.CONFLICT,
+                        "현재 검토 버전의 소속 정보가 올바르지 않습니다."
+                );
+            }
+            UUID reviewId = review == null ? null : review.getReviewVersionId();
+            return new ScopeSummaryQuery(
+                    cr.getChangeRequestId(), reviewId,
+                    reviewId == null ? List.of()
+                            : itemIdsByReview.getOrDefault(reviewId, List.of())
+            );
+        }).toList();
+
+        Map<UUID, ScopeSummary> summaries = summaryQueries.isEmpty()
+                ? Map.of()
+                : scopeFacade.summarize(summaryQueries);
+
         var items = result.getContent().stream()
                 .map(changeRequest ->
                         new ChangeRequestListResponse.ItemResponse(
@@ -102,7 +150,10 @@ public class ChangeRequestListService {
                                 changeRequest.getPriority(),
                                 changeRequest.getProgressStatus(),
                                 changeRequest.getNeedsReanalysis(),
-                                changeRequest.getCreatedAt()
+                                changeRequest.getCreatedAt(),
+                                changeRequest.getReviewVersion() == null ? null
+                                        : changeRequest.getReviewVersion().getReviewVersionId(),
+                                summaries.get(changeRequest.getChangeRequestId())
                         ))
                 .toList();
 

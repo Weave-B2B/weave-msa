@@ -122,4 +122,19 @@ public class ChangeRequest {
             this.companyMemberId = assigneeMemberId;
         }
     }
+
+    /** 현재 검토 버전만 변경한다. 다른 업무 상태는 변경하지 않는다. */
+    public void changeCurrentReviewVersion(ReviewVersion reviewVersion) {
+        if (reviewVersion == null
+                || !changeRequestId.equals(
+                        reviewVersion.getChangeRequest().getChangeRequestId())
+                || !projectId.equals(reviewVersion.getProjectId())) {
+            throw new IllegalArgumentException("검토 버전의 소속이 올바르지 않습니다.");
+        }
+        this.reviewVersion = reviewVersion;
+    }
+
+    public void markNeedsReanalysis() {
+        needsReanalysis = true;
+    }
 }
