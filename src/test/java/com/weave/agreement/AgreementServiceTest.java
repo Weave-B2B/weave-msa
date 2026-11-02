@@ -10,7 +10,6 @@ import com.weave.agreement.entity.*;
 import com.weave.agreement.exception.AgreementErrorCode;
 import com.weave.agreement.repository.*;
 import com.weave.agreement.service.AgreementService;
-import com.weave.changerequest.dto.CurrentReviewItems;
 import com.weave.changerequest.dto.ReviewContext;
 import com.weave.changerequest.dto.ReviewItemsResponse;
 import com.weave.changerequest.facade.ChangeRequestFacade;
@@ -63,15 +62,14 @@ class AgreementServiceTest {
         UUID requestItemId = UUID.randomUUID();
         UUID stableItemKey = UUID.randomUUID();
         when(changeRequests.getReviewContext(reviewId))
-                .thenReturn(new ReviewContext(reviewId, projectId, baselineId, OffsetDateTime.now()));
+                .thenReturn(new ReviewContext(reviewId, projectId, baselineId, OffsetDateTime.now(),
+                        changeRequestId, 1, true));
         when(projects.findMembershipContext(projectId))
                 .thenReturn(Optional.of(new ProjectMembershipContext(projectId, companyId)));
         when(changeRequests.getReviewItems(reviewId)).thenReturn(new ReviewItemsResponse(
                 reviewId, changeRequestId, projectId, baselineId, List.of(),
                 List.of(new ReviewItemsResponse.Item(requestItemId, stableItemKey, "변경 항목",
                         "CHANGE", null, null, null, "CUSTOMER"))));
-        when(changeRequests.getCurrentReviewItems(changeRequestId)).thenReturn(
-                new CurrentReviewItems(changeRequestId, projectId, reviewId, List.of(requestItemId)));
         when(scopes.getConfirmedJudgments(reviewId)).thenReturn(List.of(new ConfirmedJudgmentView(
                 requestItemId, stableItemKey, UUID.randomUUID(), ScopeStatus.OUT_OF_SCOPE,
                 "계약 범위 밖", null, OffsetDateTime.now())));
@@ -147,8 +145,8 @@ class AgreementServiceTest {
     @Test
     void 최신_검토_버전이_아니면_협의안을_만들_수_없다() {
         var items = changeRequests.getReviewItems(reviewId);
-        when(changeRequests.getCurrentReviewItems(items.changeRequestId())).thenReturn(
-                new CurrentReviewItems(items.changeRequestId(), projectId, UUID.randomUUID(), List.of()));
+        when(changeRequests.getReviewContext(reviewId)).thenReturn(new ReviewContext(
+                reviewId, projectId, baselineId, OffsetDateTime.now(), items.changeRequestId(), 1, false));
 
         BusinessException exception = assertThrows(BusinessException.class, () -> service.createVersion(
                 new ProposalCreateRequest(reviewId, "협의안", new BigDecimal("100.00"), "KRW"), actorId));

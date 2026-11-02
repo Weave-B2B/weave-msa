@@ -54,7 +54,7 @@ public class AgreementService {
     public AiDraftResponse requestAiDraft(AiDraftRequest request, UUID actorId) {
         var review = changeRequestFacade.getReviewContext(request.reviewVersionId());
         commonFacade.assertProjectAccess(actorId, review.projectId());
-        validateProposalSource(review.reviewVersionId(), review.frozen());
+        validateProposalSource(review.reviewVersionId(), review.frozen(), review.latestFrozenVersion());
         var job = aiAnalysisFacade.requestProposalDraft(request.reviewVersionId(), actorId, request.inputHash());
         recordAudit(review.projectId(), "AI_ANALYSIS", job.aiAnalysisId(), "PROPOSAL_AI_REQUESTED",
                 actorId, Map.of(), Map.of("reviewVersionId", request.reviewVersionId(),
@@ -66,7 +66,7 @@ public class AgreementService {
     public ProposalResponse createVersion(ProposalCreateRequest request, UUID actorId) {
         var review = changeRequestFacade.getReviewContext(request.reviewVersionId());
         commonFacade.assertProjectAccess(actorId, review.projectId());
-        validateProposalSource(review.reviewVersionId(), review.frozen());
+        validateProposalSource(review.reviewVersionId(), review.frozen(), review.latestFrozenVersion());
         var latest = proposalRepository.findFirstByReviewVersionIdOrderByProposalVersionNoDesc(request.reviewVersionId());
         if (latest.isPresent() && latest.get().getFrozenAt() == null)
             throw new BusinessException(AgreementErrorCode.PROPOSAL_DRAFT_EXISTS);
@@ -263,17 +263,15 @@ public class AgreementService {
     }
 
     /** B의 최신 동결본과 C의 현재 PM 확정 판단을 협의안 생성 시점에 함께 확인한다. */
-    private void validateProposalSource(UUID reviewVersionId, boolean frozen) {
+    private void validateProposalSource(UUID reviewVersionId, boolean frozen, boolean latestFrozenVersion) {
         if (!frozen) {
             throw new BusinessException(AgreementErrorCode.REVIEW_NOT_FROZEN);
         }
-
-        var reviewItems = changeRequestFacade.getReviewItems(reviewVersionId);
-        var current = changeRequestFacade.getCurrentReviewItems(reviewItems.changeRequestId());
-        if (!reviewVersionId.equals(current.reviewVersionId())) {
+        if (!latestFrozenVersion) {
             throw new BusinessException(AgreementErrorCode.REVIEW_NOT_CURRENT);
         }
 
+        var reviewItems = changeRequestFacade.getReviewItems(reviewVersionId);
         List<ConfirmedJudgmentView> judgments = scopeFacade.getConfirmedJudgments(reviewVersionId);
         Map<UUID, ConfirmedJudgmentView> judgmentByItem = new HashMap<>();
         for (ConfirmedJudgmentView judgment : judgments) {
