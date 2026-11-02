@@ -6,7 +6,7 @@ import java.util.Optional;
 
 /**
  * 요청에서 {@link CurrentMember}를 만드는 방법.
- * 지금은 local 전용 {@link DevHeaderCurrentMemberProvider}만 있고, 로그인 완성 후 토큰 기반 구현으로 바꾼다.
+ * local에서는 개발용 헤더 구현을, 그 외 프로필에서는 JWT subject와 활성 회사 소속을 검증하는 구현을 사용한다.
  */
 public interface CurrentMemberProvider {
 
