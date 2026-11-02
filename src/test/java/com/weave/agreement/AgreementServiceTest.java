@@ -22,6 +22,7 @@ import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.project.facade.ProjectFacade;
 import com.weave.project.dto.AgreementBaselineCommand;
+import com.weave.project.dto.ProjectMembershipContext;
 import com.weave.scope.dto.ConfirmedJudgmentView;
 import com.weave.scope.dto.ScopeStatus;
 import com.weave.scope.facade.ScopeFacade;
@@ -48,6 +49,7 @@ class AgreementServiceTest {
 
     private final UUID actorId = UUID.randomUUID();
     private final UUID projectId = UUID.randomUUID();
+    private final UUID companyId = UUID.randomUUID();
     private final UUID reviewId = UUID.randomUUID();
     private final UUID proposalId = UUID.randomUUID();
     private final UUID baselineId = UUID.randomUUID();
@@ -62,6 +64,8 @@ class AgreementServiceTest {
         UUID stableItemKey = UUID.randomUUID();
         when(changeRequests.getReviewContext(reviewId))
                 .thenReturn(new ReviewContext(reviewId, projectId, baselineId, OffsetDateTime.now()));
+        when(projects.findMembershipContext(projectId))
+                .thenReturn(Optional.of(new ProjectMembershipContext(projectId, companyId)));
         when(changeRequests.getReviewItems(reviewId)).thenReturn(new ReviewItemsResponse(
                 reviewId, changeRequestId, projectId, baselineId, List.of(),
                 List.of(new ReviewItemsResponse.Item(requestItemId, stableItemKey, "변경 항목",
@@ -85,6 +89,11 @@ class AgreementServiceTest {
         assertEquals(1, response.versionNo());
         assertEquals(ProposalStatus.DRAFT, response.status());
         assertEquals(64, response.contentHash().length());
+        verify(common).recordAudit(argThat(audit -> audit.companyId().equals(companyId)
+                && audit.projectId().equals(projectId)
+                && audit.targetType().equals("PROPOSAL_VERSION")
+                && audit.action().equals("CREATED")
+                && audit.after().get("contentHash").equals(response.contentHash())));
     }
 
     @Test
@@ -262,6 +271,12 @@ class AgreementServiceTest {
                         && command.previousBaselineId().equals(baselineId)
                         && command.agreementDocumentVersionId().equals(documentVersionId)
                         && command.requestedBy().equals(actorId)));
+        verify(common).recordAudit(argThat(audit -> audit.targetType().equals("CHANGE_AGREEMENT")
+                && audit.action().equals("FINALIZED")
+                && audit.after().get("agreedAmount").equals(new BigDecimal("100.00"))));
+        verify(common).recordAudit(argThat(audit -> audit.targetType().equals("CUSTOMER_RESPONSE")
+                && audit.action().equals("RECORDED")
+                && audit.after().get("status").equals("APPROVED")));
     }
 
     private ProposalVersion proposal() {
