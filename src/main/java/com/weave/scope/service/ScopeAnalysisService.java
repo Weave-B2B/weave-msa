@@ -1,21 +1,27 @@
 package com.weave.scope.service;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.weave.changerequest.dto.CurrentReviewItems;
+import com.weave.changerequest.dto.ReviewContext;
 import com.weave.changerequest.dto.ReviewItemsResponse;
 import com.weave.changerequest.dto.ReviewVersionView;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.ai.dto.AiAnalysisSummary;
 import com.weave.common.ai.dto.AiAnalysisView;
+import com.weave.common.ai.dto.AiJobView;
 import com.weave.common.ai.dto.LatestAnalysisView;
+import com.weave.common.ai.dto.ScopeAnalysisInput;
 import com.weave.common.ai.facade.AiAnalysisFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.project.dto.ChunkView;
 import com.weave.project.facade.ProjectFacade;
+import com.weave.scope.analysis.ScopeAnalysisInputBuilder;
 import com.weave.scope.analysis.ScopeAnalysisResult;
 import com.weave.scope.analysis.ScopeAnalysisResultReader;
 import com.weave.scope.dto.EvidenceDetailResponse;
 import com.weave.scope.dto.ScopeAnalysisComparisonResponse;
+import com.weave.scope.dto.ScopeAnalysisRequestResponse;
 import com.weave.scope.dto.ScopeAnalysisResponse;
 import com.weave.scope.entity.ItemEvidence;
 import com.weave.scope.exception.ScopeErrorCode;
@@ -36,9 +42,10 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * C-04: 항목별 범위 분석 결과 조회, C-12: 범위 분석 결과 비교
+ * C-01: 범위 분석 실행, C-04: 항목별 범위 분석 결과 조회, C-12: 범위 분석 결과 비교
  *
  * 분석 상태·결과 JSON은 G(ai_analysis), AI 근거는 C(item_evidence), 인용 위치는 A 청크에서 가져온다.
+ * C-01은 AI 입력을 만들어 G에 넘기기까지만 한다. AI 서버로 보내고 결과를 받는 일은 G가 맡는다.
  */
 @Service
 @RequiredArgsConstructor
@@ -47,13 +54,62 @@ public class ScopeAnalysisService {
 
     static final String ANALYSIS_TYPE = "SCOPE";
     static final String COMPLETED = "COMPLETED";
+    static final String FAILED = "FAILED";
 
     private final ScopeAccessChecker scopeAccessChecker;
     private final ChangeRequestFacade changeRequestFacade;
     private final AiAnalysisFacade aiAnalysisFacade;
     private final ProjectFacade projectFacade;
     private final ScopeAnalysisResultReader resultReader;
+    private final ScopeAnalysisInputBuilder inputBuilder;
     private final ItemEvidenceRepository itemEvidenceRepository;
+
+    /**
+     * CR의 현재 검토 버전을 분석 요청한다 (재호출 = 재분석, 새 분석 행)
+     * 동결된 검토 버전은 새 검토 버전을 만든 뒤 분석한다. 같은 검토 버전에 진행 중인 분석이 있으면 막는다
+     */
+    @Transactional
+    public ScopeAnalysisRequestResponse requestAnalysis(UUID projectId, UUID changeRequestId, UUID actorMemberId) {
+        CurrentReviewItems current = scopeAccessChecker.requireChangeRequest(actorMemberId, projectId, changeRequestId);
+        UUID reviewVersionId = current.reviewVersionId();
+        if (reviewVersionId == null) {
+            throw new BusinessException(ScopeErrorCode.REVIEW_NOT_STARTED);
+        }
+        ReviewContext review = changeRequestFacade.getReviewContext(reviewVersionId);
+        if (review.frozen()) {
+            throw new BusinessException(ScopeErrorCode.REVIEW_VERSION_FROZEN);
+        }
+        if (review.baselineId() == null) {
+            throw new BusinessException(GlobalErrorCode.CONFLICT, "검토 버전에 기준선이 없습니다.");
+        }
+        LatestAnalysisView latest = aiAnalysisFacade.getLatestAnalyses(List.of(reviewVersionId), ANALYSIS_TYPE).get(reviewVersionId);
+        if (latest != null && inProgress(latest.latestStatus())) {
+            throw new BusinessException(ScopeErrorCode.ANALYSIS_IN_PROGRESS);
+        }
+
+        ReviewItemsResponse reviewItems = changeRequestFacade.getReviewItems(reviewVersionId);
+        boolean hasFunction = reviewItems.items().stream()
+                .anyMatch(item -> !item.retired() && ScopeAnalysisInputBuilder.isFunction(item.itemType()));
+        if (!hasFunction) {
+            throw new BusinessException(ScopeErrorCode.NO_FUNCTION_ITEMS);
+        }
+        ObjectNode input = inputBuilder.build(
+                projectId,
+                changeRequestId,
+                review.baselineId(),
+                projectFacade.getBaselineSummary(review.baselineId()).baselineEffectiveDate(),
+                reviewItems,
+                changeRequestFacade.getReviewQuestions(reviewVersionId)
+        );
+
+        AiJobView job = aiAnalysisFacade.requestScopeAnalysis(reviewVersionId, actorMemberId, new ScopeAnalysisInput(input));
+        return new ScopeAnalysisRequestResponse(job.aiAnalysisId(), reviewVersionId, job.status());
+    }
+
+    // 완료·실패가 아니면 진행 중 (QUEUED, 앞으로 생길 수 있는 RUNNING 등)
+    private boolean inProgress(String status) {
+        return status != null && !COMPLETED.equals(status) && !FAILED.equals(status);
+    }
 
     /** aiAnalysisId가 없으면 현재 검토 버전의 가장 최근 완료 분석, 있으면 그 분석 (같은 CR의 범위 분석만) */
     public ScopeAnalysisResponse findResult(UUID projectId, UUID changeRequestId, UUID aiAnalysisId, UUID actorMemberId) {

@@ -2,6 +2,7 @@ package com.weave.scope.controller;
 
 import com.weave.scope.dto.AiScopeLabel;
 import com.weave.scope.dto.ScopeAnalysisComparisonResponse;
+import com.weave.scope.dto.ScopeAnalysisRequestResponse;
 import com.weave.scope.dto.ScopeAnalysisResponse;
 import com.weave.scope.service.ScopeAnalysisService;
 import org.junit.jupiter.api.DisplayName;
@@ -22,6 +23,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -77,6 +79,30 @@ class ScopeAnalysisControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.analysis").doesNotExist())
                 .andExpect(jsonPath("$.items").isEmpty());
+    }
+
+    @Test
+    @DisplayName("분석을 실행하면 202와 분석 ID를 돌려준다")
+    void requestAnalysisReturns202() throws Exception {
+        UUID analysisId = UUID.randomUUID();
+        UUID reviewVersionId = UUID.randomUUID();
+        when(scopeAnalysisService.requestAnalysis(PROJECT_ID, CHANGE_REQUEST_ID, ACTOR_ID))
+                .thenReturn(new ScopeAnalysisRequestResponse(analysisId, reviewVersionId, "QUEUED"));
+
+        mockMvc.perform(post(URL, PROJECT_ID, CHANGE_REQUEST_ID).requestAttr("authenticatedCompanyMemberId", ACTOR_ID))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.aiAnalysisId").value(analysisId.toString()))
+                .andExpect(jsonPath("$.reviewVersionId").value(reviewVersionId.toString()))
+                .andExpect(jsonPath("$.analysisStatus").value("QUEUED"));
+    }
+
+    @Test
+    @DisplayName("행위자 없이 분석을 실행하면 401")
+    void requestAnalysisWithoutActorReturns401() throws Exception {
+        mockMvc.perform(post(URL, PROJECT_ID, CHANGE_REQUEST_ID))
+                .andExpect(status().isUnauthorized());
+
+        verify(scopeAnalysisService, never()).requestAnalysis(any(), any(), any());
     }
 
     @Test

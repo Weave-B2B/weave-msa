@@ -5,21 +5,27 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.weave.changerequest.dto.CurrentReviewItems;
+import com.weave.changerequest.dto.ReviewContext;
 import com.weave.changerequest.dto.ReviewItemsResponse;
 import com.weave.changerequest.dto.ReviewVersionView;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.ai.dto.AiAnalysisSummary;
 import com.weave.common.ai.dto.AiAnalysisView;
+import com.weave.common.ai.dto.AiJobView;
+import com.weave.common.ai.dto.ScopeAnalysisInput;
 import com.weave.common.ai.dto.LatestAnalysisView;
 import com.weave.common.ai.facade.AiAnalysisFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
+import com.weave.project.dto.BaselineSummary;
 import com.weave.project.dto.ChunkView;
 import com.weave.project.facade.ProjectFacade;
+import com.weave.scope.analysis.ScopeAnalysisInputBuilder;
 import com.weave.scope.analysis.ScopeAnalysisResultReader;
 import com.weave.scope.dto.AiScopeLabel;
 import com.weave.scope.dto.ScopeAnalysisComparisonResponse;
 import com.weave.scope.dto.ScopeAnalysisComparisonResponse.Change;
+import com.weave.scope.dto.ScopeAnalysisRequestResponse;
 import com.weave.scope.dto.ScopeAnalysisResponse;
 import com.weave.scope.entity.ItemEvidence;
 import com.weave.scope.exception.ScopeErrorCode;
@@ -28,12 +34,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -45,6 +53,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -80,7 +89,7 @@ class ScopeAnalysisServiceTest {
     @BeforeEach
     void setUp() {
         service = new ScopeAnalysisService(scopeAccessChecker, changeRequestFacade, aiAnalysisFacade, projectFacade,
-                new ScopeAnalysisResultReader(), itemEvidenceRepository);
+                new ScopeAnalysisResultReader(), new ScopeAnalysisInputBuilder(), itemEvidenceRepository);
     }
 
     @Test
@@ -258,6 +267,122 @@ class ScopeAnalysisServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ScopeErrorCode.ANALYSIS_RESULT_INVALID);
+    }
+
+    // ===== C-01 범위 분석 실행 =====
+
+    @Test
+    @DisplayName("분석 실행: 현재 검토 버전의 항목·답변·기준선으로 AI 입력을 만들어 G에 요청하고 분석 ID를 돌려준다")
+    void requestAnalysisSendsInputToG() {
+        UUID baselineId = UUID.randomUUID();
+        UUID sourceId = UUID.randomUUID();
+        givenCurrentReviewVersion(REVIEW_VERSION_ID);
+        when(changeRequestFacade.getReviewContext(REVIEW_VERSION_ID)).thenReturn(new ReviewContext(REVIEW_VERSION_ID, PROJECT_ID, baselineId, null));
+        when(aiAnalysisFacade.getLatestAnalyses(List.of(REVIEW_VERSION_ID), "SCOPE")).thenReturn(Map.of(
+                REVIEW_VERSION_ID, new LatestAnalysisView(REVIEW_VERSION_ID, "COMPLETED", null)));
+        when(changeRequestFacade.getReviewItems(REVIEW_VERSION_ID)).thenReturn(new ReviewItemsResponse(REVIEW_VERSION_ID,
+                CHANGE_REQUEST_ID, PROJECT_ID, baselineId, List.of(new ReviewItemsResponse.Source(sourceId, "카카오페이 추가")),
+                List.of(new ReviewItemsResponse.Item(ITEM_ID, UUID.randomUUID(), "카카오페이 추가", "function", sourceId, 0, 5, "AI"))));
+        when(changeRequestFacade.getReviewQuestions(REVIEW_VERSION_ID)).thenReturn(List.of());
+        when(projectFacade.getBaselineSummary(baselineId)).thenReturn(new BaselineSummary(baselineId, LocalDate.of(2026, 10, 5)));
+        when(aiAnalysisFacade.requestScopeAnalysis(eq(REVIEW_VERSION_ID), eq(ACTOR_ID), any()))
+                .thenReturn(new AiJobView(ANALYSIS_ID, "QUEUED"));
+
+        ScopeAnalysisRequestResponse response = service.requestAnalysis(PROJECT_ID, CHANGE_REQUEST_ID, ACTOR_ID);
+
+        assertThat(response).isEqualTo(new ScopeAnalysisRequestResponse(ANALYSIS_ID, REVIEW_VERSION_ID, "QUEUED"));
+        ArgumentCaptor<ScopeAnalysisInput> input = ArgumentCaptor.forClass(ScopeAnalysisInput.class);
+        verify(aiAnalysisFacade).requestScopeAnalysis(eq(REVIEW_VERSION_ID), eq(ACTOR_ID), input.capture());
+        JsonNode payload = input.getValue().payload();
+        assertThat(payload.path("context").path("baseline_id").asText()).isEqualTo(baselineId.toString());
+        assertThat(payload.path("context").path("baseline_as_of").asText()).isEqualTo("2026-10-05");
+        assertThat(payload.path("items").get(0).path("item_id").asText()).isEqualTo(ITEM_ID.toString());
+    }
+
+    @Test
+    @DisplayName("분석 실행: 실패한 분석 뒤에는 다시 요청할 수 있다")
+    void requestAnalysisAfterFailure() {
+        givenRequestable("FAILED");
+        when(aiAnalysisFacade.requestScopeAnalysis(eq(REVIEW_VERSION_ID), eq(ACTOR_ID), any()))
+                .thenReturn(new AiJobView(ANALYSIS_ID, "QUEUED"));
+
+        assertThat(service.requestAnalysis(PROJECT_ID, CHANGE_REQUEST_ID, ACTOR_ID).aiAnalysisId()).isEqualTo(ANALYSIS_ID);
+    }
+
+    @Test
+    @DisplayName("분석 실행: 진행 중인 분석이 있으면 409 SCOPE_ANALYSIS_IN_PROGRESS, G에 요청하지 않는다")
+    void requestAnalysisInProgressReturns409() {
+        givenCurrentReviewVersion(REVIEW_VERSION_ID);
+        when(changeRequestFacade.getReviewContext(REVIEW_VERSION_ID)).thenReturn(new ReviewContext(REVIEW_VERSION_ID, PROJECT_ID, UUID.randomUUID(), null));
+        when(aiAnalysisFacade.getLatestAnalyses(List.of(REVIEW_VERSION_ID), "SCOPE")).thenReturn(Map.of(
+                REVIEW_VERSION_ID, new LatestAnalysisView(REVIEW_VERSION_ID, "QUEUED", null)));
+
+        assertRequestError(ScopeErrorCode.ANALYSIS_IN_PROGRESS);
+    }
+
+    @Test
+    @DisplayName("분석 실행: 동결된 검토 버전이면 409 SCOPE_REVIEW_VERSION_FROZEN")
+    void requestAnalysisFrozenReturns409() {
+        givenCurrentReviewVersion(REVIEW_VERSION_ID);
+        when(changeRequestFacade.getReviewContext(REVIEW_VERSION_ID))
+                .thenReturn(new ReviewContext(REVIEW_VERSION_ID, PROJECT_ID, UUID.randomUUID(), NOW));
+
+        assertRequestError(ScopeErrorCode.REVIEW_VERSION_FROZEN);
+    }
+
+    @Test
+    @DisplayName("분석 실행: 검토 시작 전 CR이면 409 SCOPE_REVIEW_NOT_STARTED")
+    void requestAnalysisNotStartedReturns409() {
+        givenCurrentReviewVersion(null);
+
+        assertRequestError(ScopeErrorCode.REVIEW_NOT_STARTED);
+    }
+
+    @Test
+    @DisplayName("분석 실행: 기능 항목이 없으면 409 SCOPE_NO_FUNCTION_ITEMS")
+    void requestAnalysisWithoutFunctionItemsReturns409() {
+        givenCurrentReviewVersion(REVIEW_VERSION_ID);
+        when(changeRequestFacade.getReviewContext(REVIEW_VERSION_ID)).thenReturn(new ReviewContext(REVIEW_VERSION_ID, PROJECT_ID, UUID.randomUUID(), null));
+        when(aiAnalysisFacade.getLatestAnalyses(List.of(REVIEW_VERSION_ID), "SCOPE")).thenReturn(Map.of());
+        when(changeRequestFacade.getReviewItems(REVIEW_VERSION_ID)).thenReturn(new ReviewItemsResponse(REVIEW_VERSION_ID,
+                CHANGE_REQUEST_ID, PROJECT_ID, UUID.randomUUID(), List.of(),
+                List.of(new ReviewItemsResponse.Item(ITEM_ID, UUID.randomUUID(), "오픈일 유지", "deadline", null, null, null, "AI"))));
+
+        assertRequestError(ScopeErrorCode.NO_FUNCTION_ITEMS);
+    }
+
+    @Test
+    @DisplayName("분석 실행: CR 확인이 실패하면 그 예외를 그대로 던지고 B·G를 조회하지 않는다")
+    void requestAnalysisAccessFailure() {
+        doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN))
+                .when(scopeAccessChecker).requireChangeRequest(ACTOR_ID, PROJECT_ID, CHANGE_REQUEST_ID);
+
+        assertThatThrownBy(() -> service.requestAnalysis(PROJECT_ID, CHANGE_REQUEST_ID, ACTOR_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(GlobalErrorCode.FORBIDDEN);
+        verifyNoInteractions(aiAnalysisFacade, changeRequestFacade);
+    }
+
+    private void givenRequestable(String latestStatus) {
+        UUID baselineId = UUID.randomUUID();
+        givenCurrentReviewVersion(REVIEW_VERSION_ID);
+        when(changeRequestFacade.getReviewContext(REVIEW_VERSION_ID)).thenReturn(new ReviewContext(REVIEW_VERSION_ID, PROJECT_ID, baselineId, null));
+        when(aiAnalysisFacade.getLatestAnalyses(List.of(REVIEW_VERSION_ID), "SCOPE")).thenReturn(Map.of(
+                REVIEW_VERSION_ID, new LatestAnalysisView(REVIEW_VERSION_ID, latestStatus, null)));
+        when(changeRequestFacade.getReviewItems(REVIEW_VERSION_ID)).thenReturn(new ReviewItemsResponse(REVIEW_VERSION_ID,
+                CHANGE_REQUEST_ID, PROJECT_ID, baselineId, List.of(),
+                List.of(new ReviewItemsResponse.Item(ITEM_ID, UUID.randomUUID(), "항목", "function", null, null, null, "AI"))));
+        when(changeRequestFacade.getReviewQuestions(REVIEW_VERSION_ID)).thenReturn(List.of());
+        when(projectFacade.getBaselineSummary(baselineId)).thenReturn(new BaselineSummary(baselineId, null));
+    }
+
+    private void assertRequestError(Object expectedCode) {
+        assertThatThrownBy(() -> service.requestAnalysis(PROJECT_ID, CHANGE_REQUEST_ID, ACTOR_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(expectedCode);
+        verify(aiAnalysisFacade, never()).requestScopeAnalysis(any(), any(), any());
     }
 
     // ===== C-12 분석 결과 비교 =====

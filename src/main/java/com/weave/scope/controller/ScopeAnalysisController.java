@@ -3,12 +3,15 @@ package com.weave.scope.controller;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.scope.dto.ScopeAnalysisComparisonResponse;
+import com.weave.scope.dto.ScopeAnalysisRequestResponse;
 import com.weave.scope.dto.ScopeAnalysisResponse;
 import com.weave.scope.service.ScopeAnalysisService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -17,7 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.UUID;
 
 /**
- * AI 범위 분석 — C-04, C-12
+ * AI 범위 분석 — C-01, C-04, C-12
  */
 @RestController
 @RequestMapping("/api/v1/projects/{projectId}/change-requests/{changeRequestId}/scope-analysis")
@@ -25,6 +28,25 @@ import java.util.UUID;
 public class ScopeAnalysisController {
 
     private final ScopeAnalysisService scopeAnalysisService;
+
+    // C-01 범위 분석 실행. 분석은 비동기라 202와 분석 ID를 돌려주고, 결과는 C-04로 조회한다
+    @PostMapping
+    public ResponseEntity<ScopeAnalysisRequestResponse> requestAnalysis(
+            @PathVariable("projectId") UUID projectId,
+
+            @PathVariable("changeRequestId") UUID changeRequestId,
+
+            @RequestAttribute(
+                    value = "authenticatedCompanyMemberId",
+                    required = false
+            )
+            UUID actorMemberId
+    ) {
+        requireActor(actorMemberId);
+
+        return ResponseEntity.status(HttpStatus.ACCEPTED)
+                .body(scopeAnalysisService.requestAnalysis(projectId, changeRequestId, actorMemberId));
+    }
 
     // C-04 항목별 범위 분석 결과 조회
     @GetMapping

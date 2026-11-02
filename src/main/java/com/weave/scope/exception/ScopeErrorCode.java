@@ -29,6 +29,9 @@ public enum ScopeErrorCode implements ErrorCode {
     // AI 범위 분석 결과 (G파트 ai_analysis.result)
     ANALYSIS_RESULT_INVALID(HttpStatus.UNPROCESSABLE_ENTITY, "SCOPE_ANALYSIS_RESULT_INVALID", "AI 분석 결과 형식이 올바르지 않습니다.", false),
     ANALYSIS_NOT_COMPLETED(HttpStatus.CONFLICT, "SCOPE_ANALYSIS_NOT_COMPLETED", "완료되지 않은 분석은 비교할 수 없습니다.", false),
+    ANALYSIS_IN_PROGRESS(HttpStatus.CONFLICT, "SCOPE_ANALYSIS_IN_PROGRESS", "진행 중인 범위 분석이 있습니다. 끝난 뒤 다시 요청해 주세요.", false),
+    REVIEW_NOT_STARTED(HttpStatus.CONFLICT, "SCOPE_REVIEW_NOT_STARTED", "검토를 시작하지 않은 변경 요청은 분석할 수 없습니다.", false),
+    NO_FUNCTION_ITEMS(HttpStatus.CONFLICT, "SCOPE_NO_FUNCTION_ITEMS", "분석할 기능 항목이 없습니다.", false),
 
     // 검토 버전 (B파트)
     REVIEW_VERSION_FROZEN(HttpStatus.CONFLICT, "SCOPE_REVIEW_VERSION_FROZEN", "동결된 검토 버전은 수정할 수 없습니다.", false);
