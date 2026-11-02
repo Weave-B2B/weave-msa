@@ -8,6 +8,7 @@ import com.weave.agreement.exception.AgreementErrorCode;
 import com.weave.agreement.repository.*;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.ai.facade.AiAnalysisFacade;
+import com.weave.common.dto.AuditRecord;
 import com.weave.common.facade.CommonFacade;
 import com.weave.estimate.facade.EstimateFacade;
 import com.weave.global.exception.BusinessException;
@@ -29,6 +30,7 @@ import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.dao.DataIntegrityViolationException;
 
 @Service
 @RequiredArgsConstructor
@@ -52,8 +54,11 @@ public class AgreementService {
     public AiDraftResponse requestAiDraft(AiDraftRequest request, UUID actorId) {
         var review = changeRequestFacade.getReviewContext(request.reviewVersionId());
         commonFacade.assertProjectAccess(actorId, review.projectId());
-        validateProposalSource(review.reviewVersionId(), review.frozen());
+        validateProposalSource(review.reviewVersionId(), review.frozen(), review.latestFrozenVersion());
         var job = aiAnalysisFacade.requestProposalDraft(request.reviewVersionId(), actorId, request.inputHash());
+        recordAudit(review.projectId(), "AI_ANALYSIS", job.aiAnalysisId(), "PROPOSAL_AI_REQUESTED",
+                actorId, Map.of(), Map.of("reviewVersionId", request.reviewVersionId(),
+                        "status", job.status()), null, now());
         return new AiDraftResponse(job.aiAnalysisId(), job.status());
     }
 
@@ -61,7 +66,7 @@ public class AgreementService {
     public ProposalResponse createVersion(ProposalCreateRequest request, UUID actorId) {
         var review = changeRequestFacade.getReviewContext(request.reviewVersionId());
         commonFacade.assertProjectAccess(actorId, review.projectId());
-        validateProposalSource(review.reviewVersionId(), review.frozen());
+        validateProposalSource(review.reviewVersionId(), review.frozen(), review.latestFrozenVersion());
         var latest = proposalRepository.findFirstByReviewVersionIdOrderByProposalVersionNoDesc(request.reviewVersionId());
         if (latest.isPresent() && latest.get().getFrozenAt() == null)
             throw new BusinessException(AgreementErrorCode.PROPOSAL_DRAFT_EXISTS);
@@ -69,6 +74,8 @@ public class AgreementService {
         ProposalVersion saved = proposalRepository.save(ProposalVersion.create(request.reviewVersionId(), version,
                 request.proposalText(), money(request.proposedAmount()), request.currency(),
                 hash(request.proposalText(), request.proposedAmount(), request.currency()), actorId, now()));
+        recordAudit(review.projectId(), "PROPOSAL_VERSION", saved.getProposalVersionId(), "CREATED",
+                actorId, Map.of(), proposalAuditValues(saved), null, saved.getCreatedAt());
         return toProposal(saved);
     }
 
@@ -89,11 +96,14 @@ public class AgreementService {
     public ProposalResponse updateDraft(UUID proposalId, ProposalUpdateRequest request, UUID actorId) {
         ProposalVersion proposal = proposalRepository.findWithLockByProposalVersionId(proposalId)
                 .orElseThrow(() -> new BusinessException(AgreementErrorCode.PROPOSAL_NOT_FOUND));
-        assertProposalAccess(proposal, actorId);
+        UUID projectId = assertProposalAccess(proposal, actorId);
         if (proposal.getFrozenAt() != null)
             throw new BusinessException(AgreementErrorCode.PROPOSAL_ALREADY_DELIVERED);
+        Map<String, Object> before = proposalAuditValues(proposal);
         proposal.updateDraft(request.proposalText(), money(request.proposedAmount()), request.currency(),
                 hash(request.proposalText(), request.proposedAmount(), request.currency()));
+        recordAudit(projectId, "PROPOSAL_VERSION", proposalId, "UPDATED", actorId,
+                before, proposalAuditValues(proposal), null, now());
         return toProposal(proposal);
     }
 
@@ -101,11 +111,15 @@ public class AgreementService {
     public DeliveryResponse recordDelivery(UUID proposalId, DeliveryCreateRequest request, UUID actorId) {
         ProposalVersion proposal = proposalRepository.findWithLockByProposalVersionId(proposalId)
                 .orElseThrow(() -> new BusinessException(AgreementErrorCode.PROPOSAL_NOT_FOUND));
-        assertProposalAccess(proposal, actorId);
+        UUID projectId = assertProposalAccess(proposal, actorId);
         estimateFacade.requireApproved(request.internalApprovalId(), proposalId);
         proposal.freeze(now());
         DeliveryRecord saved = deliveryRepository.save(DeliveryRecord.create(request.internalApprovalId(),
                 request.recipient(), request.channel(), request.sentAt(), request.note(), actorId));
+        recordAudit(projectId, "DELIVERY_RECORD", saved.getDeliveryRecordId(), "RECORDED", actorId,
+                Map.of(), Map.of("proposalVersionId", proposalId,
+                        "internalApprovalId", request.internalApprovalId(),
+                        "channel", request.channel().name()), null, request.sentAt());
         return toDelivery(saved, proposalId);
     }
 
@@ -157,6 +171,10 @@ public class AgreementService {
             agreementView = finalizeAgreement(response, proposal, review.projectId(), review.baselineId(),
                     request.finalAgreement(), request.confirmedAt(), actorId);
         }
+        recordAudit(review.projectId(), "CUSTOMER_RESPONSE", response.getCustomerResponseId(), "RECORDED",
+                actorId, Map.of(), Map.of("deliveryRecordId", deliveryId,
+                        "status", response.getResponseStatus().name(),
+                        "evidenceCount", evidenceIds.size()), null, response.getResponseConfirmedAt());
         return new CustomerResponseView(response.getCustomerResponseId(), deliveryId, response.getResponseStatus(),
                 response.getResponseOriginalText(), response.getResponderName(), response.getResponderPosition(),
                 response.getResponseConfirmedAt(), evidenceIds, agreementView);
@@ -176,6 +194,19 @@ public class AgreementService {
         if (requestItemIds.stream().distinct().count() != requestItemIds.size())
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "합의 항목이 중복되었습니다.");
         changeRequestFacade.validateRequestItems(proposal.getReviewVersionId(), requestItemIds);
+        Map<UUID, UUID> stableKeyByItem = new HashMap<>();
+        changeRequestFacade.getReviewItems(proposal.getReviewVersionId()).items().stream()
+                .filter(item -> requestItemIds.contains(item.requestItemId()))
+                .forEach(item -> stableKeyByItem.put(item.requestItemId(), item.stableItemKey()));
+        if (stableKeyByItem.size() != requestItemIds.size()
+                || stableKeyByItem.values().stream().anyMatch(Objects::isNull)
+                || new HashSet<>(stableKeyByItem.values()).size() != stableKeyByItem.size()) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT,
+                    "합의 항목의 stableItemKey 정보가 올바르지 않습니다.");
+        }
+        if (agreementItemRepository.existsByStableItemKeyIn(stableKeyByItem.values())) {
+            throw new BusinessException(AgreementErrorCode.ITEM_ALREADY_FINALIZED);
+        }
         BigDecimal total = input.items().stream().map(AgreementItemInput::agreedAmount)
                 .map(this::money).reduce(BigDecimal.ZERO.setScale(2), BigDecimal::add);
         BigDecimal agreedAmount = money(input.agreedAmount());
@@ -189,14 +220,25 @@ public class AgreementService {
         ChangeAgreement agreement = agreementRepository.save(ChangeAgreement.create(response, projectId,
                 input.documentVersionId(), baselineId, input.commercialDecision(), agreedAmount, input.currency(),
                 input.completionRequired(), input.acceptanceRequired(), finalizedAt, actorId));
-        List<AgreementItem> items = agreementItemRepository.saveAll(input.items().stream()
-                .map(i -> AgreementItem.create(agreement, i.requestItemId(), i.agreedScope(),
-                        money(i.agreedAmount()), i.chargeType())).toList());
+        List<AgreementItem> items;
+        try {
+            items = agreementItemRepository.saveAllAndFlush(input.items().stream()
+                    .map(i -> AgreementItem.create(agreement, i.requestItemId(),
+                            stableKeyByItem.get(i.requestItemId()), i.agreedScope(),
+                            money(i.agreedAmount()), i.chargeType())).toList());
+        } catch (DataIntegrityViolationException exception) {
+            throw new BusinessException(AgreementErrorCode.ITEM_ALREADY_FINALIZED);
+        }
         if (input.documentVersionId() != null) {
             projectFacade.createBaselineFromAgreement(new AgreementBaselineCommand(
                     projectId, baselineId, agreement.getChangeAgreementId(), input.documentVersionId(),
                     finalizedAt.toLocalDate(), "고객 최종 변경 합의 반영", actorId));
         }
+        recordAudit(projectId, "CHANGE_AGREEMENT", agreement.getChangeAgreementId(), "FINALIZED", actorId,
+                Map.of(), Map.of("commercialDecision", agreement.getAgreementCommercialDecision().name(),
+                        "agreedAmount", agreement.getAgreedAmount(),
+                        "currency", agreement.getAgreementCurrency(),
+                        "itemCount", items.size()), null, finalizedAt);
         return toFinalAgreement(agreement, items);
     }
 
@@ -221,17 +263,15 @@ public class AgreementService {
     }
 
     /** B의 최신 동결본과 C의 현재 PM 확정 판단을 협의안 생성 시점에 함께 확인한다. */
-    private void validateProposalSource(UUID reviewVersionId, boolean frozen) {
+    private void validateProposalSource(UUID reviewVersionId, boolean frozen, boolean latestFrozenVersion) {
         if (!frozen) {
             throw new BusinessException(AgreementErrorCode.REVIEW_NOT_FROZEN);
         }
-
-        var reviewItems = changeRequestFacade.getReviewItems(reviewVersionId);
-        var current = changeRequestFacade.getCurrentReviewItems(reviewItems.changeRequestId());
-        if (!reviewVersionId.equals(current.reviewVersionId())) {
+        if (!latestFrozenVersion) {
             throw new BusinessException(AgreementErrorCode.REVIEW_NOT_CURRENT);
         }
 
+        var reviewItems = changeRequestFacade.getReviewItems(reviewVersionId);
         List<ConfirmedJudgmentView> judgments = scopeFacade.getConfirmedJudgments(reviewVersionId);
         Map<UUID, ConfirmedJudgmentView> judgmentByItem = new HashMap<>();
         for (ConfirmedJudgmentView judgment : judgments) {
@@ -260,9 +300,29 @@ public class AgreementService {
                 .orElseThrow(() -> new BusinessException(AgreementErrorCode.PROPOSAL_NOT_FOUND));
     }
 
-    private void assertProposalAccess(ProposalVersion proposal, UUID actorId) {
+    private UUID assertProposalAccess(ProposalVersion proposal, UUID actorId) {
         var review = changeRequestFacade.getReviewContext(proposal.getReviewVersionId());
         commonFacade.assertProjectAccess(actorId, review.projectId());
+        return review.projectId();
+    }
+
+    private Map<String, Object> proposalAuditValues(ProposalVersion proposal) {
+        return Map.of("reviewVersionId", proposal.getReviewVersionId(),
+                "versionNo", proposal.getProposalVersionNo(),
+                "amount", proposal.getProposedAmount(),
+                "currency", proposal.getProposalCurrency(),
+                "contentHash", proposal.getProposalContentHash());
+    }
+
+    private void recordAudit(UUID projectId, String targetType, UUID targetId, String action,
+            UUID actorId, Map<String, Object> before, Map<String, Object> after,
+            String reason, OffsetDateTime occurredAt) {
+        UUID companyId = projectFacade.findMembershipContext(projectId)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND,
+                        "감사 기록을 위한 프로젝트 정보를 찾을 수 없습니다."))
+                .companyId();
+        commonFacade.recordAudit(new AuditRecord(companyId, projectId, targetType, targetId,
+                action, actorId, before, after, reason, occurredAt));
     }
 
     private ProposalResponse toProposal(ProposalVersion p) {

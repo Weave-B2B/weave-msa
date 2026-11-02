@@ -10,7 +10,8 @@ import lombok.NoArgsConstructor;
  * response_evidence — E파트 소유 (ERD v0.6)
  */
 @Entity
-@Table(name = "response_evidence")
+@Table(name = "response_evidence", uniqueConstraints = @UniqueConstraint(
+        name = "uk_response_evidence_file", columnNames = {"customer_response_id", "file_object_id"}))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class ResponseEvidence {

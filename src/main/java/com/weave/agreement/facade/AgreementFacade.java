@@ -6,10 +6,8 @@ import com.weave.agreement.entity.AgreementItem;
 import com.weave.agreement.entity.ChangeAgreement;
 import com.weave.agreement.repository.AgreementItemRepository;
 import com.weave.agreement.repository.ChangeAgreementRepository;
-import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
-import java.util.Objects;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -27,7 +25,6 @@ public class AgreementFacade {
 
     private final ChangeAgreementRepository agreementRepository;
     private final AgreementItemRepository agreementItemRepository;
-    private final ChangeRequestFacade changeRequestFacade;
 
     /** F: 실행·청구 판단에 필요한 확정 합의 항목을 조회한다. */
     public AgreementItemView getAgreementItem(UUID agreementItemId) {
@@ -62,7 +59,7 @@ public class AgreementFacade {
         }
         boolean matched = agreementItemRepository
                 .findByChangeAgreementChangeAgreementId(changeAgreementId).stream()
-                .anyMatch(item -> hasStableItemKey(item.getRequestItemId(), stableItemKey));
+                .anyMatch(item -> item.getStableItemKey().equals(stableItemKey));
         if (!matched) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT,
                     "변경 합의가 분석 대상 항목과 연결되지 않습니다.");
@@ -78,13 +75,6 @@ public class AgreementFacade {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT,
                     "approved_change_ref 형식이 올바르지 않습니다.");
         }
-    }
-
-    private boolean hasStableItemKey(UUID requestItemId, UUID stableItemKey) {
-        var context = changeRequestFacade.getRequestItemContext(requestItemId);
-        return changeRequestFacade.getReviewItems(context.reviewVersionId()).items().stream()
-                .anyMatch(item -> item.requestItemId().equals(requestItemId)
-                        && Objects.equals(item.stableItemKey(), stableItemKey));
     }
 
     private ChangeAgreement requireAgreement(UUID id) {

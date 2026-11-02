@@ -37,7 +37,7 @@ public class ScopeSummaryController {
     ) {
         requireActor(actorMemberId);
 
-        return ResponseEntity.ok(scopeSummaryService.summarize(projectId, changeRequestId));
+        return ResponseEntity.ok(scopeSummaryService.summarize(projectId, changeRequestId, actorMemberId));
     }
 
     private void requireActor(UUID actorMemberId) {

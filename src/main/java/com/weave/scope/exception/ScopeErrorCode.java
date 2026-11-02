@@ -22,6 +22,7 @@ public enum ScopeErrorCode implements ErrorCode {
     EVIDENCE_DUPLICATE(HttpStatus.CONFLICT, "SCOPE_EVIDENCE_DUPLICATE", "같은 문서 청크의 근거가 이미 있습니다.", false),
 
     // 근거 검증 (A파트 문서 청크)
+    CHUNK_NOT_FOUND(HttpStatus.NOT_FOUND, "SCOPE_CHUNK_NOT_FOUND", "문서 청크를 찾을 수 없습니다.", false),
     CHUNK_NOT_IN_BASELINE(HttpStatus.BAD_REQUEST, "SCOPE_CHUNK_NOT_IN_BASELINE", "현재 기준선에 포함된 문서의 청크가 아닙니다.", false),
     QUOTE_NOT_IN_CHUNK(HttpStatus.BAD_REQUEST, "SCOPE_QUOTE_NOT_IN_CHUNK", "인용문이 문서 청크 본문에 없습니다.", false),
 

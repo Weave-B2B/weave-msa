@@ -38,7 +38,7 @@ class ScopeSummaryControllerTest {
     @DisplayName("범위 요약을 조회하면 200과 PM 집계를 돌려준다")
     void summarizeReturns200() throws Exception {
         UUID reviewVersionId = UUID.randomUUID();
-        when(scopeSummaryService.summarize(PROJECT_ID, CHANGE_REQUEST_ID)).thenReturn(new ScopeSummaryResponse(
+        when(scopeSummaryService.summarize(PROJECT_ID, CHANGE_REQUEST_ID, ACTOR_ID)).thenReturn(new ScopeSummaryResponse(
                 CHANGE_REQUEST_ID, reviewVersionId, 6,
                 new ScopeSummaryResponse.PmSummary(3, 0, 3, 0, 3), null));
 
@@ -61,7 +61,7 @@ class ScopeSummaryControllerTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("GLOBAL_UNAUTHORIZED"));
 
-        verify(scopeSummaryService, never()).summarize(any(), any());
+        verify(scopeSummaryService, never()).summarize(any(), any(), any());
     }
 
     @Test
@@ -73,6 +73,6 @@ class ScopeSummaryControllerTest {
                 .andExpect(jsonPath("$.code").value("GLOBAL_INVALID_INPUT"))
                 .andExpect(jsonPath("$.message").value(startsWith("changeRequestId:")));
 
-        verify(scopeSummaryService, never()).summarize(any(), any());
+        verify(scopeSummaryService, never()).summarize(any(), any(), any());
     }
 }

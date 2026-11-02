@@ -13,6 +13,7 @@ import java.util.UUID;
 /**
  * 개발용 인증 (local 프로필 전용).
  * X-Dev-Company-Id / X-Dev-Member-Id / X-Dev-Member-Role 헤더로 요청한 사람을 만든다.
+ * X-Dev-User-Id는 선택 헤더이며, 없으면 userId는 null이다.
  * 로그인이 완성되면 Authorization: Bearer 토큰 기반 구현으로 교체한다.
  */
 @Component
@@ -22,6 +23,7 @@ public class DevHeaderCurrentMemberProvider implements CurrentMemberProvider {
     static final String COMPANY_ID = "X-Dev-Company-Id";
     static final String MEMBER_ID = "X-Dev-Member-Id";
     static final String MEMBER_ROLE = "X-Dev-Member-Role";
+    static final String USER_ID = "X-Dev-User-Id";
 
     @Override
     public Optional<CurrentMember> resolve(HttpServletRequest request) {
@@ -31,7 +33,9 @@ public class DevHeaderCurrentMemberProvider implements CurrentMemberProvider {
         if (!StringUtils.hasText(companyId) || !StringUtils.hasText(memberId) || !StringUtils.hasText(role)) {
             return Optional.empty();
         }
+        String userId = request.getHeader(USER_ID);
         return Optional.of(new CurrentMember(
+                StringUtils.hasText(userId) ? parseUuid(USER_ID, userId) : null,
                 parseUuid(COMPANY_ID, companyId),
                 parseUuid(MEMBER_ID, memberId),
                 parseRole(role)));

@@ -31,7 +31,7 @@ import java.util.stream.Collectors;
 /**
  * C-09: 범위 판단 확정, C-10: 범위 판단 이력 조회, ScopeFacade.getConfirmedJudgments: 검토 버전의 항목별 현재 판단 (E)
  *
- * G의 프로젝트 접근 권한·감사 기록, B의 요청 항목 확인은 Facade 연동 후 추가한다.
+ * 판단 저장(C-09)은 G 감사 기록과 한 트랜잭션이다.
  */
 @Service
 @RequiredArgsConstructor
@@ -42,6 +42,8 @@ public class JudgmentService {
     private final JudgmentEvidenceRepository judgmentEvidenceRepository;
     private final ItemEvidenceRepository itemEvidenceRepository;
     private final ChangeRequestFacade changeRequestFacade;
+    private final ScopeAccessChecker scopeAccessChecker;
+    private final ScopeAuditRecorder scopeAuditRecorder;
 
     @Transactional
     public JudgmentResponse create(
@@ -50,8 +52,7 @@ public class JudgmentService {
             UUID actorMemberId,
             CreateJudgmentRequest request
     ) {
-        // TODO(G): 경로 프로젝트 접근 권한 확인
-        // TODO(B): 요청 항목 존재·경로 프로젝트 소속 확인 (아니면 404), 검토 버전 동결이면 ScopeErrorCode.REVIEW_VERSION_FROZEN
+        scopeAccessChecker.requireEditableItem(actorMemberId, projectId, requestItemId);
 
         List<UUID> evidenceIds = request.evidenceIds() == null ? List.of() : request.evidenceIds();
         if (new HashSet<>(evidenceIds).size() != evidenceIds.size()) {
@@ -59,6 +60,11 @@ public class JudgmentService {
         }
 
         List<ItemEvidence> evidences = findSelectableEvidences(requestItemId, evidenceIds);
+
+        // 감사 기록의 "변경 전" 값. 새 판단을 저장하기 전에 조회한다
+        PmJudgment previous = pmJudgmentRepository.findLatestByRequestItemIds(List.of(requestItemId)).stream()
+                .findFirst()
+                .orElse(null);
 
         PmJudgment judgment = pmJudgmentRepository.save(PmJudgment.create(
                 requestItemId,
@@ -72,7 +78,7 @@ public class JudgmentService {
                 .map(evidence -> JudgmentEvidence.create(judgment, evidence))
                 .toList());
 
-        // TODO(G): 감사 기록
+        scopeAuditRecorder.recordJudgment(projectId, actorMemberId, previous, judgment, evidenceIds);
 
         return new JudgmentResponse(
                 judgment.getPmJudgmentId(),
@@ -85,9 +91,9 @@ public class JudgmentService {
         );
     }
 
-    public JudgmentHistoryResponse findHistory(UUID projectId, UUID requestItemId) {
-        // TODO(G): 경로 프로젝트 접근 권한 확인
-        // TODO(B): 요청 항목 존재·경로 프로젝트 소속 확인 (아니면 404)
+    public JudgmentHistoryResponse findHistory(UUID projectId, UUID requestItemId, UUID actorMemberId) {
+        // 조회라서 동결된 검토 버전도 볼 수 있다
+        scopeAccessChecker.requireItem(actorMemberId, projectId, requestItemId);
 
         List<PmJudgment> judgments = pmJudgmentRepository.findByRequestItemIdOrderByJudgedAtDescPmJudgmentIdDesc(requestItemId);
         if (judgments.isEmpty()) {
