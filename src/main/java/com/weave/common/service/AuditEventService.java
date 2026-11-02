@@ -25,6 +25,15 @@ public class AuditEventService {
     @Transactional
     public void record(UUID actorUserId, UUID actorCompanyMemberId, UUID companyId, UUID projectId,
                        String action, String targetType, UUID targetId, Map<String, ?> details) {
+        record(actorUserId, actorCompanyMemberId, companyId, projectId, action, targetType, targetId, details,
+                OffsetDateTime.now(ZoneOffset.UTC));
+    }
+
+    /** Stores the business-event timestamp when the owning module provides one. */
+    @Transactional
+    public void record(UUID actorUserId, UUID actorCompanyMemberId, UUID companyId, UUID projectId,
+                       String action, String targetType, UUID targetId, Map<String, ?> details,
+                       OffsetDateTime occurredAt) {
         String json;
         try {
             json = objectMapper.writeValueAsString(details == null ? Map.of() : details);
@@ -33,6 +42,7 @@ public class AuditEventService {
             throw new IllegalStateException("감사 이력 메타데이터를 JSON으로 변환하지 못했습니다.", ex);
         }
         repository.save(AuditEvent.create(actorUserId, actorCompanyMemberId, companyId, projectId,
-                action, targetType, targetId, json, OffsetDateTime.now(ZoneOffset.UTC)));
+                action, targetType, targetId, json,
+                occurredAt == null ? OffsetDateTime.now(ZoneOffset.UTC) : occurredAt));
     }
 }
