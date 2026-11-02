@@ -50,9 +50,10 @@ class JwtCurrentMemberProviderTest {
 
         CurrentMember currentMember = provider.resolve(request).orElseThrow();
 
+        assertEquals(userId, currentMember.userId());
         assertEquals(companyId, currentMember.companyId());
         assertEquals(companyMemberId, currentMember.companyMemberId());
-        assertEquals(CompanyRole.PM, currentMember.companyRole());
+        assertEquals(CompanyRole.PM, currentMember.memberRole());
         verify(companyMemberRepository).findAllByCompany_CompanyIdAndUser_UserIdAndMemberStatusIgnoreCase(
                 companyId, userId, "ACTIVE");
     }

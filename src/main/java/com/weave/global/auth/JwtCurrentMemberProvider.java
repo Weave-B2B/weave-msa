@@ -49,7 +49,7 @@ public class JwtCurrentMemberProvider implements CurrentMemberProvider {
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.FORBIDDEN,
                         "선택한 회사의 활성 구성원이 아닙니다."));
 
-        return Optional.of(new CurrentMember(companyId, member.getCompanyMemberId(), toCompanyRole(member)));
+        return Optional.of(new CurrentMember(userId, companyId, member.getCompanyMemberId(), toCompanyRole(member)));
     }
 
     private UUID authenticatedUserId() {

@@ -1,10 +1,12 @@
 package com.weave.project.service;
 
+import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.global.auth.CurrentMember;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.response.PageRequests;
 import com.weave.global.response.PageResponse;
 import com.weave.project.dto.BaselineChangeRequest;
+import com.weave.project.dto.BaselineChangedEvent;
 import com.weave.project.dto.BaselineCreateRequest;
 import com.weave.project.dto.BaselineCreateResponse;
 import com.weave.project.dto.BaselineDetailResponse;
@@ -24,6 +26,7 @@ import com.weave.project.repository.BaselineRepository;
 import com.weave.project.repository.DocumentRepository;
 import com.weave.project.repository.DocumentVersionRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
@@ -58,6 +61,8 @@ public class BaselineService {
     private final DocumentRepository documentRepository;
     private final DocumentVersionRepository documentVersionRepository;
     private final ProjectAccessChecker accessChecker;
+    private final ChangeRequestFacade changeRequestFacade;
+    private final ApplicationEventPublisher eventPublisher;
 
     /** A-18 기준선 변경 (이 프로젝트의 PM) */
     @Transactional
@@ -179,9 +184,18 @@ public class BaselineService {
                 .map(v -> new BaselineCreateResponse.Warning(v.getDocumentVersionId(),
                         BaselineCreateResponse.PROCESSING_NOT_READY))
                 .toList();
-        // TODO(B 연결): 진행 중인 변경 요청 중 재분석 대상 수 (reanalysisTargetCount)
+        UUID previousBaselineId = previous == null ? null : previous.getBaselineId();
+
+        // 이전 기준선으로 검토 중이던 진행 중 변경 요청 수 (B). 첫 기준선이면 대상이 없다
+        int reanalysisTargetCount = previousBaselineId == null ? 0
+                : Math.toIntExact(changeRequestFacade.countReanalysisTargets(previousBaselineId));
+
+        // B가 같은 트랜잭션(BEFORE_COMMIT)에서 받아 대상 CR을 재분석 필요로 표시한다
+        eventPublisher.publishEvent(new BaselineChangedEvent(project.getProjectId(), previousBaselineId,
+                baseline.getBaselineId(), baseline.getBaselineVersionNo(), createdBy, baseline.getCreatedAt()));
+
         return new BaselineCreateResponse(baseline.getBaselineId(), baseline.getBaselineVersionNo(),
-                previous == null ? null : previous.getBaselineId(), 0, warnings);
+                previousBaselineId, reanalysisTargetCount, warnings);
     }
 
     private BaselineDetailResponse toDetail(Project project, Baseline baseline) {
