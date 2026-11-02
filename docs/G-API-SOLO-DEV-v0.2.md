@@ -63,7 +63,7 @@
 docker compose exec -T postgres psql -U weave -d weave < src/main/resources/db/manual/V20261029__g_auth_audit_tables.sql
 ```
 
-이 SQL은 `auth_session`, `audit_event`를 `CREATE TABLE IF NOT EXISTS`로 생성하고 인덱스를 추가한다. 기존 DB 볼륨을 삭제하거나 재생성할 필요가 없다.
+이 SQL은 `auth_session`, `audit_event`를 `CREATE TABLE IF NOT EXISTS`로 생성하고 인덱스를 추가한다. 활성 프로젝트 배정과 회사별 이메일 초대의 중복을 막는 유니크 인덱스도 포함한다. 기존 데이터에 중복 행이 있다면 인덱스 생성 전에 먼저 정리해야 한다. 기존 DB 볼륨을 삭제하거나 재생성할 필요는 없다.
 
 ## 권장 검증 순서
 
