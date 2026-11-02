@@ -4,6 +4,8 @@ import com.weave.changerequest.dto.ChangeRequestDetailResponse;
 import com.weave.changerequest.repository.ChangeRequestRepository;
 import com.weave.changerequest.repository.RequestAttachmentRepository;
 import com.weave.changerequest.repository.RequestSourceRepository;
+import com.weave.project.dto.FileSummary;
+import com.weave.project.facade.ProjectFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import lombok.RequiredArgsConstructor;
@@ -23,6 +25,7 @@ public class ChangeRequestQueryService {
     private final ChangeRequestRepository changeRequestRepository;
     private final RequestSourceRepository requestSourceRepository;
     private final RequestAttachmentRepository requestAttachmentRepository;
+    private final ProjectFacade projectFacade;
 
     /**
      * B파트 내부 상세 조회.
@@ -59,6 +62,14 @@ public class ChangeRequestQueryService {
                                 )
                         ));
 
+        var fileIds = filesBySourceId.values().stream()
+                .flatMap(List::stream)
+                .distinct()
+                .toList();
+        var fileSummaries = fileIds.isEmpty()
+                ? Map.<UUID, FileSummary>of()
+                : projectFacade.getFileSummaries(fileIds);
+
         var sourceResponses = sources.stream()
                 .map(source -> new ChangeRequestDetailResponse.SourceResponse(
                         source.getRequestSourceId(),
@@ -72,7 +83,18 @@ public class ChangeRequestQueryService {
                         List.copyOf(filesBySourceId.getOrDefault(
                                 source.getRequestSourceId(),
                                 List.of()
-                        ))
+                        )),
+                        filesBySourceId.getOrDefault(
+                                source.getRequestSourceId(), List.of()
+                        ).stream().map(fileId -> {
+                            var file = fileSummaries.get(fileId);
+                            return new ChangeRequestDetailResponse.AttachmentResponse(
+                                    fileId,
+                                    file == null ? null : file.fileName(),
+                                    file == null ? null : file.fileSize(),
+                                    file == null ? null : file.contentType()
+                            );
+                        }).toList()
                 ))
                 .toList();
 

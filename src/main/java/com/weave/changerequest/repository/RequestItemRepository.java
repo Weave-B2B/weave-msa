@@ -49,4 +49,20 @@ public interface RequestItemRepository
     List<UUID> findIdsForReview(
             @Param("reviewVersionId") UUID reviewVersionId
     );
+
+    @Query("""
+            select i.reviewVersion.reviewVersionId as reviewVersionId,
+                   i.requestItemId as requestItemId
+            from RequestItem i
+            where i.reviewVersion.reviewVersionId in :reviewVersionIds
+            order by i.createdAt asc, i.requestItemId asc
+            """)
+    List<ReviewItemId> findIdsForReviews(
+            @Param("reviewVersionIds") Collection<UUID> reviewVersionIds
+    );
+
+    interface ReviewItemId {
+        UUID getReviewVersionId();
+        UUID getRequestItemId();
+    }
 }
