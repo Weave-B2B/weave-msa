@@ -2,6 +2,7 @@ package com.weave.scope.controller;
 
 import com.weave.scope.dto.AiScopeLabel;
 import com.weave.scope.dto.ScopeAnalysisComparisonResponse;
+import com.weave.scope.dto.ScopeAnalysisHistoryResponse;
 import com.weave.scope.dto.ScopeAnalysisRequestResponse;
 import com.weave.scope.dto.ScopeAnalysisResponse;
 import com.weave.scope.service.ScopeAnalysisService;
@@ -103,6 +104,30 @@ class ScopeAnalysisControllerTest {
                 .andExpect(status().isUnauthorized());
 
         verify(scopeAnalysisService, never()).requestAnalysis(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("이력을 조회하면 200과 분석 목록을 돌려준다")
+    void findHistoryReturns200() throws Exception {
+        UUID analysisId = UUID.randomUUID();
+        when(scopeAnalysisService.findHistory(PROJECT_ID, CHANGE_REQUEST_ID, ACTOR_ID)).thenReturn(new ScopeAnalysisHistoryResponse(
+                CHANGE_REQUEST_ID, List.of(new ScopeAnalysisHistoryResponse.Analysis(analysisId, UUID.randomUUID(), 1, "COMPLETED",
+                        ACTOR_ID, OffsetDateTime.now(ZoneOffset.UTC), OffsetDateTime.now(ZoneOffset.UTC)))));
+
+        mockMvc.perform(get(URL + "/history", PROJECT_ID, CHANGE_REQUEST_ID).requestAttr("authenticatedCompanyMemberId", ACTOR_ID))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.analyses[0].aiAnalysisId").value(analysisId.toString()))
+                .andExpect(jsonPath("$.analyses[0].reviewVersionNo").value(1))
+                .andExpect(jsonPath("$.analyses[0].analysisStatus").value("COMPLETED"));
+    }
+
+    @Test
+    @DisplayName("행위자 없이 이력을 조회하면 401")
+    void findHistoryWithoutActorReturns401() throws Exception {
+        mockMvc.perform(get(URL + "/history", PROJECT_ID, CHANGE_REQUEST_ID))
+                .andExpect(status().isUnauthorized());
+
+        verify(scopeAnalysisService, never()).findHistory(any(), any(), any());
     }
 
     @Test

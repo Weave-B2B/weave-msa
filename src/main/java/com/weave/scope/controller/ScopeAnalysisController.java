@@ -3,6 +3,7 @@ package com.weave.scope.controller;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.scope.dto.ScopeAnalysisComparisonResponse;
+import com.weave.scope.dto.ScopeAnalysisHistoryResponse;
 import com.weave.scope.dto.ScopeAnalysisRequestResponse;
 import com.weave.scope.dto.ScopeAnalysisResponse;
 import com.weave.scope.service.ScopeAnalysisService;
@@ -20,7 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.UUID;
 
 /**
- * AI 범위 분석 — C-01, C-04, C-12
+ * AI 범위 분석 — C-01, C-02, C-04, C-12
  */
 @RestController
 @RequestMapping("/api/v1/projects/{projectId}/change-requests/{changeRequestId}/scope-analysis")
@@ -67,6 +68,24 @@ public class ScopeAnalysisController {
         requireActor(actorMemberId);
 
         return ResponseEntity.ok(scopeAnalysisService.findResult(projectId, changeRequestId, aiAnalysisId, actorMemberId));
+    }
+
+    // C-02 범위 분석 이력 조회
+    @GetMapping("/history")
+    public ResponseEntity<ScopeAnalysisHistoryResponse> findHistory(
+            @PathVariable("projectId") UUID projectId,
+
+            @PathVariable("changeRequestId") UUID changeRequestId,
+
+            @RequestAttribute(
+                    value = "authenticatedCompanyMemberId",
+                    required = false
+            )
+            UUID actorMemberId
+    ) {
+        requireActor(actorMemberId);
+
+        return ResponseEntity.ok(scopeAnalysisService.findHistory(projectId, changeRequestId, actorMemberId));
     }
 
     // C-12 범위 분석 결과 비교

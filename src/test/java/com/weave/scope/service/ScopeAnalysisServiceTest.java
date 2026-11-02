@@ -25,6 +25,7 @@ import com.weave.scope.analysis.ScopeAnalysisResultReader;
 import com.weave.scope.dto.AiScopeLabel;
 import com.weave.scope.dto.ScopeAnalysisComparisonResponse;
 import com.weave.scope.dto.ScopeAnalysisComparisonResponse.Change;
+import com.weave.scope.dto.ScopeAnalysisHistoryResponse;
 import com.weave.scope.dto.ScopeAnalysisRequestResponse;
 import com.weave.scope.dto.ScopeAnalysisResponse;
 import com.weave.scope.entity.ItemEvidence;
@@ -383,6 +384,56 @@ class ScopeAnalysisServiceTest {
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(expectedCode);
         verify(aiAnalysisFacade, never()).requestScopeAnalysis(any(), any(), any());
+    }
+
+    // ===== C-02 분석 이력 =====
+
+    @Test
+    @DisplayName("이력: CR의 모든 검토 버전에 걸친 분석을 G 최신순 그대로, 검토 버전 번호와 함께 돌려준다")
+    void historyAcrossReviewVersions() {
+        UUID oldVersion = UUID.randomUUID();
+        UUID latestId = UUID.randomUUID();
+        UUID failedId = UUID.randomUUID();
+        UUID oldId = UUID.randomUUID();
+        givenCurrentReviewVersion(REVIEW_VERSION_ID);
+        when(changeRequestFacade.getReviewVersions(CHANGE_REQUEST_ID)).thenReturn(List.of(
+                new ReviewVersionView(REVIEW_VERSION_ID, 2, null), new ReviewVersionView(oldVersion, 1, NOW)));
+        when(aiAnalysisFacade.getAnalysisHistory(List.of(REVIEW_VERSION_ID, oldVersion), "SCOPE")).thenReturn(List.of(
+                summary(latestId, REVIEW_VERSION_ID, "QUEUED"),
+                summary(failedId, REVIEW_VERSION_ID, "FAILED"),
+                summary(oldId, oldVersion, "COMPLETED")));
+
+        ScopeAnalysisHistoryResponse response = service.findHistory(PROJECT_ID, CHANGE_REQUEST_ID, ACTOR_ID);
+
+        assertThat(response.changeRequestId()).isEqualTo(CHANGE_REQUEST_ID);
+        assertThat(response.analyses()).extracting(ScopeAnalysisHistoryResponse.Analysis::aiAnalysisId)
+                .containsExactly(latestId, failedId, oldId);
+        assertThat(response.analyses()).extracting(ScopeAnalysisHistoryResponse.Analysis::reviewVersionNo)
+                .containsExactly(2, 2, 1);
+        assertThat(response.analyses()).extracting(ScopeAnalysisHistoryResponse.Analysis::analysisStatus)
+                .containsExactly("QUEUED", "FAILED", "COMPLETED");
+        assertThat(response.analyses().get(0).requestedBy()).isEqualTo(ACTOR_ID);
+    }
+
+    @Test
+    @DisplayName("이력: 검토 버전이 없는 CR은 빈 목록, G를 부르지 않는다")
+    void historyWithoutReviewVersions() {
+        givenCurrentReviewVersion(null);
+        when(changeRequestFacade.getReviewVersions(CHANGE_REQUEST_ID)).thenReturn(List.of());
+
+        assertThat(service.findHistory(PROJECT_ID, CHANGE_REQUEST_ID, ACTOR_ID).analyses()).isEmpty();
+        verifyNoInteractions(aiAnalysisFacade);
+    }
+
+    @Test
+    @DisplayName("이력: CR 확인이 실패하면 그 예외를 그대로 던지고 B·G를 조회하지 않는다")
+    void historyAccessFailure() {
+        doThrow(new BusinessException(GlobalErrorCode.NOT_FOUND, "변경 요청을 찾을 수 없습니다."))
+                .when(scopeAccessChecker).requireChangeRequest(ACTOR_ID, PROJECT_ID, CHANGE_REQUEST_ID);
+
+        assertThatThrownBy(() -> service.findHistory(PROJECT_ID, CHANGE_REQUEST_ID, ACTOR_ID))
+                .isInstanceOf(BusinessException.class);
+        verifyNoInteractions(aiAnalysisFacade, changeRequestFacade);
     }
 
     // ===== C-12 분석 결과 비교 =====

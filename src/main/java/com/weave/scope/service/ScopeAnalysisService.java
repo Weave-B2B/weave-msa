@@ -21,6 +21,7 @@ import com.weave.scope.analysis.ScopeAnalysisResult;
 import com.weave.scope.analysis.ScopeAnalysisResultReader;
 import com.weave.scope.dto.EvidenceDetailResponse;
 import com.weave.scope.dto.ScopeAnalysisComparisonResponse;
+import com.weave.scope.dto.ScopeAnalysisHistoryResponse;
 import com.weave.scope.dto.ScopeAnalysisRequestResponse;
 import com.weave.scope.dto.ScopeAnalysisResponse;
 import com.weave.scope.entity.ItemEvidence;
@@ -42,7 +43,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * C-01: 범위 분석 실행, C-04: 항목별 범위 분석 결과 조회, C-12: 범위 분석 결과 비교
+ * C-01: 범위 분석 실행, C-02: 범위 분석 이력 조회, C-04: 항목별 범위 분석 결과 조회, C-12: 범위 분석 결과 비교
  *
  * 분석 상태·결과 JSON은 G(ai_analysis), AI 근거는 C(item_evidence), 인용 위치는 A 청크에서 가져온다.
  * C-01은 AI 입력을 만들어 G에 넘기기까지만 한다. AI 서버로 보내고 결과를 받는 일은 G가 맡는다.
@@ -136,6 +137,32 @@ public class ScopeAnalysisService {
         ScopeAnalysisResult result = resultReader.read(analysis.result());
         return new ScopeAnalysisResponse(changeRequestId, reviewVersionId, latestStatus,
                 toAnalysis(analysis, result.status()), toItems(result, analysis.aiAnalysisId()));
+    }
+
+    /** CR의 모든 검토 버전에 걸친 범위 분석 이력 (G 최신순 그대로). 검토 전 CR은 빈 목록 */
+    public ScopeAnalysisHistoryResponse findHistory(UUID projectId, UUID changeRequestId, UUID actorMemberId) {
+        scopeAccessChecker.requireChangeRequest(actorMemberId, projectId, changeRequestId);
+
+        Map<UUID, Integer> versionNos = new LinkedHashMap<>();
+        for (ReviewVersionView version : changeRequestFacade.getReviewVersions(changeRequestId)) {
+            versionNos.put(version.reviewVersionId(), version.reviewVersionNo());
+        }
+        if (versionNos.isEmpty()) {
+            return new ScopeAnalysisHistoryResponse(changeRequestId, List.of());
+        }
+        List<ScopeAnalysisHistoryResponse.Analysis> analyses = aiAnalysisFacade
+                .getAnalysisHistory(List.copyOf(versionNos.keySet()), ANALYSIS_TYPE).stream()
+                .map(a -> new ScopeAnalysisHistoryResponse.Analysis(
+                        a.aiAnalysisId(),
+                        a.reviewVersionId(),
+                        versionNos.get(a.reviewVersionId()),
+                        a.analysisStatus(),
+                        a.requestedBy(),
+                        a.requestedAt(),
+                        a.completedAt()
+                ))
+                .toList();
+        return new ScopeAnalysisHistoryResponse(changeRequestId, analyses);
     }
 
     /**
