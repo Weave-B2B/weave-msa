@@ -142,7 +142,7 @@ class JudgmentControllerTest {
     void findHistoryReturns200WithJudgments() throws Exception {
         UUID judgmentId = UUID.randomUUID();
         UUID evidenceId = UUID.randomUUID();
-        when(judgmentService.findHistory(PROJECT_ID, REQUEST_ITEM_ID)).thenReturn(new JudgmentHistoryResponse(
+        when(judgmentService.findHistory(PROJECT_ID, REQUEST_ITEM_ID, ACTOR_ID)).thenReturn(new JudgmentHistoryResponse(
                 REQUEST_ITEM_ID,
                 List.of(new JudgmentHistoryResponse.Judgment(judgmentId, 2, ScopeStatus.OUT_OF_SCOPE, "제외 조항",
                         ACTOR_ID, OffsetDateTime.now(ZoneOffset.UTC),
@@ -171,6 +171,6 @@ class JudgmentControllerTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("GLOBAL_UNAUTHORIZED"));
 
-        verify(judgmentService, never()).findHistory(any(), any());
+        verify(judgmentService, never()).findHistory(any(), any(), any());
     }
 }

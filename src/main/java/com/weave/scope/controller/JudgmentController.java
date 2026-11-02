@@ -68,7 +68,7 @@ public class JudgmentController {
     ) {
         requireActor(actorMemberId);
 
-        return ResponseEntity.ok(judgmentService.findHistory(projectId, requestItemId));
+        return ResponseEntity.ok(judgmentService.findHistory(projectId, requestItemId, actorMemberId));
     }
 
     private void requireActor(UUID actorMemberId) {

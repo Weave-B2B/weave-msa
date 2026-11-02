@@ -1,8 +1,12 @@
 package com.weave.scope;
 
+import com.weave.changerequest.dto.RequestItemContext;
+import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.common.facade.CommonFacade;
 import com.weave.scope.entity.ItemEvidence;
 import com.weave.scope.repository.ItemEvidenceRepository;
 import jakarta.persistence.EntityManager;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -11,6 +15,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,6 +24,8 @@ import java.time.ZoneOffset;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -28,6 +35,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /**
  * C-09·C-10 통합 테스트: 앱 전체 + 로컬 Postgres로 HTTP 요청부터 DB 저장까지 확인한다.
  * 경우별 검증(400·404·409)은 단위 테스트가 맡고, 여기서는 대표 흐름만 본다.
+ * G 권한·B 요청 항목은 Mock (모든 항목이 이 프로젝트의 동결 안 된 항목). 실제 B 데이터 흐름은 Postman으로 확인한다.
  * WEAVE_DB_TEST=true 일 때만 실행. 테스트 데이터는 롤백된다.
  */
 @SpringBootTest
@@ -50,9 +58,21 @@ class JudgmentIntegrationTest {
     @Autowired
     private ItemEvidenceRepository itemEvidenceRepository;
 
+    @MockitoBean
+    private CommonFacade commonFacade;
+
+    @MockitoBean
+    private ChangeRequestFacade changeRequestFacade;
+
     private final UUID projectId = UUID.randomUUID();
     private final UUID requestItemId = UUID.randomUUID();
     private final UUID actorId = UUID.randomUUID();
+
+    @BeforeEach
+    void setUp() {
+        when(changeRequestFacade.getRequestItemContext(any())).thenAnswer(invocation -> new RequestItemContext(
+                invocation.getArgument(0), UUID.randomUUID(), projectId, UUID.randomUUID(), UUID.randomUUID(), null));
+    }
 
     @Test
     @DisplayName("근거 없이 판단을 확정하면 201과 함께 판단 1건이 저장된다")
