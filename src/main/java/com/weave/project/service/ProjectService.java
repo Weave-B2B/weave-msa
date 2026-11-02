@@ -1,5 +1,10 @@
 package com.weave.project.service;
 
+import com.weave.changerequest.dto.ChangeRequestCount;
+import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.common.dto.AuditRecord;
+import com.weave.common.dto.ProjectRole;
+import com.weave.common.facade.CommonFacade;
 import com.weave.global.auth.CompanyRole;
 import com.weave.global.auth.CurrentMember;
 import com.weave.global.exception.BusinessException;
@@ -23,6 +28,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -37,6 +45,8 @@ public class ProjectService {
     private final BaselineRepository baselineRepository;
     private final RateCardVersionRepository rateCardVersionRepository;
     private final ProjectAccessChecker accessChecker;
+    private final CommonFacade commonFacade;
+    private final ChangeRequestFacade changeRequestFacade;
 
     /** A-04 프로젝트 등록 (회사 역할 ADMIN·PM) */
     @Transactional
@@ -47,7 +57,14 @@ public class ProjectService {
         Project project = projectRepository.save(Project.create(member.companyId(), request.customerName().trim(),
                 request.projectName().trim(), request.contractType(), request.startDate(), request.endDate(),
                 request.projectCurrency(), member.companyMemberId()));
-        // TODO(G 연결): project_member에 PM 등록 (pmCompanyMemberId, 비우면 등록한 본인)
+        UUID projectManagerId = request.pmCompanyMemberId() == null
+                ? member.companyMemberId()
+                : request.pmCompanyMemberId();
+        commonFacade.addProjectMember(member.companyId(), project.getProjectId(), projectManagerId,
+                ProjectRole.PM, member.companyMemberId());
+        commonFacade.recordAudit(new AuditRecord(member.companyId(), project.getProjectId(), "PROJECT",
+                project.getProjectId(), "CREATE", member.companyMemberId(), Map.of(), projectSnapshot(project),
+                null, project.getCreatedAt()));
         return new ProjectCreateResponse(project.getProjectId(), project.getProjectStatus());
     }
 
@@ -59,16 +76,18 @@ public class ProjectService {
         RateCardVersion rateCard = rateCardVersionRepository
                 .findFirstByProjectAndRateEffectiveDateLessThanEqualOrderByRateCardVersionNoDesc(project, BusinessTime.today())
                 .orElse(null);
-        // TODO(B 연결): summary 집계 — ChangeRequestFacade.countChangeRequests (dev에 있음)
-        // TODO(E 연결, 보류): summary 집계 — AgreementFacade.sumAgreementAmounts (E 미구현)
-        // TODO(F 연결, 보류): summary 집계 — BillingFacade.sumBillingAmounts (F 미구현)
-        return ProjectDetailResponse.of(project, baseline, rateCard, ProjectDetailResponse.Summary.empty());
+        ChangeRequestCount count = changeRequestFacade.countChangeRequests(List.of(projectId))
+                .getOrDefault(projectId, new ChangeRequestCount(0, 0));
+        return ProjectDetailResponse.of(project, baseline, rateCard,
+                new ProjectDetailResponse.Summary(count.totalCount(), java.math.BigDecimal.ZERO,
+                        java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO));
     }
 
     /** A-07 프로젝트 수정 (이 프로젝트의 PM) */
     @Transactional
     public ProjectResponse update(UUID projectId, CurrentMember member, ProjectUpdateRequest request) {
         Project project = accessChecker.getProjectAsPm(projectId, member);
+        Map<String, Object> before = projectSnapshot(project);
 
         LocalDate startDate = request.startDate() != null ? request.startDate() : project.getStartDate();
         LocalDate endDate = request.endDate() != null ? request.endDate() : project.getEndDate();
@@ -94,6 +113,8 @@ public class ProjectService {
         if (request.projectStatus() != null) {
             project.changeStatus(request.projectStatus());
         }
+        commonFacade.recordAudit(new AuditRecord(member.companyId(), projectId, "PROJECT", projectId,
+                "UPDATE", member.companyMemberId(), before, projectSnapshot(project), null, null));
         return ProjectResponse.from(project);
     }
 
@@ -101,5 +122,17 @@ public class ProjectService {
         if (startDate != null && endDate != null && endDate.isBefore(startDate)) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "endDate: startDate와 같거나 이후여야 합니다.");
         }
+    }
+
+    private Map<String, Object> projectSnapshot(Project project) {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("customerName", project.getCustomerName());
+        snapshot.put("projectName", project.getProjectName());
+        snapshot.put("contractType", project.getContractType().name());
+        snapshot.put("projectStatus", project.getProjectStatus().name());
+        snapshot.put("startDate", project.getStartDate());
+        snapshot.put("endDate", project.getEndDate());
+        snapshot.put("projectCurrency", project.getProjectCurrency());
+        return snapshot;
     }
 }
