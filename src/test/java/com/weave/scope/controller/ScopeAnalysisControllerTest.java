@@ -1,11 +1,15 @@
 package com.weave.scope.controller;
 
+import com.weave.global.auth.CompanyRole;
+import com.weave.global.auth.CurrentMember;
+import com.weave.global.auth.CurrentMemberProvider;
 import com.weave.scope.dto.AiScopeLabel;
 import com.weave.scope.dto.ScopeAnalysisComparisonResponse;
 import com.weave.scope.dto.ScopeAnalysisHistoryResponse;
 import com.weave.scope.dto.ScopeAnalysisRequestResponse;
 import com.weave.scope.dto.ScopeAnalysisResponse;
 import com.weave.scope.service.ScopeAnalysisService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +20,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.hamcrest.Matchers.startsWith;
@@ -42,6 +47,16 @@ class ScopeAnalysisControllerTest {
     @MockitoBean
     private ScopeAnalysisService scopeAnalysisService;
 
+    // 요청자 (G CurrentMember). 401 테스트는 Optional.empty()로 바꾼다
+    @MockitoBean
+    private CurrentMemberProvider currentMemberProvider;
+
+    @BeforeEach
+    void setUpCurrentMember() {
+        when(currentMemberProvider.resolve(any())).thenReturn(Optional.of(
+                new CurrentMember(UUID.randomUUID(), UUID.randomUUID(), ACTOR_ID, CompanyRole.PM)));
+    }
+
     @Test
     @DisplayName("분석 결과를 조회하면 200과 항목별 라벨·근거를 돌려준다")
     void findResultReturns200() throws Exception {
@@ -55,8 +70,7 @@ class ScopeAnalysisControllerTest {
                 List.of(new ScopeAnalysisResponse.Item(itemId, AiScopeLabel.OUT_OF_SCOPE, "이유", "strong", List.of(), List.of(), null,
                         List.of(new ScopeAnalysisResponse.Evidence(UUID.randomUUID(), "인용문", true, false, null))))));
 
-        mockMvc.perform(get(URL, PROJECT_ID, CHANGE_REQUEST_ID)
-                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID))
+        mockMvc.perform(get(URL, PROJECT_ID, CHANGE_REQUEST_ID))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.latestStatus").value("COMPLETED"))
                 .andExpect(jsonPath("$.analysis.aiAnalysisId").value(analysisId.toString()))
@@ -75,8 +89,7 @@ class ScopeAnalysisControllerTest {
                 .thenReturn(new ScopeAnalysisResponse(CHANGE_REQUEST_ID, null, null, null, List.of()));
 
         mockMvc.perform(get(URL, PROJECT_ID, CHANGE_REQUEST_ID)
-                        .param("aiAnalysisId", analysisId.toString())
-                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID))
+                        .param("aiAnalysisId", analysisId.toString()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.analysis").doesNotExist())
                 .andExpect(jsonPath("$.items").isEmpty());
@@ -90,7 +103,7 @@ class ScopeAnalysisControllerTest {
         when(scopeAnalysisService.requestAnalysis(PROJECT_ID, CHANGE_REQUEST_ID, ACTOR_ID))
                 .thenReturn(new ScopeAnalysisRequestResponse(analysisId, reviewVersionId, "QUEUED"));
 
-        mockMvc.perform(post(URL, PROJECT_ID, CHANGE_REQUEST_ID).requestAttr("authenticatedCompanyMemberId", ACTOR_ID))
+        mockMvc.perform(post(URL, PROJECT_ID, CHANGE_REQUEST_ID))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.aiAnalysisId").value(analysisId.toString()))
                 .andExpect(jsonPath("$.reviewVersionId").value(reviewVersionId.toString()))
@@ -100,6 +113,8 @@ class ScopeAnalysisControllerTest {
     @Test
     @DisplayName("행위자 없이 분석을 실행하면 401")
     void requestAnalysisWithoutActorReturns401() throws Exception {
+        when(currentMemberProvider.resolve(any())).thenReturn(Optional.empty());
+
         mockMvc.perform(post(URL, PROJECT_ID, CHANGE_REQUEST_ID))
                 .andExpect(status().isUnauthorized());
 
@@ -114,7 +129,7 @@ class ScopeAnalysisControllerTest {
                 CHANGE_REQUEST_ID, List.of(new ScopeAnalysisHistoryResponse.Analysis(analysisId, UUID.randomUUID(), 1, "COMPLETED",
                         ACTOR_ID, OffsetDateTime.now(ZoneOffset.UTC), OffsetDateTime.now(ZoneOffset.UTC)))));
 
-        mockMvc.perform(get(URL + "/history", PROJECT_ID, CHANGE_REQUEST_ID).requestAttr("authenticatedCompanyMemberId", ACTOR_ID))
+        mockMvc.perform(get(URL + "/history", PROJECT_ID, CHANGE_REQUEST_ID))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.analyses[0].aiAnalysisId").value(analysisId.toString()))
                 .andExpect(jsonPath("$.analyses[0].reviewVersionNo").value(1))
@@ -124,6 +139,8 @@ class ScopeAnalysisControllerTest {
     @Test
     @DisplayName("행위자 없이 이력을 조회하면 401")
     void findHistoryWithoutActorReturns401() throws Exception {
+        when(currentMemberProvider.resolve(any())).thenReturn(Optional.empty());
+
         mockMvc.perform(get(URL + "/history", PROJECT_ID, CHANGE_REQUEST_ID))
                 .andExpect(status().isUnauthorized());
 
@@ -143,8 +160,7 @@ class ScopeAnalysisControllerTest {
 
         mockMvc.perform(get(URL + "/comparison", PROJECT_ID, CHANGE_REQUEST_ID)
                         .param("baseAnalysisId", baseId.toString())
-                        .param("targetAnalysisId", targetId.toString())
-                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID))
+                        .param("targetAnalysisId", targetId.toString()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].stableItemKey").value(key.toString()))
                 .andExpect(jsonPath("$.items[0].change").value("ADDED"))
@@ -154,6 +170,8 @@ class ScopeAnalysisControllerTest {
     @Test
     @DisplayName("행위자 없이 비교를 조회하면 401")
     void compareWithoutActorReturns401() throws Exception {
+        when(currentMemberProvider.resolve(any())).thenReturn(Optional.empty());
+
         mockMvc.perform(get(URL + "/comparison", PROJECT_ID, CHANGE_REQUEST_ID))
                 .andExpect(status().isUnauthorized());
 
@@ -163,6 +181,8 @@ class ScopeAnalysisControllerTest {
     @Test
     @DisplayName("행위자 없이 조회하면 401")
     void findResultWithoutActorReturns401() throws Exception {
+        when(currentMemberProvider.resolve(any())).thenReturn(Optional.empty());
+
         mockMvc.perform(get(URL, PROJECT_ID, CHANGE_REQUEST_ID))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("GLOBAL_UNAUTHORIZED"));
@@ -174,8 +194,7 @@ class ScopeAnalysisControllerTest {
     @DisplayName("분석 ID가 UUID 형식이 아니면 400")
     void invalidAnalysisIdReturns400() throws Exception {
         mockMvc.perform(get(URL, PROJECT_ID, CHANGE_REQUEST_ID)
-                        .param("aiAnalysisId", "not-a-uuid")
-                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID))
+                        .param("aiAnalysisId", "not-a-uuid"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("GLOBAL_INVALID_INPUT"))
                 .andExpect(jsonPath("$.message").value(startsWith("aiAnalysisId:")));

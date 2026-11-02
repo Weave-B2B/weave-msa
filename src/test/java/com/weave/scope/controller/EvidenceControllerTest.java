@@ -1,5 +1,8 @@
 package com.weave.scope.controller;
 
+import com.weave.global.auth.CompanyRole;
+import com.weave.global.auth.CurrentMember;
+import com.weave.global.auth.CurrentMemberProvider;
 import com.weave.scope.dto.CreateEvidenceRequest;
 import com.weave.scope.dto.EvidenceDetailResponse;
 import com.weave.scope.dto.EvidenceExclusionResponse;
@@ -7,6 +10,7 @@ import com.weave.scope.dto.EvidenceResponse;
 import com.weave.scope.dto.ExcludeEvidenceRequest;
 import com.weave.scope.entity.enums.EvidenceOrigin;
 import com.weave.scope.service.EvidenceService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,6 +22,7 @@ import org.springframework.test.web.servlet.ResultActions;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.hamcrest.Matchers.startsWith;
@@ -48,6 +53,16 @@ class EvidenceControllerTest {
     @MockitoBean
     private EvidenceService evidenceService;
 
+    // 요청자 (G CurrentMember). 401 테스트는 Optional.empty()로 바꾼다
+    @MockitoBean
+    private CurrentMemberProvider currentMemberProvider;
+
+    @BeforeEach
+    void setUpCurrentMember() {
+        when(currentMemberProvider.resolve(any())).thenReturn(Optional.of(
+                new CurrentMember(UUID.randomUUID(), UUID.randomUUID(), ACTOR_ID, CompanyRole.PM)));
+    }
+
     @Test
     @DisplayName("근거를 추가하면 201과 근거를 돌려준다")
     void createReturns201WithEvidence() throws Exception {
@@ -58,7 +73,6 @@ class EvidenceControllerTest {
                         EvidenceOrigin.MANUAL, null, false, ACTOR_ID, OffsetDateTime.now(ZoneOffset.UTC)));
 
         mockMvc.perform(post(URL, PROJECT_ID, REQUEST_ITEM_ID)
-                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"documentChunkId": "%s", "quote": "리뷰·별점은 최초 범위 제외"}
@@ -74,6 +88,8 @@ class EvidenceControllerTest {
     @Test
     @DisplayName("행위자가 없으면 401")
     void missingActorReturns401() throws Exception {
+        when(currentMemberProvider.resolve(any())).thenReturn(Optional.empty());
+
         mockMvc.perform(post(URL, PROJECT_ID, REQUEST_ITEM_ID)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"documentChunkId\": \"%s\", \"quote\": \"인용문\"}".formatted(UUID.randomUUID())))
@@ -124,7 +140,6 @@ class EvidenceControllerTest {
 
     private ResultActions assertInvalid(String body) throws Exception {
         ResultActions result = mockMvc.perform(post(URL, PROJECT_ID, REQUEST_ITEM_ID)
-                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isBadRequest())
@@ -143,7 +158,6 @@ class EvidenceControllerTest {
                         ACTOR_ID, OffsetDateTime.now(ZoneOffset.UTC)));
 
         mockMvc.perform(patch(EXCLUSION_URL, PROJECT_ID, evidenceId)
-                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"exclusionReason\": \"현재 기준선과 맞지 않음\"}"))
                 .andExpect(status().isOk())
@@ -157,6 +171,8 @@ class EvidenceControllerTest {
     @Test
     @DisplayName("행위자 없이 근거를 제외하면 401")
     void excludeWithoutActorReturns401() throws Exception {
+        when(currentMemberProvider.resolve(any())).thenReturn(Optional.empty());
+
         mockMvc.perform(patch(EXCLUSION_URL, PROJECT_ID, UUID.randomUUID())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"exclusionReason\": \"사유\"}"))
@@ -180,7 +196,6 @@ class EvidenceControllerTest {
 
     private void assertInvalidExclusion(String body) throws Exception {
         mockMvc.perform(patch(EXCLUSION_URL, PROJECT_ID, UUID.randomUUID())
-                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isBadRequest())
@@ -197,8 +212,7 @@ class EvidenceControllerTest {
                 evidenceId, REQUEST_ITEM_ID, "인용문", EvidenceOrigin.MANUAL, null, null, false,
                 ACTOR_ID, OffsetDateTime.now(ZoneOffset.UTC), false, null, null, null, null));
 
-        mockMvc.perform(get(DETAIL_URL, PROJECT_ID, evidenceId)
-                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID))
+        mockMvc.perform(get(DETAIL_URL, PROJECT_ID, evidenceId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.itemEvidenceId").value(evidenceId.toString()))
                 .andExpect(jsonPath("$.evidenceOrigin").value("MANUAL"))
@@ -209,6 +223,8 @@ class EvidenceControllerTest {
     @Test
     @DisplayName("행위자 없이 근거 상세를 조회하면 401")
     void findDetailWithoutActorReturns401() throws Exception {
+        when(currentMemberProvider.resolve(any())).thenReturn(Optional.empty());
+
         mockMvc.perform(get(DETAIL_URL, PROJECT_ID, UUID.randomUUID()))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("GLOBAL_UNAUTHORIZED"));
@@ -219,8 +235,7 @@ class EvidenceControllerTest {
     @Test
     @DisplayName("경로의 근거 ID가 UUID 형식이 아니면 400")
     void invalidEvidenceIdPathReturns400() throws Exception {
-        mockMvc.perform(get(DETAIL_URL, PROJECT_ID, "not-a-uuid")
-                        .requestAttr("authenticatedCompanyMemberId", ACTOR_ID))
+        mockMvc.perform(get(DETAIL_URL, PROJECT_ID, "not-a-uuid"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("GLOBAL_INVALID_INPUT"))
                 .andExpect(jsonPath("$.message").value(startsWith("evidenceId:")));

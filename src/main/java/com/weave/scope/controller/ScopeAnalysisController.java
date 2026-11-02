@@ -1,7 +1,6 @@
 package com.weave.scope.controller;
 
-import com.weave.global.exception.BusinessException;
-import com.weave.global.exception.GlobalErrorCode;
+import com.weave.global.auth.CurrentMember;
 import com.weave.scope.dto.ScopeAnalysisComparisonResponse;
 import com.weave.scope.dto.ScopeAnalysisHistoryResponse;
 import com.weave.scope.dto.ScopeAnalysisRequestResponse;
@@ -13,7 +12,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -22,6 +20,8 @@ import java.util.UUID;
 
 /**
  * AI 범위 분석 — C-01, C-02, C-04, C-12
+ *
+ * 요청자는 G CurrentMember로 받는다 (운영: 로그인 JWT + X-Company-Id, local: X-Dev-* 헤더). 없으면 401
  */
 @RestController
 @RequestMapping("/api/v1/projects/{projectId}/change-requests/{changeRequestId}/scope-analysis")
@@ -37,16 +37,10 @@ public class ScopeAnalysisController {
 
             @PathVariable("changeRequestId") UUID changeRequestId,
 
-            @RequestAttribute(
-                    value = "authenticatedCompanyMemberId",
-                    required = false
-            )
-            UUID actorMemberId
+            CurrentMember member
     ) {
-        requireActor(actorMemberId);
-
         return ResponseEntity.status(HttpStatus.ACCEPTED)
-                .body(scopeAnalysisService.requestAnalysis(projectId, changeRequestId, actorMemberId));
+                .body(scopeAnalysisService.requestAnalysis(projectId, changeRequestId, member.companyMemberId()));
     }
 
     // C-04 항목별 범위 분석 결과 조회
@@ -59,15 +53,9 @@ public class ScopeAnalysisController {
             // 지정하면 그 분석, 없으면 현재 검토 버전의 가장 최근 완료 분석
             @RequestParam(value = "aiAnalysisId", required = false) UUID aiAnalysisId,
 
-            @RequestAttribute(
-                    value = "authenticatedCompanyMemberId",
-                    required = false
-            )
-            UUID actorMemberId
+            CurrentMember member
     ) {
-        requireActor(actorMemberId);
-
-        return ResponseEntity.ok(scopeAnalysisService.findResult(projectId, changeRequestId, aiAnalysisId, actorMemberId));
+        return ResponseEntity.ok(scopeAnalysisService.findResult(projectId, changeRequestId, aiAnalysisId, member.companyMemberId()));
     }
 
     // C-02 범위 분석 이력 조회
@@ -77,15 +65,9 @@ public class ScopeAnalysisController {
 
             @PathVariable("changeRequestId") UUID changeRequestId,
 
-            @RequestAttribute(
-                    value = "authenticatedCompanyMemberId",
-                    required = false
-            )
-            UUID actorMemberId
+            CurrentMember member
     ) {
-        requireActor(actorMemberId);
-
-        return ResponseEntity.ok(scopeAnalysisService.findHistory(projectId, changeRequestId, actorMemberId));
+        return ResponseEntity.ok(scopeAnalysisService.findHistory(projectId, changeRequestId, member.companyMemberId()));
     }
 
     // C-12 범위 분석 결과 비교
@@ -100,21 +82,9 @@ public class ScopeAnalysisController {
 
             @RequestParam(value = "targetAnalysisId", required = false) UUID targetAnalysisId,
 
-            @RequestAttribute(
-                    value = "authenticatedCompanyMemberId",
-                    required = false
-            )
-            UUID actorMemberId
+            CurrentMember member
     ) {
-        requireActor(actorMemberId);
-
         return ResponseEntity.ok(scopeAnalysisService.compare(
-                projectId, changeRequestId, baseAnalysisId, targetAnalysisId, actorMemberId));
-    }
-
-    private void requireActor(UUID actorMemberId) {
-        if (actorMemberId == null) {
-            throw new BusinessException(GlobalErrorCode.UNAUTHORIZED);
-        }
+                projectId, changeRequestId, baseAnalysisId, targetAnalysisId, member.companyMemberId()));
     }
 }

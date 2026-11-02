@@ -4,6 +4,9 @@ import com.weave.changerequest.dto.RequestItemContext;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.dto.AuditRecord;
 import com.weave.common.facade.CommonFacade;
+import com.weave.global.auth.CompanyRole;
+import com.weave.global.auth.CurrentMember;
+import com.weave.global.auth.CurrentMemberProvider;
 import com.weave.project.dto.ProjectMembershipContext;
 import com.weave.project.facade.ProjectFacade;
 import com.weave.scope.entity.ItemEvidence;
@@ -85,11 +88,20 @@ class JudgmentIntegrationTest {
                 invocation.getArgument(0), UUID.randomUUID(), projectId, UUID.randomUUID(), UUID.randomUUID(), null));
     }
 
+    // 요청자 (G CurrentMember). 401 테스트는 Optional.empty()로 바꾼다
+    @MockitoBean
+    private CurrentMemberProvider currentMemberProvider;
+
+    @BeforeEach
+    void setUpCurrentMember() {
+        when(currentMemberProvider.resolve(any())).thenReturn(Optional.of(
+                new CurrentMember(UUID.randomUUID(), UUID.randomUUID(), actorId, CompanyRole.PM)));
+    }
+
     @Test
     @DisplayName("근거 없이 판단을 확정하면 201과 함께 판단 1건이 저장된다")
     void createWithoutEvidence() throws Exception {
         mockMvc.perform(post(URL, projectId, requestItemId)
-                        .requestAttr("authenticatedCompanyMemberId", actorId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"scopeStatus\": \"UNCLEAR\", \"judgmentReason\": \"고객 확인 필요\"}"))
                 .andExpect(status().isCreated())
@@ -119,7 +131,6 @@ class JudgmentIntegrationTest {
         UUID evidenceId = insertEvidence(requestItemId);
 
         mockMvc.perform(post(URL, projectId, requestItemId)
-                        .requestAttr("authenticatedCompanyMemberId", actorId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"scopeStatus": "OUT_OF_SCOPE", "judgmentReason": "기능명세 F-11 제외", "evidenceIds": ["%s"]}
@@ -142,15 +153,13 @@ class JudgmentIntegrationTest {
         judge("UNCLEAR", "고객 확인 필요", evidenceId);
         judge("OUT_OF_SCOPE", "기능명세 F-11 제외", null);
         mockMvc.perform(patch("/api/v1/projects/{projectId}/evidences/{evidenceId}/exclusion", projectId, evidenceId)
-                        .requestAttr("authenticatedCompanyMemberId", actorId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"exclusionReason\": \"기준선과 맞지 않음\"}"))
                 .andExpect(status().isOk());
         entityManager.flush();
         entityManager.clear();
 
-        mockMvc.perform(get(URL, projectId, requestItemId)
-                        .requestAttr("authenticatedCompanyMemberId", actorId))
+        mockMvc.perform(get(URL, projectId, requestItemId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.judgments.length()").value(2))
                 .andExpect(jsonPath("$.judgments[0].scopeStatus").value("OUT_OF_SCOPE"))
@@ -168,8 +177,7 @@ class JudgmentIntegrationTest {
     @Test
     @DisplayName("판단이 없는 요청 항목의 이력은 빈 목록이다 (404 아님)")
     void historyIsEmptyWithoutJudgments() throws Exception {
-        mockMvc.perform(get(URL, projectId, UUID.randomUUID())
-                        .requestAttr("authenticatedCompanyMemberId", actorId))
+        mockMvc.perform(get(URL, projectId, UUID.randomUUID()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.judgments").isEmpty());
     }
@@ -178,7 +186,6 @@ class JudgmentIntegrationTest {
     private void judge(String scopeStatus, String reason, UUID evidenceId) throws Exception {
         String evidenceIds = evidenceId == null ? "[]" : "[\"" + evidenceId + "\"]";
         mockMvc.perform(post(URL, projectId, requestItemId)
-                        .requestAttr("authenticatedCompanyMemberId", actorId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"scopeStatus\": \"%s\", \"judgmentReason\": \"%s\", \"evidenceIds\": %s}"
                                 .formatted(scopeStatus, reason, evidenceIds)))

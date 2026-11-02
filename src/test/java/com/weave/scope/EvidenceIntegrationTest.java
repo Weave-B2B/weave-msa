@@ -5,6 +5,9 @@ import com.weave.changerequest.dto.RequestItemContext;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.dto.AuditRecord;
 import com.weave.common.facade.CommonFacade;
+import com.weave.global.auth.CompanyRole;
+import com.weave.global.auth.CurrentMember;
+import com.weave.global.auth.CurrentMemberProvider;
 import com.weave.project.dto.ChunkView;
 import com.weave.project.dto.ProjectMembershipContext;
 import com.weave.project.facade.ProjectFacade;
@@ -91,6 +94,16 @@ class EvidenceIntegrationTest {
         });
         when(projectFacade.findMembershipContext(projectId))
                 .thenReturn(Optional.of(new ProjectMembershipContext(projectId, UUID.randomUUID())));
+    }
+
+    // 요청자 (G CurrentMember). 401 테스트는 Optional.empty()로 바꾼다
+    @MockitoBean
+    private CurrentMemberProvider currentMemberProvider;
+
+    @BeforeEach
+    void setUpCurrentMember() {
+        when(currentMemberProvider.resolve(any())).thenReturn(Optional.of(
+                new CurrentMember(UUID.randomUUID(), UUID.randomUUID(), actorId, CompanyRole.PM)));
     }
 
     @Test
@@ -184,8 +197,7 @@ class EvidenceIntegrationTest {
         entityManager.flush();
         entityManager.clear();
 
-        mockMvc.perform(get("/api/v1/projects/{projectId}/evidences/{evidenceId}", projectId, evidenceId)
-                        .requestAttr("authenticatedCompanyMemberId", actorId))
+        mockMvc.perform(get("/api/v1/projects/{projectId}/evidences/{evidenceId}", projectId, evidenceId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.itemEvidenceId").value(evidenceId.toString()))
                 .andExpect(jsonPath("$.requestItemId").value(requestItemId.toString()))
@@ -201,8 +213,7 @@ class EvidenceIntegrationTest {
     @Test
     @DisplayName("없는 근거의 상세를 조회하면 404")
     void detailOfMissingEvidenceReturns404() throws Exception {
-        mockMvc.perform(get("/api/v1/projects/{projectId}/evidences/{evidenceId}", projectId, UUID.randomUUID())
-                        .requestAttr("authenticatedCompanyMemberId", actorId))
+        mockMvc.perform(get("/api/v1/projects/{projectId}/evidences/{evidenceId}", projectId, UUID.randomUUID()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("SCOPE_EVIDENCE_NOT_FOUND"));
     }
@@ -217,14 +228,12 @@ class EvidenceIntegrationTest {
 
     private ResultActions excludeEvidence(UUID evidenceId) throws Exception {
         return mockMvc.perform(patch("/api/v1/projects/{projectId}/evidences/{evidenceId}/exclusion", projectId, evidenceId)
-                .requestAttr("authenticatedCompanyMemberId", actorId)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"exclusionReason\": \"현재 기준선과 맞지 않음\"}"));
     }
 
     private ResultActions addEvidence(UUID documentChunkId) throws Exception {
         return mockMvc.perform(post(URL, projectId, requestItemId)
-                .requestAttr("authenticatedCompanyMemberId", actorId)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                         {"documentChunkId": "%s", "quote": "리뷰·별점·사진 첨부는 최초 범위 제외"}

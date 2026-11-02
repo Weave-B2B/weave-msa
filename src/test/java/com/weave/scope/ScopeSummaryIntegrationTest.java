@@ -1,17 +1,21 @@
 package com.weave.scope;
 
-import com.weave.changerequest.dto.CurrentReviewItems;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.weave.changerequest.dto.CurrentReviewItems;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.ai.dto.AiAnalysisView;
 import com.weave.common.ai.dto.LatestAnalysisView;
 import com.weave.common.ai.facade.AiAnalysisFacade;
 import com.weave.common.facade.CommonFacade;
+import com.weave.global.auth.CompanyRole;
+import com.weave.global.auth.CurrentMember;
+import com.weave.global.auth.CurrentMemberProvider;
 import com.weave.scope.dto.ScopeStatus;
 import com.weave.scope.entity.PmJudgment;
 import com.weave.scope.repository.PmJudgmentRepository;
 import jakarta.persistence.EntityManager;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -26,8 +30,10 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -69,6 +75,16 @@ class ScopeSummaryIntegrationTest {
     private final UUID changeRequestId = UUID.randomUUID();
     private final UUID actorId = UUID.randomUUID();
 
+    // 요청자 (G CurrentMember). 401 테스트는 Optional.empty()로 바꾼다
+    @MockitoBean
+    private CurrentMemberProvider currentMemberProvider;
+
+    @BeforeEach
+    void setUpCurrentMember() {
+        when(currentMemberProvider.resolve(any())).thenReturn(Optional.of(
+                new CurrentMember(UUID.randomUUID(), UUID.randomUUID(), actorId, CompanyRole.PM)));
+    }
+
     @Test
     @DisplayName("B 현재 검토 버전의 항목으로 PM 판단을 집계한다 (분석이 없으면 AI 집계 null)")
     void summaryCountsCurrentReviewItems() throws Exception {
@@ -81,7 +97,7 @@ class ScopeSummaryIntegrationTest {
                 OffsetDateTime.now(ZoneOffset.UTC)));
         entityManager.flush();
 
-        mockMvc.perform(get(URL, projectId, changeRequestId).requestAttr("authenticatedCompanyMemberId", actorId))
+        mockMvc.perform(get(URL, projectId, changeRequestId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.changeRequestId").value(changeRequestId.toString()))
                 .andExpect(jsonPath("$.reviewVersionId").value(reviewVersionId.toString()))
@@ -112,7 +128,7 @@ class ScopeSummaryIntegrationTest {
                         "COMPLETED", null, result, null, false, actorId, OffsetDateTime.now(ZoneOffset.UTC),
                         OffsetDateTime.now(ZoneOffset.UTC)))));
 
-        mockMvc.perform(get(URL, projectId, changeRequestId).requestAttr("authenticatedCompanyMemberId", actorId))
+        mockMvc.perform(get(URL, projectId, changeRequestId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.ai.aiAnalysisId").value(analysisId.toString()))
                 .andExpect(jsonPath("$.ai.outOfScope").value(1))
@@ -126,7 +142,7 @@ class ScopeSummaryIntegrationTest {
         when(changeRequestFacade.getCurrentReviewItems(changeRequestId))
                 .thenReturn(new CurrentReviewItems(changeRequestId, projectId, null, List.of()));
 
-        mockMvc.perform(get(URL, projectId, changeRequestId).requestAttr("authenticatedCompanyMemberId", actorId))
+        mockMvc.perform(get(URL, projectId, changeRequestId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reviewVersionId").doesNotExist())
                 .andExpect(jsonPath("$.totalItems").value(0))
