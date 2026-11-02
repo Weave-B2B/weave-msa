@@ -13,4 +13,7 @@ public interface ItemEvidenceRepository extends JpaRepository<ItemEvidence, UUID
 
     // 분석 하나의 AI 근거 (C-04). 제외된 근거 포함, 추가 순
     List<ItemEvidence> findByAiAnalysisIdOrderByCreatedAtAscItemEvidenceIdAsc(UUID aiAnalysisId);
+
+    // 이 분석의 AI 근거가 이미 저장됐는지 (결과 처리기 중복 실행 방지)
+    boolean existsByAiAnalysisId(UUID aiAnalysisId);
 }

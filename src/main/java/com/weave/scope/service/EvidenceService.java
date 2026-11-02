@@ -20,7 +20,6 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 /**
  * C-05: 근거 인용 상세 조회, C-07: 근거 수동 추가, C-08: 근거 제외
@@ -32,7 +31,6 @@ import java.util.regex.Pattern;
 @Transactional(readOnly = true)
 public class EvidenceService {
 
-    private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
     private final ItemEvidenceRepository itemEvidenceRepository;
     private final ScopeAccessChecker scopeAccessChecker;
@@ -141,7 +139,6 @@ public class EvidenceService {
                 .orElseThrow(() -> new BusinessException(ScopeErrorCode.EVIDENCE_NOT_FOUND));
     }
 
-
     // 청크 존재(404) → 검토 버전의 기준선에 포함된 문서인지(400) → 청크 본문에 인용문이 있는지(400)
     private void verifyQuoteInBaselineChunk(UUID documentChunkId, String quote, UUID baselineId) {
         ChunkView chunk = projectFacade.getChunks(List.of(documentChunkId)).get(documentChunkId);
@@ -151,13 +148,8 @@ public class EvidenceService {
         if (!chunk.baselineIds().contains(baselineId)) {
             throw new BusinessException(ScopeErrorCode.CHUNK_NOT_IN_BASELINE);
         }
-        if (!removeWhitespace(chunk.chunkText()).contains(removeWhitespace(quote))) {
+        if (!QuoteText.isIn(quote, chunk.chunkText())) {
             throw new BusinessException(ScopeErrorCode.QUOTE_NOT_IN_CHUNK);
         }
-    }
-
-    // 문서 추출 때 줄바꿈·띄어쓰기가 원문과 달라질 수 있어 공백을 모두 빼고 비교한다
-    private static String removeWhitespace(String text) {
-        return text == null ? "" : WHITESPACE.matcher(text).replaceAll("");
     }
 }
