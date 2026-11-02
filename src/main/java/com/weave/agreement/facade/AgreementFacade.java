@@ -1,7 +1,19 @@
 package com.weave.agreement.facade;
 
+import com.weave.agreement.dto.AgreementItemView;
+import com.weave.agreement.dto.AgreementView;
+import com.weave.agreement.entity.AgreementItem;
+import com.weave.agreement.entity.ChangeAgreement;
+import com.weave.agreement.repository.AgreementItemRepository;
+import com.weave.agreement.repository.ChangeAgreementRepository;
+import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
+import java.util.Objects;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * E파트가 다른 파트에 공개하는 유일한 진입점.
@@ -10,5 +22,83 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @RequiredArgsConstructor
+@Transactional(readOnly = true)
 public class AgreementFacade {
+
+    private final ChangeAgreementRepository agreementRepository;
+    private final AgreementItemRepository agreementItemRepository;
+    private final ChangeRequestFacade changeRequestFacade;
+
+    /** F: 실행·청구 판단에 필요한 확정 합의 항목을 조회한다. */
+    public AgreementItemView getAgreementItem(UUID agreementItemId) {
+        AgreementItem item = agreementItemRepository.findById(agreementItemId)
+                .orElseThrow(() -> new BusinessException(
+                        GlobalErrorCode.NOT_FOUND, "최종 합의 항목을 찾을 수 없습니다."));
+        return toItemView(item);
+    }
+
+    /** A 등: 최종 합의와 항목 전체를 조회한다. */
+    public AgreementView getAgreement(UUID changeAgreementId) {
+        ChangeAgreement agreement = requireAgreement(changeAgreementId);
+        var items = agreementItemRepository.findByChangeAgreementChangeAgreementId(changeAgreementId)
+                .stream().map(this::toItemView).toList();
+        return new AgreementView(agreement.getChangeAgreementId(), agreement.getProjectId(),
+                agreement.getBaselineId(), agreement.getDocumentVersionId(),
+                agreement.getAgreementCommercialDecision(), agreement.getAgreedAmount(),
+                agreement.getAgreementCurrency(), agreement.getCompletionRequired(),
+                agreement.getAcceptanceRequired(), agreement.getFinalizedAt(), items);
+    }
+
+    /**
+     * C: AI의 approved_change_ref가 같은 프로젝트의 확정 합의이고,
+     * 동일 stableItemKey에 대한 합의인지 검증한다.
+     */
+    public void validateApprovedChangeReference(
+            UUID changeAgreementId, UUID projectId, UUID stableItemKey) {
+        ChangeAgreement agreement = requireAgreement(changeAgreementId);
+        if (!agreement.getProjectId().equals(projectId)) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT,
+                    "변경 합의가 분석 대상 프로젝트에 속하지 않습니다.");
+        }
+        boolean matched = agreementItemRepository
+                .findByChangeAgreementChangeAgreementId(changeAgreementId).stream()
+                .anyMatch(item -> hasStableItemKey(item.getRequestItemId(), stableItemKey));
+        if (!matched) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT,
+                    "변경 합의가 분석 대상 항목과 연결되지 않습니다.");
+        }
+    }
+
+    /** C의 AI 결과가 문자열 참조를 제공하는 경우 UUID 형식까지 E가 함께 검증한다. */
+    public void validateApprovedChangeReference(
+            String approvedChangeRef, UUID projectId, UUID stableItemKey) {
+        try {
+            validateApprovedChangeReference(UUID.fromString(approvedChangeRef), projectId, stableItemKey);
+        } catch (IllegalArgumentException | NullPointerException exception) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT,
+                    "approved_change_ref 형식이 올바르지 않습니다.");
+        }
+    }
+
+    private boolean hasStableItemKey(UUID requestItemId, UUID stableItemKey) {
+        var context = changeRequestFacade.getRequestItemContext(requestItemId);
+        return changeRequestFacade.getReviewItems(context.reviewVersionId()).items().stream()
+                .anyMatch(item -> item.requestItemId().equals(requestItemId)
+                        && Objects.equals(item.stableItemKey(), stableItemKey));
+    }
+
+    private ChangeAgreement requireAgreement(UUID id) {
+        return agreementRepository.findById(id)
+                .orElseThrow(() -> new BusinessException(
+                        GlobalErrorCode.NOT_FOUND, "최종 합의를 찾을 수 없습니다."));
+    }
+
+    private AgreementItemView toItemView(AgreementItem item) {
+        ChangeAgreement agreement = item.getChangeAgreement();
+        return new AgreementItemView(item.getAgreementItemId(), agreement.getChangeAgreementId(),
+                item.getRequestItemId(), agreement.getProjectId(), item.getAgreedAmount(),
+                agreement.getAgreementCurrency(), item.getChargeType(),
+                agreement.getAgreementCommercialDecision(), agreement.getCompletionRequired(),
+                agreement.getAcceptanceRequired(), agreement.getFinalizedAt());
+    }
 }

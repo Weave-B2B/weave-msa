@@ -6,5 +6,6 @@ public interface BillingExternalGateway {
     void assertProjectAccess(UUID actorId, UUID projectId);
     void assertCanApprove(UUID actorId, UUID projectId);
     void validateJobRole(UUID projectId, UUID jobRoleId);
-    void validateEvidenceFile(UUID projectId, UUID fileObjectId);
+    void validateAcceptanceEvidenceFiles(UUID projectId, java.util.Collection<UUID> fileObjectIds);
+    void validateBillingEvidenceFiles(UUID projectId, java.util.Collection<UUID> fileObjectIds);
 }

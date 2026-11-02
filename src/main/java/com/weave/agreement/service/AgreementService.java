@@ -139,7 +139,7 @@ public class AgreementService {
         validateResponseShape(request);
         List<UUID> evidenceIds = request.evidenceFileIds() == null ? List.of()
                 : request.evidenceFileIds().stream().distinct().toList();
-        projectFacade.validateEvidenceFiles(review.projectId(), evidenceIds);
+        projectFacade.validateAgreementEvidenceFiles(review.projectId(), evidenceIds);
         CustomerResponse response = responseRepository.save(CustomerResponse.create(delivery, request.status(),
                 request.originalText(), request.responderName(), request.responderPosition(),
                 request.confirmedAt(), actorId, now()));
@@ -161,7 +161,7 @@ public class AgreementService {
         if (!projectId.equals(input.projectId()))
             throw new BusinessException(GlobalErrorCode.FORBIDDEN, "다른 프로젝트의 합의를 생성할 수 없습니다.");
         UUID baselineId = input.baselineId() == null ? reviewBaselineId : input.baselineId();
-        projectFacade.validateAgreementReferences(baselineId, input.documentVersionId());
+        projectFacade.validateAgreementReferences(projectId, baselineId, input.documentVersionId());
         List<UUID> requestItemIds = input.items().stream().map(AgreementItemInput::requestItemId).toList();
         if (requestItemIds.stream().distinct().count() != requestItemIds.size())
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "합의 항목이 중복되었습니다.");
