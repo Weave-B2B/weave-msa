@@ -122,6 +122,33 @@ class ScopeAuditRecorderTest {
     }
 
     @Test
+    @DisplayName("근거 제외 감사 기록: before = 제외 전, after = 제외 기록, reason = 제외 사유")
+    void recordEvidenceExcluded() {
+        when(projectFacade.findMembershipContext(PROJECT_ID))
+                .thenReturn(Optional.of(new ProjectMembershipContext(PROJECT_ID, COMPANY_ID)));
+        ItemEvidence evidence = ItemEvidence.createManual(REQUEST_ITEM_ID, UUID.randomUUID(), "인용문", null, true,
+                UUID.randomUUID(), OffsetDateTime.now(ZoneOffset.UTC).minusDays(1));
+        ReflectionTestUtils.setField(evidence, "itemEvidenceId", UUID.randomUUID());
+        OffsetDateTime excludedAt = OffsetDateTime.now(ZoneOffset.UTC);
+        evidence.exclude("현재 기준선과 맞지 않음", ACTOR_ID, excludedAt);
+
+        scopeAuditRecorder.recordEvidenceExcluded(PROJECT_ID, ACTOR_ID, evidence);
+
+        AuditRecord record = captureRecord();
+        assertThat(record.targetType()).isEqualTo("ITEM_EVIDENCE");
+        assertThat(record.targetId()).isEqualTo(evidence.getItemEvidenceId());
+        assertThat(record.action()).isEqualTo("EXCLUDE");
+        assertThat(record.changedBy()).isEqualTo(ACTOR_ID);
+        assertThat(record.reason()).isEqualTo("현재 기준선과 맞지 않음");
+        assertThat(record.occurredAt()).isEqualTo(excludedAt);
+        assertThat(record.before()).containsEntry("excluded", false);
+        assertThat(record.after())
+                .containsEntry("excluded", true)
+                .containsEntry("excludedBy", ACTOR_ID.toString())
+                .containsEntry("excludedAt", excludedAt.toString());
+    }
+
+    @Test
     @DisplayName("프로젝트를 찾지 못하면 404, G를 호출하지 않는다")
     void missingProjectReturns404() {
         when(projectFacade.findMembershipContext(PROJECT_ID)).thenReturn(Optional.empty());

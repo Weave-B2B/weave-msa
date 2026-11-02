@@ -29,6 +29,7 @@ public class ScopeAuditRecorder {
     static final String TARGET_PM_JUDGMENT = "PM_JUDGMENT";
     static final String TARGET_ITEM_EVIDENCE = "ITEM_EVIDENCE";
     static final String ACTION_CREATE = "CREATE";
+    static final String ACTION_EXCLUDE = "EXCLUDE";
 
     private final CommonFacade commonFacade;
     private final ProjectFacade projectFacade;
@@ -75,6 +76,30 @@ public class ScopeAuditRecorder {
                 after,
                 null,
                 evidence.getCreatedAt()
+        ));
+    }
+
+    /** C-08: before = 제외 전, after = 제외 기록, reason = 제외 사유 */
+    public void recordEvidenceExcluded(UUID projectId, UUID actorMemberId, ItemEvidence evidence) {
+        Map<String, Object> before = new LinkedHashMap<>();
+        before.put("excluded", false);
+        Map<String, Object> after = new LinkedHashMap<>();
+        after.put("excluded", true);
+        after.put("requestItemId", evidence.getRequestItemId().toString());
+        after.put("excludedBy", evidence.getExcludedBy().toString());
+        after.put("excludedAt", evidence.getExcludedAt().toString());
+
+        commonFacade.recordAudit(new AuditRecord(
+                companyIdOf(projectId),
+                projectId,
+                TARGET_ITEM_EVIDENCE,
+                evidence.getItemEvidenceId(),
+                ACTION_EXCLUDE,
+                actorMemberId,
+                before,
+                after,
+                evidence.getExclusionReason(),
+                evidence.getExcludedAt()
         ));
     }
 

@@ -239,6 +239,67 @@ class EvidenceServiceTest {
         assertThat(response.requestItemId()).isEqualTo(REQUEST_ITEM_ID);
         assertThat(response.excludedBy()).isEqualTo(ACTOR_ID);
         assertThat(response.excludedAt()).isEqualTo(evidence.getExcludedAt());
+        verify(scopeAccessChecker).requireProjectAccess(ACTOR_ID, PROJECT_ID);
+        verify(scopeAccessChecker).requireEditableItemOfEvidence(PROJECT_ID, REQUEST_ITEM_ID);
+        verify(scopeAuditRecorder).recordEvidenceExcluded(PROJECT_ID, ACTOR_ID, evidence);
+    }
+
+    @Test
+    @DisplayName("근거 제외: 동결된 검토 버전이면 409, 제외·감사 기록을 하지 않는다")
+    void excludeOnFrozenReviewVersionReturns409() {
+        ItemEvidence evidence = storedEvidence();
+        when(itemEvidenceRepository.findById(evidence.getItemEvidenceId())).thenReturn(Optional.of(evidence));
+        when(scopeAccessChecker.requireEditableItemOfEvidence(PROJECT_ID, REQUEST_ITEM_ID))
+                .thenThrow(new BusinessException(ScopeErrorCode.REVIEW_VERSION_FROZEN));
+
+        assertThatThrownBy(() -> evidenceService.exclude(PROJECT_ID, evidence.getItemEvidenceId(), ACTOR_ID,
+                new ExcludeEvidenceRequest("사유")))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ScopeErrorCode.REVIEW_VERSION_FROZEN);
+        assertThat(evidence.getExcludedAt()).isNull();
+        verify(scopeAuditRecorder, never()).recordEvidenceExcluded(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("근거 제외: 다른 프로젝트의 근거면 404 SCOPE_EVIDENCE_NOT_FOUND, 제외하지 않는다")
+    void excludeOtherProjectEvidenceReturns404() {
+        ItemEvidence evidence = storedEvidence();
+        when(itemEvidenceRepository.findById(evidence.getItemEvidenceId())).thenReturn(Optional.of(evidence));
+        when(scopeAccessChecker.requireEditableItemOfEvidence(PROJECT_ID, REQUEST_ITEM_ID))
+                .thenThrow(new BusinessException(ScopeErrorCode.EVIDENCE_NOT_FOUND));
+
+        assertThatThrownBy(() -> evidenceService.exclude(PROJECT_ID, evidence.getItemEvidenceId(), ACTOR_ID,
+                new ExcludeEvidenceRequest("사유")))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ScopeErrorCode.EVIDENCE_NOT_FOUND);
+        assertThat(evidence.getExcludedAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("근거 제외: 권한이 없으면 근거를 조회하지 않는다")
+    void excludeWithoutAccessDoesNotLookUpEvidence() {
+        doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN))
+                .when(scopeAccessChecker).requireProjectAccess(ACTOR_ID, PROJECT_ID);
+
+        assertThatThrownBy(() -> evidenceService.exclude(PROJECT_ID, UUID.randomUUID(), ACTOR_ID,
+                new ExcludeEvidenceRequest("사유")))
+                .isInstanceOf(BusinessException.class);
+        verify(itemEvidenceRepository, never()).findById(any());
+    }
+
+    @Test
+    @DisplayName("근거 제외: 감사 기록이 실패하면 예외를 그대로 던진다 (트랜잭션이 제외도 취소)")
+    void excludePropagatesAuditFailure() {
+        ItemEvidence evidence = storedEvidence();
+        when(itemEvidenceRepository.findById(evidence.getItemEvidenceId())).thenReturn(Optional.of(evidence));
+        doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN))
+                .when(scopeAuditRecorder).recordEvidenceExcluded(any(), any(), any());
+
+        assertThatThrownBy(() -> evidenceService.exclude(PROJECT_ID, evidence.getItemEvidenceId(), ACTOR_ID,
+                new ExcludeEvidenceRequest("사유")))
+                .isInstanceOf(BusinessException.class);
     }
 
     @Test
@@ -272,15 +333,16 @@ class EvidenceServiceTest {
         assertThat(evidence.getExclusionReason()).isEqualTo("처음 사유");
         assertThat(evidence.getExcludedBy()).isEqualTo(firstActor);
         assertThat(evidence.getExcludedAt()).isEqualTo(firstExcludedAt);
+        verify(scopeAuditRecorder, never()).recordEvidenceExcluded(any(), any(), any());
     }
 
     @Test
-    @DisplayName("근거 상세를 조회하면 근거 정보를 돌려주고, A 연동 전이라 인용 위치는 null이다")
-    void findDetailReturnsEvidenceWithoutSource() {
+    @DisplayName("근거 상세를 조회하면 근거 정보와 A 청크의 인용 위치를 돌려준다")
+    void findDetailReturnsEvidenceWithSource() {
         ItemEvidence evidence = storedEvidence();
         when(itemEvidenceRepository.findById(evidence.getItemEvidenceId())).thenReturn(Optional.of(evidence));
 
-        EvidenceDetailResponse response = evidenceService.findDetail(PROJECT_ID, evidence.getItemEvidenceId());
+        EvidenceDetailResponse response = evidenceService.findDetail(PROJECT_ID, evidence.getItemEvidenceId(), ACTOR_ID);
 
         assertThat(response.itemEvidenceId()).isEqualTo(evidence.getItemEvidenceId());
         assertThat(response.requestItemId()).isEqualTo(REQUEST_ITEM_ID);
@@ -289,7 +351,64 @@ class EvidenceServiceTest {
         assertThat(response.aiAnalysisId()).isNull();
         assertThat(response.excluded()).isFalse();
         assertThat(response.excludedAt()).isNull();
+        assertThat(response.source().documentChunkId()).isEqualTo(CHUNK_ID);
+        assertThat(response.source().documentTitle()).isEqualTo("기능명세서");
+        assertThat(response.source().documentType()).isEqualTo("FUNCTIONAL_SPEC");
+        assertThat(response.source().documentVersionNo()).isEqualTo(1);
+        assertThat(response.source().pageNumber()).isEqualTo(2);
+        assertThat(response.source().paragraphRef()).isEqualTo("F-11");
+    }
+
+    @Test
+    @DisplayName("근거 상세에서 A 청크를 찾지 못하면 오류 없이 인용 위치만 null")
+    void findDetailWithoutChunkHasNullSource() {
+        ItemEvidence evidence = storedEvidence();
+        when(itemEvidenceRepository.findById(evidence.getItemEvidenceId())).thenReturn(Optional.of(evidence));
+        when(projectFacade.getChunks(List.of(CHUNK_ID))).thenReturn(Map.of());
+
+        EvidenceDetailResponse response = evidenceService.findDetail(PROJECT_ID, evidence.getItemEvidenceId(), ACTOR_ID);
+
+        assertThat(response.itemEvidenceId()).isEqualTo(evidence.getItemEvidenceId());
         assertThat(response.source()).isNull();
+    }
+
+    @Test
+    @DisplayName("근거 상세는 권한을 먼저 확인하고, 동결 여부는 보지 않는다")
+    void findDetailChecksAccessWithoutFrozen() {
+        ItemEvidence evidence = storedEvidence();
+        when(itemEvidenceRepository.findById(evidence.getItemEvidenceId())).thenReturn(Optional.of(evidence));
+
+        evidenceService.findDetail(PROJECT_ID, evidence.getItemEvidenceId(), ACTOR_ID);
+
+        verify(scopeAccessChecker).requireProjectAccess(ACTOR_ID, PROJECT_ID);
+        verify(scopeAccessChecker).requireItemOfEvidence(PROJECT_ID, REQUEST_ITEM_ID);
+        verify(scopeAccessChecker, never()).requireEditableItemOfEvidence(any(), any());
+    }
+
+    @Test
+    @DisplayName("근거 상세: 권한이 없으면 근거를 조회하지 않는다")
+    void findDetailWithoutAccessDoesNotLookUpEvidence() {
+        doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN))
+                .when(scopeAccessChecker).requireProjectAccess(ACTOR_ID, PROJECT_ID);
+
+        assertThatThrownBy(() -> evidenceService.findDetail(PROJECT_ID, UUID.randomUUID(), ACTOR_ID))
+                .isInstanceOf(BusinessException.class);
+        verify(itemEvidenceRepository, never()).findById(any());
+    }
+
+    @Test
+    @DisplayName("근거 상세: 다른 프로젝트의 근거면 404 SCOPE_EVIDENCE_NOT_FOUND")
+    void findDetailOfOtherProjectEvidenceReturns404() {
+        ItemEvidence evidence = storedEvidence();
+        when(itemEvidenceRepository.findById(evidence.getItemEvidenceId())).thenReturn(Optional.of(evidence));
+        when(scopeAccessChecker.requireItemOfEvidence(PROJECT_ID, REQUEST_ITEM_ID))
+                .thenThrow(new BusinessException(ScopeErrorCode.EVIDENCE_NOT_FOUND));
+
+        assertThatThrownBy(() -> evidenceService.findDetail(PROJECT_ID, evidence.getItemEvidenceId(), ACTOR_ID))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ScopeErrorCode.EVIDENCE_NOT_FOUND);
+        verify(projectFacade, never()).getChunks(any());
     }
 
     @Test
@@ -300,7 +419,7 @@ class EvidenceServiceTest {
         evidence.exclude("기준선과 맞지 않음", ACTOR_ID, excludedAt);
         when(itemEvidenceRepository.findById(evidence.getItemEvidenceId())).thenReturn(Optional.of(evidence));
 
-        EvidenceDetailResponse response = evidenceService.findDetail(PROJECT_ID, evidence.getItemEvidenceId());
+        EvidenceDetailResponse response = evidenceService.findDetail(PROJECT_ID, evidence.getItemEvidenceId(), ACTOR_ID);
 
         assertThat(response.excluded()).isTrue();
         assertThat(response.excludedAt()).isEqualTo(excludedAt);
@@ -314,7 +433,7 @@ class EvidenceServiceTest {
         UUID evidenceId = UUID.randomUUID();
         when(itemEvidenceRepository.findById(evidenceId)).thenReturn(Optional.empty());
 
-        assertThatThrownBy(() -> evidenceService.findDetail(PROJECT_ID, evidenceId))
+        assertThatThrownBy(() -> evidenceService.findDetail(PROJECT_ID, evidenceId, ACTOR_ID))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ScopeErrorCode.EVIDENCE_NOT_FOUND);

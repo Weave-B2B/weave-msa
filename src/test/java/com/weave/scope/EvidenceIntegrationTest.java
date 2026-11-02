@@ -192,7 +192,10 @@ class EvidenceIntegrationTest {
                 .andExpect(jsonPath("$.quote").value("리뷰·별점·사진 첨부는 최초 범위 제외"))
                 .andExpect(jsonPath("$.excluded").value(true))
                 .andExpect(jsonPath("$.excludedBy").value(actorId.toString()))
-                .andExpect(jsonPath("$.exclusionReason").value("현재 기준선과 맞지 않음"));
+                .andExpect(jsonPath("$.exclusionReason").value("현재 기준선과 맞지 않음"))
+                .andExpect(jsonPath("$.source.documentChunkId").value(chunkId.toString()))
+                .andExpect(jsonPath("$.source.documentTitle").value("기능명세서"))
+                .andExpect(jsonPath("$.source.paragraphRef").value("F-11"));
     }
 
     @Test

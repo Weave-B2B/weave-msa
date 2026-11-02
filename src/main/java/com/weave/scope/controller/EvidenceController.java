@@ -43,7 +43,7 @@ public class EvidenceController {
     ) {
         requireActor(actorMemberId);
 
-        return ResponseEntity.ok(evidenceService.findDetail(projectId, evidenceId));
+        return ResponseEntity.ok(evidenceService.findDetail(projectId, evidenceId, actorMemberId));
     }
 
     // C-07 근거 수동 추가
