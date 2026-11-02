@@ -35,7 +35,7 @@ class AgreementControllerTest {
     void setUp() {
         @SuppressWarnings("unchecked")
         ObjectProvider<CurrentMemberProvider> providers = mock(ObjectProvider.class);
-        CurrentMember member = new CurrentMember(UUID.randomUUID(), memberId, CompanyRole.PM);
+        CurrentMember member = new CurrentMember(UUID.randomUUID(), UUID.randomUUID(), memberId, CompanyRole.PM);
         when(providers.getIfAvailable()).thenReturn(request -> Optional.of(member));
         mvc = MockMvcBuilders.standaloneSetup(new AgreementController(service))
                 .setCustomArgumentResolvers(new CurrentMemberArgumentResolver(providers))

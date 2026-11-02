@@ -1,5 +1,7 @@
 package com.weave.project.service;
 
+import com.weave.common.dto.ProjectRole;
+import com.weave.common.facade.CommonFacade;
 import com.weave.global.auth.CompanyRole;
 import com.weave.global.auth.CurrentMember;
 import com.weave.global.exception.BusinessException;
@@ -8,6 +10,7 @@ import com.weave.project.entity.Project;
 import com.weave.project.exception.ProjectErrorCode;
 import com.weave.project.repository.ProjectRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 import java.util.UUID;
@@ -16,7 +19,7 @@ import java.util.UUID;
  * A파트 권한 확인.
  * <ul>
  *   <li>회사 역할(ADMIN/PM/MEMBER): 실제로 확인한다</li>
- *   <li>프로젝트 역할(이 프로젝트의 멤버·PM인지): G파트 메서드가 생기기 전까지 항상 통과한다</li>
+ *   <li>프로젝트 역할(이 프로젝트의 멤버·PM인지): G CommonFacade로 확인한다</li>
  * </ul>
  * 다른 회사의 프로젝트는 존재를 숨기기 위해 404(PROJECT_NOT_FOUND)로 응답한다.
  */
@@ -25,6 +28,7 @@ import java.util.UUID;
 public class ProjectAccessChecker {
 
     private final ProjectRepository projectRepository;
+    private final ObjectProvider<CommonFacade> commonFacadeProvider;
 
     public void requireCompanyRole(CurrentMember member, CompanyRole... roles) {
         if (!member.hasAnyRole(roles)) {
@@ -66,10 +70,20 @@ public class ProjectAccessChecker {
     }
 
     private void checkProjectMember(Project project, CurrentMember member) {
-        // TODO(G 연결): CommonFacade에 프로젝트 멤버 확인 메서드가 생기면 연결. 그 전까지는 항상 통과.
+        commonFacade().assertProjectAccess(member.companyMemberId(), project.getProjectId());
     }
 
     private void checkProjectPm(Project project, CurrentMember member) {
-        // TODO(G 연결): CommonFacade에 프로젝트 PM 확인 메서드가 생기면 연결. 그 전까지는 항상 통과.
+        boolean isProjectManager = commonFacade()
+                .getProjectRole(project.getProjectId(), member.companyMemberId())
+                .filter(role -> role == ProjectRole.PM)
+                .isPresent();
+        if (!isProjectManager) {
+            throw new BusinessException(GlobalErrorCode.FORBIDDEN);
+        }
+    }
+
+    private CommonFacade commonFacade() {
+        return commonFacadeProvider.getObject();
     }
 }

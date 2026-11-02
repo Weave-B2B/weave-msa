@@ -43,7 +43,7 @@ public record ProjectDetailResponse(
     public record CurrentRateCard(UUID rateCardVersionId, Integer rateCardVersionNo) {
     }
 
-    /** 다른 파트(B·E·F)와 연결하기 전까지 0 */
+    /** B의 변경요청 집계를 포함한다. 금액 집계는 E/F의 프로젝트 단위 계약이 추가되면 채운다. */
     public record Summary(long changeRequestCount, BigDecimal agreedAmount, BigDecimal billedAmount,
                           BigDecimal pendingBillingAmount) {
         public static Summary empty() {
