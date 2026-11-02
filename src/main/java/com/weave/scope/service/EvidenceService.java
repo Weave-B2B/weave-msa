@@ -2,7 +2,6 @@ package com.weave.scope.service;
 
 import com.weave.changerequest.dto.RequestItemContext;
 import com.weave.global.exception.BusinessException;
-import com.weave.global.exception.GlobalErrorCode;
 import com.weave.project.dto.ChunkView;
 import com.weave.project.facade.ProjectFacade;
 import com.weave.scope.dto.CreateEvidenceRequest;
@@ -164,7 +163,7 @@ public class EvidenceService {
     private void verifyQuoteInBaselineChunk(UUID documentChunkId, String quote, UUID baselineId) {
         ChunkView chunk = projectFacade.getChunks(List.of(documentChunkId)).get(documentChunkId);
         if (chunk == null) {
-            throw new BusinessException(GlobalErrorCode.NOT_FOUND, "문서 청크를 찾을 수 없습니다.");
+            throw new BusinessException(ScopeErrorCode.CHUNK_NOT_FOUND);
         }
         if (!chunk.baselineIds().contains(baselineId)) {
             throw new BusinessException(ScopeErrorCode.CHUNK_NOT_IN_BASELINE);

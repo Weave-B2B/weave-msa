@@ -142,7 +142,7 @@ class EvidenceServiceTest {
     void missingChunkReturns404() {
         when(projectFacade.getChunks(List.of(CHUNK_ID))).thenReturn(Map.of());
 
-        assertCreateError(new CreateEvidenceRequest(CHUNK_ID, "인용문", null), GlobalErrorCode.NOT_FOUND);
+        assertCreateError(new CreateEvidenceRequest(CHUNK_ID, "인용문", null), ScopeErrorCode.CHUNK_NOT_FOUND);
     }
 
     @Test
