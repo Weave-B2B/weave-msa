@@ -28,7 +28,15 @@ public record ChangeRequestDetailResponse(
             OffsetDateTime receivedAt,
             OffsetDateTime createdAt,
             UUID createdBy,
-            List<UUID> fileObjectIds
+            List<UUID> fileObjectIds,
+            List<AttachmentResponse> attachments
+    ) {
+    }
+    public record AttachmentResponse(
+            UUID fileObjectId,
+            String fileName,
+            Long fileSize,
+            String contentType
     ) {
     }
 }

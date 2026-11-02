@@ -7,6 +7,7 @@ import com.weave.changerequest.entity.RequestSource;
 import com.weave.changerequest.repository.ChangeRequestRepository;
 import com.weave.changerequest.repository.RequestAttachmentRepository;
 import com.weave.changerequest.repository.RequestSourceRepository;
+import com.weave.project.facade.ProjectFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import jakarta.validation.Validator;
@@ -28,7 +29,6 @@ import java.util.UUID;
  * CR-08: 추가 원문·자료 등록.
  *
  * 추후 연동:
- * - A: 파일의 프로젝트 소속·업로드 완료 여부 검증
  * - G: 접근 권한·감사 기록
  * - C/D: 추가 자료 등록에 따른 재분석 필요 처리
  */
@@ -41,6 +41,7 @@ public class RequestSourceService {
     private final RequestSourceRepository requestSourceRepository;
     private final RequestAttachmentRepository requestAttachmentRepository;
     private final Validator validator;
+    private final ProjectFacade projectFacade;
 
     @Transactional
     public AddRequestSourceResponse add(
@@ -81,6 +82,9 @@ public class RequestSourceService {
                 .filter(entity -> projectId.equals(entity.getProjectId()))
                 .orElseThrow(() ->
                         new BusinessException(GlobalErrorCode.NOT_FOUND));
+
+        projectFacade.requireProject(projectId);
+        projectFacade.validateRequestAttachments(projectId, fileObjectIds);
 
         OffsetDateTime createdAt = OffsetDateTime.now(ZoneOffset.UTC);
 

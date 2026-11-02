@@ -1,5 +1,7 @@
 package com.weave.changerequest.dto;
 
+import com.weave.scope.dto.ScopeSummary;
+
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -22,7 +24,9 @@ public record ChangeRequestListResponse(
             String priority,
             String progressStatus,
             Boolean needsReanalysis,
-            OffsetDateTime createdAt
+            OffsetDateTime createdAt,
+            UUID reviewVersionId,
+            ScopeSummary scopeSummary
     ) {
     }
 }

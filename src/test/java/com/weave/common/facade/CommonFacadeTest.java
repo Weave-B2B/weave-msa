@@ -70,7 +70,7 @@ class CommonFacadeTest {
         UUID memberId = UUID.randomUUID();
         UUID targetId = UUID.randomUUID();
         CompanyMember actor = member(companyId, memberId, "ACTIVE");
-        when(companyMembers.findByCompanyMemberId(memberId)).thenReturn(Optional.of(actor));
+        when(companyMembers.findById(memberId)).thenReturn(Optional.of(actor));
         AuditRecord record = new AuditRecord(companyId, UUID.randomUUID(), "PROJECT", targetId, "UPDATE", memberId,
                 Map.of("status", "DRAFT"), Map.of("status", "ACTIVE"), "approved", null);
 

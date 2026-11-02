@@ -8,6 +8,7 @@ import com.weave.changerequest.entity.RequestSource;
 import com.weave.changerequest.repository.ChangeRequestRepository;
 import com.weave.changerequest.repository.RequestAttachmentRepository;
 import com.weave.changerequest.repository.RequestSourceRepository;
+import com.weave.project.facade.ProjectFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import jakarta.validation.Validator;
@@ -34,15 +35,11 @@ public class ChangeRequestService {
     private final RequestSourceRepository requestSourceRepository;
     private final RequestAttachmentRepository requestAttachmentRepository;
     private final Validator validator;
+    private final ProjectFacade projectFacade;
 
     /**
-     * B파트 내부 저장 로직.
-     *
-     * 현재 단계에서는 다음 연동이 없으므로 Controller에 연결하지 않는다.
-     * - A: 프로젝트 존재 여부, 파일 소속 및 업로드 완료 검증
-     * - G: 인증, 등록 권한, 담당자 배정 검증, 감사 기록
-     *
-     * actorMemberId와 initialProgressStatus는 서버에서 결정해야 한다.
+     * CR-01: 프로젝트·첨부 검증 후 변경 요청과 원문을 함께 저장한다.
+     * 요청자는 서버에서 전달하며, G의 등록 권한·담당자 검증·감사 기록은 추후 연결한다.
      */
     @Transactional
     public CreateChangeRequestResponse create(
@@ -64,6 +61,9 @@ public class ChangeRequestService {
                     "같은 첨부 파일을 중복해서 등록할 수 없습니다."
             );
         }
+
+        projectFacade.requireProject(projectId);
+        projectFacade.validateRequestAttachments(projectId, fileObjectIds);
 
         OffsetDateTime createdAt = OffsetDateTime.now(ZoneOffset.UTC);
 

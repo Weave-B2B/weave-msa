@@ -18,15 +18,22 @@ public interface RequestItemRepository
             from RequestItem i
             left join fetch i.requestSource
             where i.reviewVersion.reviewVersionId = :reviewVersionId
+              and i.retiredAt is null
             order by i.createdAt asc, i.requestItemId asc
             """)
     List<RequestItem> findAllForReview(
             @Param("reviewVersionId") UUID reviewVersionId
     );
 
+    @Query("""
+            select count(i) from RequestItem i
+            where i.reviewVersion.reviewVersionId = :reviewVersionId
+              and i.requestItemId in :ids
+              and i.retiredAt is null
+            """)
     long countByReviewVersionReviewVersionIdAndRequestItemIdIn(
-            UUID reviewVersionId,
-            Collection<UUID> ids
+            @Param("reviewVersionId") UUID reviewVersionId,
+            @Param("ids") Collection<UUID> ids
     );
 
     @Query("""
@@ -44,9 +51,35 @@ public interface RequestItemRepository
             select i.requestItemId
             from RequestItem i
             where i.reviewVersion.reviewVersionId = :reviewVersionId
+              and i.retiredAt is null
             order by i.createdAt asc, i.requestItemId asc
             """)
     List<UUID> findIdsForReview(
             @Param("reviewVersionId") UUID reviewVersionId
     );
+
+    @Query("""
+            select i.reviewVersion.reviewVersionId as reviewVersionId,
+                   i.requestItemId as requestItemId
+            from RequestItem i
+            where i.reviewVersion.reviewVersionId in :reviewVersionIds
+              and i.retiredAt is null
+            order by i.createdAt asc, i.requestItemId asc
+            """)
+    List<ReviewItemId> findIdsForReviews(
+            @Param("reviewVersionIds") Collection<UUID> reviewVersionIds
+    );
+
+    @Query("""
+            select i from RequestItem i
+            left join fetch i.requestSource
+            where i.reviewVersion.reviewVersionId = :reviewVersionId
+            order by i.createdAt asc, i.requestItemId asc
+            """)
+    List<RequestItem> findHistoryForReview(@Param("reviewVersionId") UUID reviewVersionId);
+
+    interface ReviewItemId {
+        UUID getReviewVersionId();
+        UUID getRequestItemId();
+    }
 }
