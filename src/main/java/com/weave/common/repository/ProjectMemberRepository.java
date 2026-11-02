@@ -31,6 +31,11 @@ public interface ProjectMemberRepository extends JpaRepository<ProjectMember, UU
 
     List<ProjectMember> findAllByProjectIdAndRemovedAtIsNull(UUID projectId);
 
+    List<ProjectMember> findAllByProjectIdInAndProjectRoleIgnoreCaseAndRemovedAtIsNull(
+            List<UUID> projectIds, String projectRole);
+
+    List<ProjectMember> findAllByCompanyMember_CompanyMemberIdAndRemovedAtIsNull(UUID companyMemberId);
+
     Optional<ProjectMember> findFirstByProjectIdAndCompanyMember_CompanyMemberIdOrderByCreatedAtDesc(
             UUID projectId, UUID companyMemberId);
 
