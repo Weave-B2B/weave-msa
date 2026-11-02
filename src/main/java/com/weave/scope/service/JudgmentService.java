@@ -31,7 +31,7 @@ import java.util.stream.Collectors;
 /**
  * C-09: 범위 판단 확정, C-10: 범위 판단 이력 조회, ScopeFacade.getConfirmedJudgments: 검토 버전의 항목별 현재 판단 (E)
  *
- * G 감사 기록은 G Facade 공개 후 추가한다.
+ * 판단 저장(C-09)은 G 감사 기록과 한 트랜잭션이다.
  */
 @Service
 @RequiredArgsConstructor
@@ -43,6 +43,7 @@ public class JudgmentService {
     private final ItemEvidenceRepository itemEvidenceRepository;
     private final ChangeRequestFacade changeRequestFacade;
     private final ScopeAccessChecker scopeAccessChecker;
+    private final ScopeAuditRecorder scopeAuditRecorder;
 
     @Transactional
     public JudgmentResponse create(
@@ -60,6 +61,11 @@ public class JudgmentService {
 
         List<ItemEvidence> evidences = findSelectableEvidences(requestItemId, evidenceIds);
 
+        // 감사 기록의 "변경 전" 값. 새 판단을 저장하기 전에 조회한다
+        PmJudgment previous = pmJudgmentRepository.findLatestByRequestItemIds(List.of(requestItemId)).stream()
+                .findFirst()
+                .orElse(null);
+
         PmJudgment judgment = pmJudgmentRepository.save(PmJudgment.create(
                 requestItemId,
                 actorMemberId,
@@ -72,7 +78,7 @@ public class JudgmentService {
                 .map(evidence -> JudgmentEvidence.create(judgment, evidence))
                 .toList());
 
-        // TODO(G): 감사 기록
+        scopeAuditRecorder.recordJudgment(projectId, actorMemberId, previous, judgment, evidenceIds);
 
         return new JudgmentResponse(
                 judgment.getPmJudgmentId(),

@@ -33,7 +33,10 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -61,6 +64,9 @@ class JudgmentServiceTest {
 
     @Mock
     private ScopeAccessChecker scopeAccessChecker;
+
+    @Mock
+    private ScopeAuditRecorder scopeAuditRecorder;
 
     @InjectMocks
     private JudgmentService judgmentService;
@@ -210,6 +216,51 @@ class JudgmentServiceTest {
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(GlobalErrorCode.NOT_FOUND);
         verify(pmJudgmentRepository, never()).findByRequestItemIdOrderByJudgedAtDescPmJudgmentIdDesc(any());
+    }
+
+    @Test
+    @DisplayName("판단을 저장하면 직전 판단과 새 판단으로 감사 기록을 남긴다")
+    void createRecordsAuditWithPreviousJudgment() {
+        PmJudgment previous = judgment(REQUEST_ITEM_ID, ScopeStatus.UNCLEAR, OffsetDateTime.now().minusDays(1));
+        when(pmJudgmentRepository.findLatestByRequestItemIds(List.of(REQUEST_ITEM_ID))).thenReturn(List.of(previous));
+
+        judgmentService.create(PROJECT_ID, REQUEST_ITEM_ID, ACTOR_ID,
+                new CreateJudgmentRequest(ScopeStatus.IN_SCOPE, "범위 내", null));
+
+        ArgumentCaptor<PmJudgment> saved = ArgumentCaptor.forClass(PmJudgment.class);
+        verify(scopeAuditRecorder).recordJudgment(eq(PROJECT_ID), eq(ACTOR_ID), eq(previous), saved.capture(), eq(List.of()));
+        assertThat(saved.getValue().getPmJudgmentId()).isEqualTo(savedJudgmentId);
+        assertThat(saved.getValue().getScopeStatus()).isEqualTo(ScopeStatus.IN_SCOPE);
+    }
+
+    @Test
+    @DisplayName("첫 판단이면 감사 기록의 직전 판단은 null")
+    void createFirstJudgmentRecordsAuditWithoutPrevious() {
+        judgmentService.create(PROJECT_ID, REQUEST_ITEM_ID, ACTOR_ID,
+                new CreateJudgmentRequest(ScopeStatus.IN_SCOPE, null, null));
+
+        verify(scopeAuditRecorder).recordJudgment(eq(PROJECT_ID), eq(ACTOR_ID), isNull(), any(PmJudgment.class), eq(List.of()));
+    }
+
+    @Test
+    @DisplayName("감사 기록이 실패하면 예외를 그대로 던진다 (트랜잭션이 저장도 취소)")
+    void createPropagatesAuditFailure() {
+        doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN))
+                .when(scopeAuditRecorder).recordJudgment(any(), any(), any(), any(), any());
+
+        assertThatThrownBy(() -> judgmentService.create(PROJECT_ID, REQUEST_ITEM_ID, ACTOR_ID,
+                new CreateJudgmentRequest(ScopeStatus.IN_SCOPE, null, null)))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    @DisplayName("검증에 실패하면 감사 기록을 남기지 않는다")
+    void createValidationFailureSkipsAudit() {
+        UUID evidenceId = UUID.randomUUID();
+
+        assertError(new CreateJudgmentRequest(ScopeStatus.IN_SCOPE, null, List.of(evidenceId, evidenceId)),
+                ScopeErrorCode.EVIDENCE_IDS_DUPLICATED);
+        verify(scopeAuditRecorder, never()).recordJudgment(any(), any(), any(), any(), any());
     }
 
     private void assertError(CreateJudgmentRequest request, Object expectedCode) {

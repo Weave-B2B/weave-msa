@@ -1,0 +1,69 @@
+package com.weave.scope.service;
+
+import com.weave.common.dto.AuditRecord;
+import com.weave.common.facade.CommonFacade;
+import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
+import com.weave.project.dto.ProjectMembershipContext;
+import com.weave.project.facade.ProjectFacade;
+import com.weave.scope.entity.PmJudgment;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * C파트 변경 작업의 감사 기록 (G CommonFacade.recordAudit)
+ *
+ * 부른 쪽 트랜잭션에 함께 묶인다 → 감사 기록이 실패하면 C 저장도 취소된다.
+ * C에는 회사 ID가 없어서 A에서 프로젝트의 회사 ID를 구해 넘긴다.
+ */
+@Component
+@RequiredArgsConstructor
+public class ScopeAuditRecorder {
+
+    static final String TARGET_PM_JUDGMENT = "PM_JUDGMENT";
+    static final String ACTION_CREATE = "CREATE";
+
+    private final CommonFacade commonFacade;
+    private final ProjectFacade projectFacade;
+
+    /** C-09: before = 직전 판단 (없으면 비움), after = 새 판단 */
+    public void recordJudgment(UUID projectId, UUID actorMemberId, PmJudgment previous, PmJudgment saved,
+                               List<UUID> evidenceIds) {
+        Map<String, Object> after = judgmentValues(saved);
+        after.put("evidenceIds", evidenceIds.stream().map(UUID::toString).toList());
+
+        commonFacade.recordAudit(new AuditRecord(
+                companyIdOf(projectId),
+                projectId,
+                TARGET_PM_JUDGMENT,
+                saved.getPmJudgmentId(),
+                ACTION_CREATE,
+                actorMemberId,
+                previous == null ? Map.of() : judgmentValues(previous),
+                after,
+                null,
+                saved.getJudgedAt()
+        ));
+    }
+
+    // 값이 null일 수 있어 Map.of 대신 LinkedHashMap. JSON으로 저장되므로 UUID·enum은 문자열로
+    private Map<String, Object> judgmentValues(PmJudgment judgment) {
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("pmJudgmentId", judgment.getPmJudgmentId().toString());
+        values.put("requestItemId", judgment.getRequestItemId().toString());
+        values.put("scopeStatus", judgment.getScopeStatus().name());
+        values.put("judgmentReason", judgment.getJudgmentReason());
+        return values;
+    }
+
+    private UUID companyIdOf(UUID projectId) {
+        return projectFacade.findMembershipContext(projectId)
+                .map(ProjectMembershipContext::companyId)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "프로젝트를 찾을 수 없습니다."));
+    }
+}
