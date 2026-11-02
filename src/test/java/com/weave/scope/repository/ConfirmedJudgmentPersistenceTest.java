@@ -2,6 +2,8 @@ package com.weave.scope.repository;
 
 import com.weave.changerequest.dto.ReviewItemsResponse;
 import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.common.ai.facade.AiAnalysisFacade;
+import com.weave.scope.analysis.ScopeAnalysisResultReader;
 import com.weave.scope.dto.ConfirmedJudgmentView;
 import com.weave.scope.dto.ScopeStatus;
 import com.weave.scope.entity.PmJudgment;
@@ -35,7 +37,7 @@ import static org.mockito.Mockito.when;
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({ScopeSummaryService.class, JudgmentService.class, ScopeFacade.class})
+@Import({ScopeSummaryService.class, JudgmentService.class, ScopeFacade.class, ScopeAnalysisResultReader.class})
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
 class ConfirmedJudgmentPersistenceTest {
 
@@ -57,6 +59,10 @@ class ConfirmedJudgmentPersistenceTest {
 
     @MockitoBean
     private ScopeAuditRecorder scopeAuditRecorder;
+
+    // G AI 분석 조회 (분석이 없는 것으로 둔다 → AI 값 null)
+    @MockitoBean
+    private AiAnalysisFacade aiAnalysisFacade;
 
     private final OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
 

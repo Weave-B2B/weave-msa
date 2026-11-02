@@ -1,9 +1,16 @@
 package com.weave.scope.service;
 
 import com.weave.changerequest.dto.ReviewItemsResponse;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.common.ai.dto.AiAnalysisView;
+import com.weave.common.ai.dto.LatestAnalysisView;
+import com.weave.common.ai.facade.AiAnalysisFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
+import com.weave.scope.analysis.ScopeAnalysisResultReader;
 import com.weave.scope.dto.ConfirmedJudgmentView;
 import com.weave.scope.dto.CreateJudgmentRequest;
 import com.weave.scope.dto.JudgmentHistoryResponse;
@@ -23,11 +30,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -67,6 +76,12 @@ class JudgmentServiceTest {
 
     @Mock
     private ScopeAuditRecorder scopeAuditRecorder;
+
+    @Mock
+    private AiAnalysisFacade aiAnalysisFacade;
+
+    @Spy
+    private ScopeAnalysisResultReader resultReader = new ScopeAnalysisResultReader();
 
     @InjectMocks
     private JudgmentService judgmentService;
@@ -370,6 +385,52 @@ class JudgmentServiceTest {
                         ScopeStatus.OUT_OF_SCOPE, "사유", null, latest.getJudgedAt()),
                 new ConfirmedJudgmentView(unjudged.requestItemId(), unjudged.stableItemKey(),
                         null, null, null, null, null));
+    }
+
+    @Test
+    @DisplayName("확정 판단 조회: 최근 완료 범위 분석에서 approved_change 항목의 변경합의서 참조를 넣는다")
+    void confirmedJudgmentsFillApprovedChangeRef() {
+        UUID reviewVersionId = UUID.randomUUID();
+        ReviewItemsResponse.Item approved = reviewItem();
+        ReviewItemsResponse.Item outOfScope = reviewItem();
+        when(changeRequestFacade.getReviewItems(reviewVersionId)).thenReturn(reviewItems(reviewVersionId, approved, outOfScope));
+        PmJudgment latest = judgment(approved.requestItemId(), ScopeStatus.IN_SCOPE, OffsetDateTime.now());
+        when(pmJudgmentRepository.findLatestByRequestItemIds(List.of(approved.requestItemId(), outOfScope.requestItemId())))
+                .thenReturn(List.of(latest));
+        String agreementId = UUID.randomUUID().toString();
+        ObjectNode result = new ObjectMapper().createObjectNode();
+        result.putObject("meta").put("schema_version", "0.3.0");
+        ObjectNode a1 = result.putArray("assessments").addObject();
+        a1.put("item_id", approved.requestItemId().toString());
+        a1.put("label", "approved_change");
+        a1.put("approved_change_ref", agreementId);
+        // approved_change가 아닌 항목의 참조는 넣지 않는다
+        ObjectNode a2 = ((ArrayNode) result.path("assessments")).addObject();
+        a2.put("item_id", outOfScope.requestItemId().toString());
+        a2.put("label", "out_of_scope");
+        a2.put("approved_change_ref", "잘못 들어온 값");
+        when(aiAnalysisFacade.getLatestAnalyses(List.of(reviewVersionId), "SCOPE")).thenReturn(Map.of(reviewVersionId,
+                new LatestAnalysisView(reviewVersionId, "QUEUED", new AiAnalysisView(UUID.randomUUID(), reviewVersionId,
+                        "SCOPE", "COMPLETED", null, result, null, false, ACTOR_ID, OffsetDateTime.now(), OffsetDateTime.now()))));
+
+        List<ConfirmedJudgmentView> views = judgmentService.getConfirmedJudgments(reviewVersionId);
+
+        assertThat(views).extracting(ConfirmedJudgmentView::approvedChangeRef).containsExactly(agreementId, null);
+        assertThat(views.get(0).pmJudgmentId()).isEqualTo(latest.getPmJudgmentId());
+    }
+
+    @Test
+    @DisplayName("확정 판단 조회: 완료된 범위 분석이 없으면 변경합의서 참조는 null")
+    void confirmedJudgmentsWithoutCompletedAnalysis() {
+        UUID reviewVersionId = UUID.randomUUID();
+        ReviewItemsResponse.Item item = reviewItem();
+        when(changeRequestFacade.getReviewItems(reviewVersionId)).thenReturn(reviewItems(reviewVersionId, item));
+        when(pmJudgmentRepository.findLatestByRequestItemIds(List.of(item.requestItemId()))).thenReturn(List.of());
+        when(aiAnalysisFacade.getLatestAnalyses(List.of(reviewVersionId), "SCOPE")).thenReturn(Map.of(
+                reviewVersionId, new LatestAnalysisView(reviewVersionId, "QUEUED", null)));
+
+        assertThat(judgmentService.getConfirmedJudgments(reviewVersionId))
+                .extracting(ConfirmedJudgmentView::approvedChangeRef).containsExactly((String) null);
     }
 
     @Test

@@ -1,5 +1,6 @@
 package com.weave.scope.dto;
 
+import com.weave.project.dto.ChunkView;
 import com.weave.scope.entity.enums.ConflictType;
 import com.weave.scope.entity.enums.EvidenceOrigin;
 
@@ -39,5 +40,24 @@ public record EvidenceDetailResponse(
             Integer startOffset,
             Integer endOffset
     ) {
+
+        /** A 청크 → 인용 위치. 청크를 찾지 못했으면 null */
+        public static Source from(ChunkView chunk) {
+            if (chunk == null) {
+                return null;
+            }
+            return new Source(
+                    chunk.documentChunkId(),
+                    chunk.documentId(),
+                    chunk.documentTitle(),
+                    chunk.documentType(),
+                    chunk.documentVersionId(),
+                    chunk.documentVersionNo(),
+                    chunk.pageNumber(),
+                    chunk.paragraphRef(),
+                    chunk.startOffset(),
+                    chunk.endOffset()
+            );
+        }
     }
 }
