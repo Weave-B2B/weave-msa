@@ -63,7 +63,11 @@ public class ReviewVersionFreezeService {
 
         review.freeze(OffsetDateTime.now(clock));
         return new ReviewContext(
-                reviewVersionId, projectId, review.getBaselineId(), review.getFrozenAt()
+                reviewVersionId, projectId, review.getBaselineId(), review.getFrozenAt(),
+                changeRequestId, review.getReviewVersionNo(),
+                !reviewVersionRepository.existsNewerFrozenVersion(
+                        changeRequestId, review.getReviewVersionNo()
+                )
         );
     }
 }

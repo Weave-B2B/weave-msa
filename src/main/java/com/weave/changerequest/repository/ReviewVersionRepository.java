@@ -54,4 +54,16 @@ public interface ReviewVersionRepository
             where v.changeRequest.changeRequestId = :changeRequestId
             """)
     int findMaxVersionNo(@Param("changeRequestId") UUID changeRequestId);
+
+    @Query("""
+            select (count(v) > 0)
+            from ReviewVersion v
+            where v.changeRequest.changeRequestId = :changeRequestId
+              and v.frozenAt is not null
+              and v.reviewVersionNo > :reviewVersionNo
+            """)
+    boolean existsNewerFrozenVersion(
+            @Param("changeRequestId") UUID changeRequestId,
+            @Param("reviewVersionNo") int reviewVersionNo
+    );
 }

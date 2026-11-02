@@ -94,7 +94,14 @@ public class ChangeRequestFacade {
                 review.getReviewVersionId(),
                 review.getProjectId(),
                 review.getBaselineId(),
-                review.getFrozenAt()
+                review.getFrozenAt(),
+                review.getChangeRequest().getChangeRequestId(),
+                review.getReviewVersionNo(),
+                review.getFrozenAt() != null
+                        && !reviewVersionRepository.existsNewerFrozenVersion(
+                                review.getChangeRequest().getChangeRequestId(),
+                                review.getReviewVersionNo()
+                        )
         );
     }
 
