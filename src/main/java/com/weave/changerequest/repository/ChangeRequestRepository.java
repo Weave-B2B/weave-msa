@@ -64,6 +64,24 @@ public interface ChangeRequestRepository
             @Param("closedStatuses") Collection<String> closedStatuses
     );
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select cr
+            from ChangeRequest cr
+            join cr.reviewVersion review
+            where cr.projectId = :projectId
+              and review.baselineId = :baselineId
+              and review.changeRequest = cr
+              and review.projectId = cr.projectId
+              and cr.progressStatus not in :closedStatuses
+            order by cr.changeRequestId
+            """)
+    List<ChangeRequest> findCurrentBaselineTargetsForUpdate(
+            @Param("projectId") UUID projectId,
+            @Param("baselineId") UUID baselineId,
+            @Param("closedStatuses") Collection<String> closedStatuses
+    );
+
     interface ProjectCount {
         UUID getProjectId();
         Long getOpenCount();
