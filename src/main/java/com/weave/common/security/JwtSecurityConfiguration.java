@@ -47,6 +47,9 @@ public class JwtSecurityConfiguration implements WebMvcConfigurer {
                         // 다른 파트 API는 아직 각 컨트롤러의 인증 계약(request attribute)을 사용한다.
                         // G 인증을 전역으로 강제하면 그 계약을 사용하는 기존 API가 SecurityFilterChain에서
                         // 먼저 403으로 차단되므로, G가 소유한 엔드포인트만 JWT를 요구한다.
+                        // 온보딩: 워크스페이스 생성, 내 초대 목록·수락
+                        .requestMatchers(HttpMethod.POST, "/api/v1/companies").authenticated()
+                        .requestMatchers("/api/v1/users/me/**").authenticated()
                         .requestMatchers("/api/v1/users/me", "/api/v1/companies/*/members", "/api/v1/companies/*/audit-events/**",
                                 "/api/v1/projects/*/members/**", "/api/v1/roles/*/permissions").authenticated()
                         .anyRequest().permitAll())

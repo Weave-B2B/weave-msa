@@ -18,6 +18,9 @@ public interface CompanyMemberRepository extends JpaRepository<CompanyMember, UU
 
     List<CompanyMember> findAllByCompany_CompanyId(UUID companyId);
 
+    /** 온보딩: 이메일로 온 초대 (상태로 거른다) */
+    List<CompanyMember> findAllByMemberEmailIgnoreCaseAndMemberStatusIgnoreCase(String memberEmail, String memberStatus);
+
     List<CompanyMember> findAllByCompany_CompanyIdAndMemberRoleIgnoreCase(UUID companyId, String memberRole);
 
     List<CompanyMember> findAllByCompany_CompanyIdAndMemberEmailIgnoreCase(UUID companyId, String memberEmail);

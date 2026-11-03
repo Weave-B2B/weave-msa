@@ -19,6 +19,7 @@ public enum CommonErrorCode implements ErrorCode {
     AUTH_ACCOUNT_LINK_REQUIRED(HttpStatus.CONFLICT, "COMMON_AUTH_ACCOUNT_LINK_REQUIRED", "동일한 이메일의 기존 계정이 있습니다. 기존 계정과 Google 계정 연결이 필요합니다.", false),
     AUTH_REFRESH_TOKEN_INVALID(HttpStatus.UNAUTHORIZED, "COMMON_AUTH_REFRESH_TOKEN_INVALID", "토큰이 만료되었거나 유효하지 않습니다. 다시 로그인해 주세요.", false),
     AUTH_USER_NOT_FOUND(HttpStatus.NOT_FOUND, "COMMON_AUTH_USER_NOT_FOUND", "로그인 사용자를 찾을 수 없습니다.", false),
+    INVITATION_NOT_FOUND(HttpStatus.NOT_FOUND, "COMMON_INVITATION_NOT_FOUND", "수락할 수 있는 초대를 찾을 수 없습니다.", false),
     COMPANY_NOT_FOUND(HttpStatus.NOT_FOUND, "COMMON_COMPANY_NOT_FOUND", "회사를 찾을 수 없습니다.", false),
     COMPANY_ACCESS_DENIED(HttpStatus.FORBIDDEN, "COMMON_COMPANY_ACCESS_DENIED", "해당 회사에 접근할 권한이 없습니다.", false),
     COMPANY_MEMBER_MANAGEMENT_FORBIDDEN(HttpStatus.FORBIDDEN, "COMMON_COMPANY_MEMBER_MANAGEMENT_FORBIDDEN", "회사 구성원을 관리할 권한이 없습니다.", false),
