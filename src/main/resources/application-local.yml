@@ -20,3 +20,8 @@ storage:
     secret-key: test
     # 시작할 때 버킷이 없으면 만든다 (LocalStack이 꺼져 있으면 경고 로그만 남김)
     auto-create-bucket: true
+
+# Local integration default; production workflow policy must be configured separately.
+weave:
+  changerequest:
+    initial-progress-status: ${CHANGE_REQUEST_INITIAL_PROGRESS_STATUS:RECEIVED}
