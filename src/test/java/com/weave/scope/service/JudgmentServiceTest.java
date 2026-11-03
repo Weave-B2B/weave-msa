@@ -201,6 +201,18 @@ class JudgmentServiceTest {
     }
 
     @Test
+    @DisplayName("제외된 요청 항목이면 409, 근거 조회·저장을 하지 않는다")
+    void createOnRetiredItemReturns409() {
+        when(scopeAccessChecker.requireEditableItem(ACTOR_ID, PROJECT_ID, REQUEST_ITEM_ID))
+                .thenThrow(new BusinessException(ScopeErrorCode.REQUEST_ITEM_RETIRED));
+
+        assertError(new CreateJudgmentRequest(ScopeStatus.IN_SCOPE, null, List.of(UUID.randomUUID())),
+                ScopeErrorCode.REQUEST_ITEM_RETIRED);
+        verify(itemEvidenceRepository, never()).findAllById(any());
+        verify(pmJudgmentRepository, never()).save(any());
+    }
+
+    @Test
     @DisplayName("권한이 없거나 항목이 없으면 확인 예외를 그대로 던지고 저장하지 않는다")
     void createWithoutAccessPropagatesError() {
         when(scopeAccessChecker.requireEditableItem(ACTOR_ID, PROJECT_ID, REQUEST_ITEM_ID))

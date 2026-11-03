@@ -138,6 +138,17 @@ class EvidenceServiceTest {
     }
 
     @Test
+    @DisplayName("제외된 요청 항목이면 409, A를 조회하지 않고 저장하지 않는다")
+    void createOnRetiredItemReturns409() {
+        when(scopeAccessChecker.requireEditableItem(ACTOR_ID, PROJECT_ID, REQUEST_ITEM_ID))
+                .thenThrow(new BusinessException(ScopeErrorCode.REQUEST_ITEM_RETIRED));
+
+        assertCreateError(new CreateEvidenceRequest(CHUNK_ID, "인용문", null), ScopeErrorCode.REQUEST_ITEM_RETIRED);
+        verify(projectFacade, never()).getChunks(any());
+        verify(itemEvidenceRepository, never()).save(any());
+    }
+
+    @Test
     @DisplayName("없는 청크면 404")
     void missingChunkReturns404() {
         when(projectFacade.getChunks(List.of(CHUNK_ID))).thenReturn(Map.of());
@@ -257,6 +268,23 @@ class EvidenceServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ScopeErrorCode.REVIEW_VERSION_FROZEN);
+        assertThat(evidence.getExcludedAt()).isNull();
+        verify(scopeAuditRecorder, never()).recordEvidenceExcluded(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("근거 제외: 제외된 요청 항목의 근거면 409, 제외·감사 기록을 하지 않는다")
+    void excludeOnRetiredItemReturns409() {
+        ItemEvidence evidence = storedEvidence();
+        when(itemEvidenceRepository.findById(evidence.getItemEvidenceId())).thenReturn(Optional.of(evidence));
+        when(scopeAccessChecker.requireEditableItemOfEvidence(PROJECT_ID, REQUEST_ITEM_ID))
+                .thenThrow(new BusinessException(ScopeErrorCode.REQUEST_ITEM_RETIRED));
+
+        assertThatThrownBy(() -> evidenceService.exclude(PROJECT_ID, evidence.getItemEvidenceId(), ACTOR_ID,
+                new ExcludeEvidenceRequest("사유")))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(ScopeErrorCode.REQUEST_ITEM_RETIRED);
         assertThat(evidence.getExcludedAt()).isNull();
         verify(scopeAuditRecorder, never()).recordEvidenceExcluded(any(), any(), any());
     }

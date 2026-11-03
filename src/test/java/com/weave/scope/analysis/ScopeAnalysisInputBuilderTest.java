@@ -46,7 +46,7 @@ class ScopeAnalysisInputBuilderTest {
         UUID second = UUID.randomUUID();
         ObjectNode input = build(List.of(
                 item(first, "function", SOURCE_1, 0, 5, "AI"),
-                item(second, "FUNCTION", SOURCE_2, 0, 5, "PM")));
+                item(second, "FUNCTION", SOURCE_2, 0, 5, "HUMAN")));
 
         assertThat(input.path("message_text").asText()).isEqualTo("카카오페이 추가\n\n엑셀 다운");
         JsonNode items = input.path("items");
@@ -61,6 +61,18 @@ class ScopeAnalysisInputBuilderTest {
         assertThat(items.get(1).path("item_type").asText()).isEqualTo("function");
         assertThat(items.get(1).path("source").asText()).isEqualTo("pm");
         assertThat(items.get(1).path("inferred").asBoolean()).isFalse();
+    }
+
+    @Test
+    @DisplayName("AI 입력: 항목 출처 HUMAN·PM은 source pm, AI는 ai")
+    void mapsItemOriginToSource() {
+        ObjectNode input = build(List.of(
+                item(UUID.randomUUID(), "function", SOURCE_1, 0, 5, "HUMAN"),
+                item(UUID.randomUUID(), "function", SOURCE_1, 0, 5, "PM"),
+                item(UUID.randomUUID(), "function", SOURCE_1, 0, 5, "AI")));
+
+        JsonNode items = input.path("items");
+        assertThat(items).extracting(item -> item.path("source").asText()).containsExactly("pm", "pm", "ai");
     }
 
     @Test
