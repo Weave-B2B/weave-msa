@@ -87,6 +87,28 @@ class JwtCurrentMemberProviderTest {
         assertFalse(provider.resolve(requestFor(UUID.randomUUID())).isPresent());
     }
 
+    @Test
+    void mapsGovernanceRolesToTheCompanyRolesUsedByBusinessParts() {
+        assertEquals(CompanyRole.ADMIN, resolveRole("OWNER"));
+        assertEquals(CompanyRole.ADMIN, resolveRole("COMPANY_ADMIN"));
+        assertEquals(CompanyRole.ADMIN, resolveRole("ADMIN"));
+        assertEquals(CompanyRole.PM, resolveRole("PM"));
+        assertEquals(CompanyRole.MEMBER, resolveRole("APPROVER"));
+        assertEquals(CompanyRole.MEMBER, resolveRole("MEMBER"));
+    }
+
+    private CompanyRole resolveRole(String memberRole) {
+        UUID userId = UUID.randomUUID();
+        UUID companyId = UUID.randomUUID();
+        authenticate(userId);
+        CompanyMember member = mock(CompanyMember.class);
+        when(member.getCompanyMemberId()).thenReturn(UUID.randomUUID());
+        when(member.getMemberRole()).thenReturn(memberRole);
+        when(companyMemberRepository.findAllByCompany_CompanyIdAndUser_UserIdAndMemberStatusIgnoreCase(
+                companyId, userId, "ACTIVE")).thenReturn(List.of(member));
+        return provider.resolve(requestFor(companyId)).orElseThrow().memberRole();
+    }
+
     private MockHttpServletRequest requestFor(UUID companyId) {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.addHeader(JwtCurrentMemberProvider.COMPANY_ID_HEADER, companyId.toString());

@@ -25,9 +25,9 @@ spring:
 app:
   security:
     google:
-      client-id: ${GOOGLE_CLIENT_ID:}
+      client-id: ${GOOGLE_CLIENT_ID:624934380162-19tr|1r79vdhahg753dgn3muhhm3mjo1.apps.googleusercontent.com}
     jwt:
-      secret-base64: ${APP_JWT_SECRET_BASE64:}
+      secret-base64: ${APP_JWT_SECRET_BASE64:0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ123456}
       access-token-ttl-seconds: ${APP_ACCESS_TOKEN_TTL_SECONDS:3600}
       refresh-token-ttl-seconds: ${APP_REFRESH_TOKEN_TTL_SECONDS:1209600}
     refresh-cookie:

@@ -67,6 +67,30 @@ public class CompanyMember {
         return member;
     }
 
+    /** 워크스페이스를 만든 사람 — OWNER, 승인 권한 있음, 바로 ACTIVE */
+    public static CompanyMember newOwner(Company company, AppUser user, String memberName, String memberEmail) {
+        CompanyMember member = new CompanyMember();
+        member.company = company;
+        member.user = user;
+        member.memberName = memberName;
+        member.memberEmail = memberEmail;
+        member.memberRole = "OWNER";
+        member.memberStatus = "ACTIVE";
+        member.canApprove = true;
+        member.createdAt = OffsetDateTime.now(ZoneOffset.UTC);
+        return member;
+    }
+
+    public boolean isInvited() {
+        return "INVITED".equalsIgnoreCase(memberStatus);
+    }
+
+    /** 초대 수락 — 사용자와 연결하고 ACTIVE로 바꾼다. 역할·승인 권한은 초대 때 값을 그대로 쓴다 */
+    public void acceptInvitation(AppUser user) {
+        linkUser(user);
+        this.memberStatus = "ACTIVE";
+    }
+
     public void updateMembership(String memberRole, Boolean canApprove, String memberStatus) {
         if (memberRole != null && !memberRole.isBlank()) {
             this.memberRole = memberRole.trim();
