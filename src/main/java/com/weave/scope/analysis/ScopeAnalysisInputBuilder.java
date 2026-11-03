@@ -86,7 +86,7 @@ public class ScopeAnalysisInputBuilder {
             node.put("intent", function ? "change_request" : "constraint");
             node.put("text", item.content());
             boolean located = putSpan(node.putArray("spans"), item, sourceOffsets, messageText);
-            node.put("source", "PM".equalsIgnoreCase(item.itemOrigin()) ? "pm" : "ai");
+            node.put("source", isPmOrigin(item.itemOrigin()) ? "pm" : "ai");
             node.putArray("feature_candidates");
             node.put("inferred", !located);
             node.putNull("gold_origin");
@@ -125,5 +125,10 @@ public class ScopeAnalysisInputBuilder {
         span.put("end", end);
         span.put("text", messageText.substring(start, end));
         return true;
+    }
+
+    // B는 사람이 만든 항목을 HUMAN으로 저장한다. PM은 이전 값이라 같이 받는다
+    private boolean isPmOrigin(String itemOrigin) {
+        return "HUMAN".equalsIgnoreCase(itemOrigin) || "PM".equalsIgnoreCase(itemOrigin);
     }
 }

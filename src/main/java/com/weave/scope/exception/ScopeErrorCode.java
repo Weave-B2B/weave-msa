@@ -33,8 +33,9 @@ public enum ScopeErrorCode implements ErrorCode {
     REVIEW_NOT_STARTED(HttpStatus.CONFLICT, "SCOPE_REVIEW_NOT_STARTED", "검토를 시작하지 않은 변경 요청은 분석할 수 없습니다.", false),
     NO_FUNCTION_ITEMS(HttpStatus.CONFLICT, "SCOPE_NO_FUNCTION_ITEMS", "분석할 기능 항목이 없습니다.", false),
 
-    // 검토 버전 (B파트)
-    REVIEW_VERSION_FROZEN(HttpStatus.CONFLICT, "SCOPE_REVIEW_VERSION_FROZEN", "동결된 검토 버전은 수정할 수 없습니다.", false);
+    // 검토 버전·요청 항목 (B파트)
+    REVIEW_VERSION_FROZEN(HttpStatus.CONFLICT, "SCOPE_REVIEW_VERSION_FROZEN", "동결된 검토 버전은 수정할 수 없습니다.", false),
+    REQUEST_ITEM_RETIRED(HttpStatus.CONFLICT, "SCOPE_REQUEST_ITEM_RETIRED", "제외된 요청 항목은 판단이나 근거를 바꿀 수 없습니다.", false);
 
     private final HttpStatus status;
     private final String code;

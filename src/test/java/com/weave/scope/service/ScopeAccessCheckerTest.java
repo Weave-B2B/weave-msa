@@ -150,6 +150,35 @@ class ScopeAccessCheckerTest {
     }
 
     @Test
+    @DisplayName("변경용 확인에서 제외된 요청 항목이면 409")
+    void requireEditableItemOnRetiredReturns409() {
+        when(changeRequestFacade.getRequestItemContext(REQUEST_ITEM_ID)).thenReturn(retiredContext(null));
+
+        assertErrorCode(() -> scopeAccessChecker.requireEditableItem(ACTOR_ID, PROJECT_ID, REQUEST_ITEM_ID),
+                ScopeErrorCode.REQUEST_ITEM_RETIRED);
+    }
+
+    @Test
+    @DisplayName("변경용 확인에서 동결된 검토 버전의 제외 항목이면 동결 409가 먼저 나간다")
+    void requireEditableItemOnFrozenAndRetiredReturnsFrozen() {
+        when(changeRequestFacade.getRequestItemContext(REQUEST_ITEM_ID))
+                .thenReturn(retiredContext(OffsetDateTime.now(ZoneOffset.UTC)));
+
+        assertErrorCode(() -> scopeAccessChecker.requireEditableItem(ACTOR_ID, PROJECT_ID, REQUEST_ITEM_ID),
+                ScopeErrorCode.REVIEW_VERSION_FROZEN);
+    }
+
+    @Test
+    @DisplayName("조회용 확인은 제외된 요청 항목도 통과한다")
+    void requireItemAllowsRetired() {
+        RequestItemContext retired = retiredContext(null);
+        when(changeRequestFacade.getRequestItemContext(REQUEST_ITEM_ID)).thenReturn(retired);
+
+        assertThat(scopeAccessChecker.requireItem(ACTOR_ID, PROJECT_ID, REQUEST_ITEM_ID)).isEqualTo(retired);
+        assertThat(scopeAccessChecker.requireItemOfEvidence(PROJECT_ID, REQUEST_ITEM_ID)).isEqualTo(retired);
+    }
+
+    @Test
     @DisplayName("근거 기준 조회용: 근거의 항목이 경로 프로젝트 소속이면 B 항목 정보를 돌려준다 (동결도 통과)")
     void requireItemOfEvidenceReturnsContext() {
         RequestItemContext frozen = context(PROJECT_ID, OffsetDateTime.now(ZoneOffset.UTC));
@@ -181,6 +210,15 @@ class ScopeAccessCheckerTest {
     }
 
     @Test
+    @DisplayName("근거 기준 변경용: 제외된 요청 항목의 근거면 409")
+    void requireEditableItemOfEvidenceOnRetiredReturns409() {
+        when(changeRequestFacade.getRequestItemContext(REQUEST_ITEM_ID)).thenReturn(retiredContext(null));
+
+        assertErrorCode(() -> scopeAccessChecker.requireEditableItemOfEvidence(PROJECT_ID, REQUEST_ITEM_ID),
+                ScopeErrorCode.REQUEST_ITEM_RETIRED);
+    }
+
+    @Test
     @DisplayName("권한 확인만: G 예외를 그대로 던진다")
     void requireProjectAccessPropagatesG() {
         doThrow(new BusinessException(GlobalErrorCode.UNAUTHORIZED))
@@ -193,6 +231,11 @@ class ScopeAccessCheckerTest {
     private RequestItemContext context(UUID projectId, OffsetDateTime frozenAt) {
         return new RequestItemContext(REQUEST_ITEM_ID, UUID.randomUUID(), projectId, UUID.randomUUID(),
                 UUID.randomUUID(), frozenAt);
+    }
+
+    private RequestItemContext retiredContext(OffsetDateTime frozenAt) {
+        return new RequestItemContext(REQUEST_ITEM_ID, UUID.randomUUID(), PROJECT_ID, UUID.randomUUID(),
+                UUID.randomUUID(), frozenAt, UUID.randomUUID(), OffsetDateTime.now(ZoneOffset.UTC));
     }
 
     private void assertErrorCode(ThrowingCallable call, Object expectedCode) {

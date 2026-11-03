@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 import java.util.UUID;
 
 /**
- * C파트 API 공통 확인: G 프로젝트 접근 권한 → B 요청 항목 소속 → 검토 버전 동결
+ * C파트 API 공통 확인: G 프로젝트 접근 권한 → B 요청 항목 소속 → 검토 버전 동결 → 요청 항목 제외
  *
  * 권한을 먼저 확인한다 (권한 없는 사람에게 항목·근거가 있는지 알려 주지 않기 위해).
  * 다른 프로젝트의 항목·근거는 존재를 숨기기 위해 없는 것과 같은 404로 응답한다.
@@ -50,9 +50,9 @@ public class ScopeAccessChecker {
                 new BusinessException(GlobalErrorCode.NOT_FOUND, "요청 항목을 찾을 수 없습니다."));
     }
 
-    /** 요청 항목 기준 변경용: 조회용 확인 + 검토 버전이 동결되지 않았는지 */
+    /** 요청 항목 기준 변경용: 조회용 확인 + 검토 버전이 동결되지 않았는지 + 항목이 제외되지 않았는지 */
     public RequestItemContext requireEditableItem(UUID actorMemberId, UUID projectId, UUID requestItemId) {
-        return requireNotFrozen(requireItem(actorMemberId, projectId, requestItemId));
+        return requireEditable(requireItem(actorMemberId, projectId, requestItemId));
     }
 
     /**
@@ -63,9 +63,9 @@ public class ScopeAccessChecker {
         return itemInProject(projectId, requestItemId, new BusinessException(ScopeErrorCode.EVIDENCE_NOT_FOUND));
     }
 
-    /** 근거 기준 변경용: 근거 기준 조회용 확인 + 검토 버전이 동결되지 않았는지 */
+    /** 근거 기준 변경용: 근거 기준 조회용 확인 + 검토 버전이 동결되지 않았는지 + 항목이 제외되지 않았는지 */
     public RequestItemContext requireEditableItemOfEvidence(UUID projectId, UUID requestItemId) {
-        return requireNotFrozen(requireItemOfEvidence(projectId, requestItemId));
+        return requireEditable(requireItemOfEvidence(projectId, requestItemId));
     }
 
     // 없는 항목 404, 데이터 불일치 409는 B가 던진다
@@ -77,9 +77,13 @@ public class ScopeAccessChecker {
         return context;
     }
 
-    private RequestItemContext requireNotFrozen(RequestItemContext context) {
+    // 동결과 제외가 겹치면 동결 오류가 먼저 나간다
+    private RequestItemContext requireEditable(RequestItemContext context) {
         if (context.frozen()) {
             throw new BusinessException(ScopeErrorCode.REVIEW_VERSION_FROZEN);
+        }
+        if (context.retired()) {
+            throw new BusinessException(ScopeErrorCode.REQUEST_ITEM_RETIRED);
         }
         return context;
     }
