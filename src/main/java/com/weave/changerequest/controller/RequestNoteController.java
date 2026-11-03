@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.UUID;
 
 /**
- * G의 회사·프로젝트 접근 권한 검증 완료 전에는 외부에 제공하지 않는다.
+ * 서비스에서 G의 조회/편집 권한과 감사 기록을 처리한다.
  */
 @RestController
 @RequestMapping(
@@ -74,6 +74,7 @@ public class RequestNoteController {
                 requestNoteService.getList(
                         projectId,
                         changeRequestId,
+                        actorMemberId,
                         page,
                         size
                 )

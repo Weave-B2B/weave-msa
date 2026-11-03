@@ -7,6 +7,8 @@ import com.weave.changerequest.entity.ChangeRequest;
 import com.weave.changerequest.entity.RequestNote;
 import com.weave.changerequest.repository.ChangeRequestRepository;
 import com.weave.changerequest.repository.RequestNoteRepository;
+import com.weave.common.facade.CommonFacade;
+import com.weave.common.dto.ChangeRequestAction;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import jakarta.validation.Validator;
@@ -24,12 +26,16 @@ import java.util.UUID;
  * CR-06: 메모 추가
  * CR-07: 메모 목록 조회
  *
- * G의 회사·프로젝트 접근 권한과 감사 기록은 추후 연동한다.
+ * G의 프로젝트 권한·감사 기록을 함께 처리한다.
  */
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class RequestNoteService {
+
+    private final ChangeRequestAuditService audit;
+
+    private final CommonFacade commonFacade;
 
     private final ChangeRequestRepository changeRequestRepository;
     private final RequestNoteRepository requestNoteRepository;
@@ -59,6 +65,11 @@ public class RequestNoteService {
             );
         }
 
+        if (projectId == null || changeRequestId == null) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
+        }
+        commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.UPDATE);
+
         ChangeRequest changeRequest = findRequest(
                 projectId,
                 changeRequestId
@@ -73,9 +84,27 @@ public class RequestNoteService {
 
         RequestNote savedNote = requestNoteRepository.save(note);
 
+        var after = audit.snapshot(toResponse(savedNote));
+        after.put("changeRequestId", changeRequestId);
+        audit.record(projectId, actorMemberId, "REQUEST_NOTE", savedNote.getRequestNoteId(),
+                "CREATE", java.util.Map.of(), after, null, savedNote.getNoteCreatedAt());
         return toResponse(savedNote);
     }
 
+    public RequestNoteListResponse getList(
+            UUID projectId, UUID changeRequestId, UUID actorMemberId, int page, int size
+    ) {
+        if (actorMemberId == null) {
+            throw new BusinessException(GlobalErrorCode.UNAUTHORIZED);
+        }
+        if (projectId == null || changeRequestId == null) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
+        }
+        commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.READ);
+        return getList(projectId, changeRequestId, page, size);
+    }
+
+    /** B 내부 조회용. HTTP 경로는 요청자 인자가 있는 메서드를 사용한다. */
     public RequestNoteListResponse getList(
             UUID projectId,
             UUID changeRequestId,

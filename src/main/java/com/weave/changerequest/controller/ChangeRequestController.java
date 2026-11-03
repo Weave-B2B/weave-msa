@@ -16,7 +16,7 @@ import java.util.UUID;
 /**
  * CR-01: 변경 요청 등록.
  *
- * A/G 연동 및 프로젝트 권한 검증 완료 전에는 외부에 제공하지 않는다.
+ * JWT 요청자는 B 인증 인터셉터에서 결정하고, 업무 권한은 서비스에서 검사한다.
  */
 @RestController
 @RequestMapping("/api/v1")
@@ -27,7 +27,7 @@ public class ChangeRequestController {
 
     public ChangeRequestController(
             ChangeRequestService changeRequestService,
-            @Value("${weave.changerequest.initial-progress-status:}")
+            @Value("${weave.changerequest.initial-progress-status:RECEIVED}")
             String initialProgressStatus
     ) {
         this.changeRequestService = changeRequestService;

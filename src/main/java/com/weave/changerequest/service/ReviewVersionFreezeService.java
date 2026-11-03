@@ -4,6 +4,8 @@ import com.weave.changerequest.dto.ReviewContext;
 import com.weave.changerequest.exception.ChangeRequestErrorCode;
 import com.weave.changerequest.repository.ChangeRequestRepository;
 import com.weave.changerequest.repository.ReviewVersionRepository;
+import com.weave.common.facade.CommonFacade;
+import com.weave.common.dto.ChangeRequestAction;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import jakarta.persistence.EntityManager;
@@ -28,11 +30,13 @@ public class ReviewVersionFreezeService {
     private final ReviewVersionRepository reviewVersionRepository;
     private final EntityManager entityManager;
     private final Clock clock;
+    private final CommonFacade commonFacade;
+    private final ChangeRequestAuditService audit;
 
     /** 기존 호출 호환용. 신규 승인 흐름은 개정 번호를 받는 호출을 사용한다. */
     @Transactional
     public ReviewContext freeze(UUID projectId, UUID changeRequestId, UUID reviewVersionId) {
-        return freezeInternal(projectId, changeRequestId, reviewVersionId, null, null);
+        return freezeInternal(projectId, changeRequestId, reviewVersionId, null, null, null);
     }
 
     @Transactional
@@ -41,7 +45,7 @@ public class ReviewVersionFreezeService {
         if (expectedItemRevision < 0) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
         }
-        return freezeInternal(projectId, changeRequestId, reviewVersionId, expectedItemRevision, null);
+        return freezeInternal(projectId, changeRequestId, reviewVersionId, expectedItemRevision, null, null);
     }
 
     @Transactional
@@ -51,15 +55,33 @@ public class ReviewVersionFreezeService {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
         }
         return freezeInternal(projectId, changeRequestId, reviewVersionId,
-                expectedItemRevision, expectedQuestionRevision);
+                expectedItemRevision, expectedQuestionRevision, null);
+    }
+
+    /** 요청자가 있는 신규 호출: G 편집 권한과 B 동결 감사 기록을 함께 수행한다. */
+    @Transactional
+    public ReviewContext freeze(UUID projectId, UUID changeRequestId, UUID reviewVersionId,
+                                long expectedItemRevision, long expectedQuestionRevision, UUID actorMemberId) {
+        if (actorMemberId == null) {
+            throw new BusinessException(GlobalErrorCode.UNAUTHORIZED);
+        }
+        if (expectedItemRevision < 0 || expectedQuestionRevision < 0) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
+        }
+        return freezeInternal(projectId, changeRequestId, reviewVersionId,
+                expectedItemRevision, expectedQuestionRevision, actorMemberId);
     }
 
     private ReviewContext freezeInternal(
             UUID projectId, UUID changeRequestId, UUID reviewVersionId,
-            Long expectedItemRevision, Long expectedQuestionRevision
+            Long expectedItemRevision, Long expectedQuestionRevision, UUID actorMemberId
     ) {
         if (projectId == null || changeRequestId == null || reviewVersionId == null) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
+        }
+
+        if (actorMemberId != null) {
+            commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.UPDATE);
         }
 
         // CR-09와 같은 잠금 순서: CR 행 → 검토 버전 행.
@@ -90,7 +112,19 @@ public class ReviewVersionFreezeService {
                     "초안 검토 버전만 동결할 수 있습니다.");
         }
 
+        boolean newlyFrozen = review.getFrozenAt() == null;
+        var before = new java.util.LinkedHashMap<String, Object>();
+        before.put("reviewStatus", review.getReviewStatus());
+        before.put("frozenAt", review.getFrozenAt());
         review.freeze(OffsetDateTime.now(clock));
+        if (actorMemberId != null && newlyFrozen) {
+            var after = audit.snapshot(java.util.Map.of(
+                    "reviewStatus", review.getReviewStatus(), "frozenAt", review.getFrozenAt(),
+                    "itemRevision", review.getItemRevision(), "questionRevision", review.getQuestionRevision()
+            ));
+            audit.record(projectId, actorMemberId, "REVIEW_VERSION", reviewVersionId,
+                    "STATUS_CHANGE", before, after, null, review.getFrozenAt());
+        }
         return new ReviewContext(
                 reviewVersionId, projectId, review.getBaselineId(), review.getFrozenAt(),
                 changeRequestId, review.getReviewVersionNo(),

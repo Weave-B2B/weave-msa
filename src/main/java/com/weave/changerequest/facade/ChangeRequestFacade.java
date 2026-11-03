@@ -16,6 +16,7 @@ import com.weave.changerequest.repository.ReviewVersionRepository;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -44,7 +45,8 @@ public class ChangeRequestFacade {
     private final RequestItemRepository requestItemRepository;
     private final ChangeRequestRepository changeRequestRepository;
     private final QuestionAnswerRepository questionAnswerRepository;
-    private final ReviewVersionFreezeService reviewVersionFreezeService;
+    // 동결 기능은 호출 시 조회하여 A·B·G 생성자 순환 참조를 끊는다.
+    private final ObjectProvider<ReviewVersionFreezeService> reviewVersionFreezeServiceProvider;
 
     public Map<UUID, ChangeRequestCount> countChangeRequests(
             Collection<UUID> projectIds
@@ -84,7 +86,7 @@ public class ChangeRequestFacade {
             UUID changeRequestId,
             UUID reviewVersionId
     ) {
-        return reviewVersionFreezeService.freeze(projectId, changeRequestId, reviewVersionId);
+        return reviewVersionFreezeServiceProvider.getObject().freeze(projectId, changeRequestId, reviewVersionId);
     }
 
     /** D가 확인한 항목 개정 번호와 일치할 때만 동결한다. */
@@ -92,21 +94,31 @@ public class ChangeRequestFacade {
     public ReviewContext freezeReviewVersion(
             UUID projectId, UUID changeRequestId, UUID reviewVersionId, long expectedItemRevision
     ) {
-        return reviewVersionFreezeService.freeze(
+        return reviewVersionFreezeServiceProvider.getObject().freeze(
                 projectId, changeRequestId, reviewVersionId, expectedItemRevision
         );
     }
 
-    /** D의 신규 승인 흐름: 확인한 항목·질문 개정 번호가 모두 같을 때만 동결한다. */
+    /** 기존 호출 호환: 항목·질문 개정 번호 검사. 권한·감사 기록은 호출 측에서 처리한다. */
     @Transactional
     public ReviewContext freezeReviewVersion(
             UUID projectId, UUID changeRequestId, UUID reviewVersionId,
             long expectedItemRevision, long expectedQuestionRevision
     ) {
-        return reviewVersionFreezeService.freeze(
+        return reviewVersionFreezeServiceProvider.getObject().freeze(
                 projectId, changeRequestId, reviewVersionId,
                 expectedItemRevision, expectedQuestionRevision
         );
+    }
+
+    /** 신규 D 연결은 요청자까지 전달해 G 권한 검사·감사 기록을 함께 처리한다. */
+    @Transactional
+    public ReviewContext freezeReviewVersion(
+            UUID projectId, UUID changeRequestId, UUID reviewVersionId,
+            long expectedItemRevision, long expectedQuestionRevision, UUID actorMemberId
+    ) {
+        return reviewVersionFreezeServiceProvider.getObject().freeze(projectId, changeRequestId, reviewVersionId,
+                expectedItemRevision, expectedQuestionRevision, actorMemberId);
     }
 
     public ReviewContext getReviewContext(UUID reviewVersionId) {

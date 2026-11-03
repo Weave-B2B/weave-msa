@@ -12,6 +12,7 @@ import com.weave.changerequest.repository.QuestionAnswerRepository;
 import com.weave.changerequest.repository.RequestSourceRepository;
 import com.weave.changerequest.repository.ReviewVersionRepository;
 import com.weave.common.facade.CommonFacade;
+import com.weave.common.dto.ChangeRequestAction;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import jakarta.persistence.EntityManager;
@@ -30,6 +31,8 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class RequestItemService {
+
+    private final ChangeRequestAuditService audit;
     private final ChangeRequestRepository changeRequestRepository;
     private final ReviewVersionRepository reviewVersionRepository;
     private final RequestItemRepository requestItemRepository;
@@ -56,7 +59,7 @@ public class RequestItemService {
         if (!violations.isEmpty()) {
             throw invalid(violations.iterator().next().getMessage());
         }
-        commonFacade.assertProjectAccess(actorMemberId, projectId);
+        commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.UPDATE);
 
         // CR-09·동결과 동일한 잠금 순서를 사용한다.
         var cr = changeRequestRepository.findForReviewCreation(projectId, changeRequestId)
@@ -131,13 +134,19 @@ public class RequestItemService {
         }
 
         var retired = active.stream().filter(i -> !unchangedIds.contains(i.getRequestItemId())).toList();
-        if (!retired.isEmpty() || !newItems.isEmpty()) {
+        boolean changed = !retired.isEmpty() || !newItems.isEmpty();
+        var before = new LinkedHashMap<String, Object>();
+        if (changed) {
+            before.put("itemRevision", review.getItemRevision());
+            before.put("questionRevision", review.getQuestionRevision());
+            before.put("items", audit.itemState(active));
             var retiredIds = retired.stream().map(RequestItem::getRequestItemId).collect(Collectors.toSet());
             var linkedQuestions = retiredIds.isEmpty() ? List.<QuestionAnswer>of()
                     : questionAnswerRepository.findAllForReview(reviewVersionId).stream()
                             .filter(q -> q.getRequestItem() != null
                                     && retiredIds.contains(q.getRequestItem().getRequestItemId()))
                             .toList();
+            before.put("linkedQuestions", audit.questionState(linkedQuestions));
             linkedQuestions.forEach(q -> q.retire(now, actorMemberId, "연결 항목 변경: " + request.reason()));
             if (!linkedQuestions.isEmpty()) {
                 review.advanceQuestionRevision();
@@ -150,7 +159,16 @@ public class RequestItemService {
             cr.markNeedsReanalysis();
             entityManager.flush();
         }
-        return reviewQueryService.getDetail(projectId, changeRequestId, reviewVersionId);
+        var result = reviewQueryService.getDetail(projectId, changeRequestId, reviewVersionId);
+        if (changed) {
+            var after = audit.snapshot(Map.of(
+                    "itemRevision", result.itemRevision(), "questionRevision", result.questionRevision(),
+                    "items", result.items(), "questions", result.questions(), "changedPart", "ITEMS"
+            ));
+            audit.record(projectId, actorMemberId, "REVIEW_VERSION", reviewVersionId,
+                    "UPDATE", before, after, request.reason(), now);
+        }
+        return result;
     }
 
     private boolean unchanged(RequestItem old, SaveRequestItemsRequest.Item input) {

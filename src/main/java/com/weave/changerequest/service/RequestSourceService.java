@@ -8,6 +8,8 @@ import com.weave.changerequest.repository.ChangeRequestRepository;
 import com.weave.changerequest.repository.RequestAttachmentRepository;
 import com.weave.changerequest.repository.RequestSourceRepository;
 import com.weave.project.facade.ProjectFacade;
+import com.weave.common.facade.CommonFacade;
+import com.weave.common.dto.ChangeRequestAction;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import jakarta.validation.Validator;
@@ -29,13 +31,16 @@ import java.util.UUID;
  * CR-08: 추가 원문·자료 등록.
  *
  * 추후 연동:
- * - G: 접근 권한·감사 기록
  * - C/D: 추가 자료 등록에 따른 재분석 필요 처리
  */
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class RequestSourceService {
+
+    private final ChangeRequestAuditService audit;
+
+    private final CommonFacade commonFacade;
 
     private final ChangeRequestRepository changeRequestRepository;
     private final RequestSourceRepository requestSourceRepository;
@@ -78,6 +83,8 @@ public class RequestSourceService {
             );
         }
 
+        commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.UPDATE);
+
         var changeRequest = changeRequestRepository.findById(changeRequestId)
                 .filter(entity -> projectId.equals(entity.getProjectId()))
                 .orElseThrow(() ->
@@ -110,6 +117,12 @@ public class RequestSourceService {
 
             requestAttachmentRepository.saveAll(attachments);
         }
+
+        var after = audit.snapshot(request);
+        after.put("changeRequestId", changeRequestId);
+        after.put("requestSourceId", savedSource.getRequestSourceId());
+        audit.record(projectId, actorMemberId, "REQUEST_SOURCE", savedSource.getRequestSourceId(),
+                "CREATE", java.util.Map.of(), after, null, createdAt);
 
         return new AddRequestSourceResponse(
                 changeRequestId,

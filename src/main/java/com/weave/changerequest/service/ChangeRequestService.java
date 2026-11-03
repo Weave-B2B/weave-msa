@@ -9,6 +9,8 @@ import com.weave.changerequest.repository.ChangeRequestRepository;
 import com.weave.changerequest.repository.RequestAttachmentRepository;
 import com.weave.changerequest.repository.RequestSourceRepository;
 import com.weave.project.facade.ProjectFacade;
+import com.weave.common.facade.CommonFacade;
+import com.weave.common.dto.ChangeRequestAction;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import jakarta.validation.Validator;
@@ -31,6 +33,10 @@ import java.util.UUID;
 @Transactional(readOnly = true)
 public class ChangeRequestService {
 
+    private final ChangeRequestAuditService audit;
+
+    private final CommonFacade commonFacade;
+
     private final ChangeRequestRepository changeRequestRepository;
     private final RequestSourceRepository requestSourceRepository;
     private final RequestAttachmentRepository requestAttachmentRepository;
@@ -39,7 +45,7 @@ public class ChangeRequestService {
 
     /**
      * CR-01: 프로젝트·첨부 검증 후 변경 요청과 원문을 함께 저장한다.
-     * 요청자는 서버에서 전달하며, G의 등록 권한·담당자 검증·감사 기록은 추후 연결한다.
+     * 요청자는 서버에서 전달하며, G의 등록/배정 권한·담당자 검증·감사 기록을 함께 처리한다.
      */
     @Transactional
     public CreateChangeRequestResponse create(
@@ -63,6 +69,11 @@ public class ChangeRequestService {
         }
 
         projectFacade.requireProject(projectId);
+        commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.CREATE);
+        if (request.assigneeMemberId() != null) {
+            commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.ASSIGN);
+            commonFacade.validateAssignee(projectId, request.assigneeMemberId());
+        }
         projectFacade.validateRequestAttachments(projectId, fileObjectIds);
 
         OffsetDateTime createdAt = OffsetDateTime.now(ZoneOffset.UTC);
@@ -104,6 +115,12 @@ public class ChangeRequestService {
         if (!attachments.isEmpty()) {
             requestAttachmentRepository.saveAll(attachments);
         }
+
+        var after = audit.basicState(savedRequest);
+        after.put("requestSourceId", savedSource.getRequestSourceId());
+        after.put("fileObjectIds", fileObjectIds);
+        audit.record(projectId, actorMemberId, "CHANGE_REQUEST", savedRequest.getChangeRequestId(),
+                "CREATE", java.util.Map.of(), after, null, createdAt);
 
         return new CreateChangeRequestResponse(
                 savedRequest.getChangeRequestId(),

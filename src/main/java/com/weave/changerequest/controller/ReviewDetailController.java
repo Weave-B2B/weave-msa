@@ -13,7 +13,7 @@ import java.util.UUID;
 /**
  * CR-10: 검토 상세 조회.
  *
- * G의 회사·프로젝트 접근 권한 검증 완료 전에는 외부에 제공하지 않는다.
+ * 서비스에서 G의 프로젝트 조회 권한을 확인한다.
  */
 @RestController
 @RequestMapping(
@@ -46,7 +46,8 @@ public class ReviewDetailController {
                 reviewQueryService.getDetail(
                         projectId,
                         changeRequestId,
-                        reviewVersionId
+                        reviewVersionId,
+                        actorMemberId
                 )
         );
     }
