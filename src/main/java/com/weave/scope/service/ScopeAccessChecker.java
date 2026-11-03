@@ -1,5 +1,6 @@
 package com.weave.scope.service;
 
+import com.weave.changerequest.dto.CurrentReviewItems;
 import com.weave.changerequest.dto.RequestItemContext;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.facade.CommonFacade;
@@ -27,6 +28,19 @@ public class ScopeAccessChecker {
     /** 없는 구성원 401, 비활성·프로젝트 구성원 아님 403 (G) */
     public void requireProjectAccess(UUID actorMemberId, UUID projectId) {
         commonFacade.assertProjectAccess(actorMemberId, projectId);
+    }
+
+    /**
+     * CR 기준 조회용: 권한 + CR이 경로 프로젝트 소속인지. CR의 현재 검토 버전·항목 목록을 돌려준다
+     * 없는 CR은 B가 404, 다른 프로젝트의 CR은 존재를 숨기기 위해 없는 CR과 같은 404 (B와 같은 message)
+     */
+    public CurrentReviewItems requireChangeRequest(UUID actorMemberId, UUID projectId, UUID changeRequestId) {
+        requireProjectAccess(actorMemberId, projectId);
+        CurrentReviewItems current = changeRequestFacade.getCurrentReviewItems(changeRequestId);
+        if (!projectId.equals(current.projectId())) {
+            throw new BusinessException(GlobalErrorCode.NOT_FOUND, "변경 요청을 찾을 수 없습니다.");
+        }
+        return current;
     }
 
     /** 요청 항목 기준 조회용: 권한 + 항목이 경로 프로젝트 소속인지 */

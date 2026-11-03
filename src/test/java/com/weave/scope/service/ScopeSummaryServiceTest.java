@@ -1,9 +1,15 @@
 package com.weave.scope.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.weave.changerequest.dto.CurrentReviewItems;
-import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.common.ai.dto.AiAnalysisView;
+import com.weave.common.ai.dto.LatestAnalysisView;
+import com.weave.common.ai.facade.AiAnalysisFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
+import com.weave.scope.analysis.ScopeAnalysisResultReader;
 import com.weave.scope.dto.ScopeStatus;
 import com.weave.scope.dto.ScopeSummary;
 import com.weave.scope.dto.ScopeSummaryQuery;
@@ -15,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.OffsetDateTime;
@@ -31,6 +38,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -45,13 +53,19 @@ class ScopeSummaryServiceTest {
     private ScopeAccessChecker scopeAccessChecker;
 
     @Mock
-    private ChangeRequestFacade changeRequestFacade;
+    private AiAnalysisFacade aiAnalysisFacade;
+
+    @Spy
+    private ScopeAnalysisResultReader resultReader = new ScopeAnalysisResultReader();
 
     @InjectMocks
     private ScopeSummaryService scopeSummaryService;
 
     private static final UUID PROJECT_ID = UUID.randomUUID();
     private static final UUID ACTOR_ID = UUID.randomUUID();
+    private static final OffsetDateTime NOW = OffsetDateTime.now(ZoneOffset.UTC);
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Test
     @DisplayName("항목별 최근 판단을 상태별로 세고, 판단 없는 항목은 unjudged로 센다")
@@ -81,20 +95,19 @@ class ScopeSummaryServiceTest {
     }
 
     @Test
-    @DisplayName("CR 범위 요약: B 현재 검토 버전의 항목으로 PM 판단을 집계한다 (AI 집계는 null)")
+    @DisplayName("CR 범위 요약: B 현재 검토 버전의 항목으로 PM 판단을 집계한다 (분석이 없으면 AI 집계 null)")
     void summarizeCountsCurrentReviewItems() {
         UUID changeRequestId = UUID.randomUUID();
         UUID reviewVersionId = UUID.randomUUID();
         List<UUID> itemIds = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
-        when(changeRequestFacade.getCurrentReviewItems(changeRequestId))
-                .thenReturn(new CurrentReviewItems(changeRequestId, PROJECT_ID, reviewVersionId, itemIds));
+        givenCurrent(changeRequestId, reviewVersionId, itemIds);
         when(pmJudgmentRepository.findLatestByRequestItemIds(itemIds)).thenReturn(List.of(
                 judgment(itemIds.get(0), ScopeStatus.IN_SCOPE),
                 judgment(itemIds.get(1), ScopeStatus.OUT_OF_SCOPE)));
+        when(aiAnalysisFacade.getLatestAnalyses(List.of(reviewVersionId), "SCOPE")).thenReturn(Map.of());
 
         ScopeSummaryResponse response = scopeSummaryService.summarize(PROJECT_ID, changeRequestId, ACTOR_ID);
 
-        verify(scopeAccessChecker).requireProjectAccess(ACTOR_ID, PROJECT_ID);
         assertThat(response.changeRequestId()).isEqualTo(changeRequestId);
         assertThat(response.reviewVersionId()).isEqualTo(reviewVersionId);
         assertThat(response.totalItems()).isEqualTo(3);
@@ -103,56 +116,96 @@ class ScopeSummaryServiceTest {
     }
 
     @Test
-    @DisplayName("CR 범위 요약: 검토 전 CR은 검토 버전 null, 항목 0건이고 판단을 조회하지 않는다")
+    @DisplayName("CR 범위 요약: 최근 완료 분석의 라벨별 건수, 분석 안 된 항목, PM 판단과 다른 항목을 센다")
+    void summarizeCountsAiLabels() {
+        UUID changeRequestId = UUID.randomUUID();
+        UUID reviewVersionId = UUID.randomUUID();
+        UUID analysisId = UUID.randomUUID();
+        // 0: AI 범위 밖 = PM 범위 밖, 1: AI 이미 합의(=범위 안) vs PM 범위 밖 → 다름,
+        // 2: AI 불명확 (PM 판단 없음), 3: AI 범위 안 vs PM 범위 안, 4: 분석 결과에 없음 (분석 뒤 추가된 항목)
+        List<UUID> itemIds = List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID());
+        givenCurrent(changeRequestId, reviewVersionId, itemIds);
+        when(pmJudgmentRepository.findLatestByRequestItemIds(itemIds)).thenReturn(List.of(
+                judgment(itemIds.get(0), ScopeStatus.OUT_OF_SCOPE),
+                judgment(itemIds.get(1), ScopeStatus.OUT_OF_SCOPE),
+                judgment(itemIds.get(3), ScopeStatus.IN_SCOPE),
+                judgment(itemIds.get(4), ScopeStatus.UNCLEAR)));
+        // 결과에 있지만 지금 검토 버전에 없는 항목은 세지 않는다
+        ObjectNode result = result(
+                itemIds.get(0), "out_of_scope",
+                itemIds.get(1), "approved_change",
+                itemIds.get(2), "unclear",
+                itemIds.get(3), "in_scope",
+                UUID.randomUUID(), "out_of_scope");
+        when(aiAnalysisFacade.getLatestAnalyses(List.of(reviewVersionId), "SCOPE")).thenReturn(Map.of(
+                reviewVersionId, new LatestAnalysisView(reviewVersionId, "COMPLETED", completed(analysisId, reviewVersionId, result))));
+
+        ScopeSummaryResponse.AiSummary ai = scopeSummaryService.summarize(PROJECT_ID, changeRequestId, ACTOR_ID).ai();
+
+        assertThat(ai).isEqualTo(new ScopeSummaryResponse.AiSummary(analysisId, NOW, 1, 1, 1, 1, 1, 1));
+    }
+
+    @Test
+    @DisplayName("CR 범위 요약: 재분석 중이면 직전 완료 분석으로 집계한다")
+    void summarizeInProgressUsesPreviousCompleted() {
+        UUID changeRequestId = UUID.randomUUID();
+        UUID reviewVersionId = UUID.randomUUID();
+        UUID analysisId = UUID.randomUUID();
+        UUID itemId = UUID.randomUUID();
+        givenCurrent(changeRequestId, reviewVersionId, List.of(itemId));
+        when(pmJudgmentRepository.findLatestByRequestItemIds(List.of(itemId))).thenReturn(List.of());
+        when(aiAnalysisFacade.getLatestAnalyses(List.of(reviewVersionId), "SCOPE")).thenReturn(Map.of(
+                reviewVersionId, new LatestAnalysisView(reviewVersionId, "QUEUED",
+                        completed(analysisId, reviewVersionId, result(itemId, "out_of_scope")))));
+
+        ScopeSummaryResponse.AiSummary ai = scopeSummaryService.summarize(PROJECT_ID, changeRequestId, ACTOR_ID).ai();
+
+        assertThat(ai.aiAnalysisId()).isEqualTo(analysisId);
+        assertThat(ai.outOfScope()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("CR 범위 요약: 첫 분석이 진행 중이면 AI 집계 null")
+    void summarizeFirstAnalysisInProgress() {
+        UUID changeRequestId = UUID.randomUUID();
+        UUID reviewVersionId = UUID.randomUUID();
+        givenCurrent(changeRequestId, reviewVersionId, List.of(UUID.randomUUID()));
+        when(pmJudgmentRepository.findLatestByRequestItemIds(anyCollection())).thenReturn(List.of());
+        when(aiAnalysisFacade.getLatestAnalyses(List.of(reviewVersionId), "SCOPE")).thenReturn(Map.of(
+                reviewVersionId, new LatestAnalysisView(reviewVersionId, "QUEUED", null)));
+
+        assertThat(scopeSummaryService.summarize(PROJECT_ID, changeRequestId, ACTOR_ID).ai()).isNull();
+    }
+
+    @Test
+    @DisplayName("CR 범위 요약: 검토 전 CR은 검토 버전 null, 항목 0건이고 판단·분석을 조회하지 않는다")
     void summarizeChangeRequestWithoutReview() {
         UUID changeRequestId = UUID.randomUUID();
-        when(changeRequestFacade.getCurrentReviewItems(changeRequestId))
-                .thenReturn(new CurrentReviewItems(changeRequestId, PROJECT_ID, null, List.of()));
+        givenCurrent(changeRequestId, null, List.of());
 
         ScopeSummaryResponse response = scopeSummaryService.summarize(PROJECT_ID, changeRequestId, ACTOR_ID);
 
         assertThat(response.reviewVersionId()).isNull();
         assertThat(response.totalItems()).isZero();
         assertThat(response.pm().unjudged()).isZero();
+        assertThat(response.ai()).isNull();
         verify(pmJudgmentRepository, never()).findLatestByRequestItemIds(anyCollection());
+        verifyNoInteractions(aiAnalysisFacade);
     }
 
     @Test
-    @DisplayName("CR 범위 요약: 다른 프로젝트의 CR이면 없는 CR과 같은 404")
-    void summarizeOtherProjectChangeRequestReturns404() {
+    @DisplayName("CR 범위 요약: CR 확인(권한·소속)이 실패하면 그 예외를 그대로 던지고 판단·분석을 조회하지 않는다")
+    void summarizeAccessFailureStops() {
         UUID changeRequestId = UUID.randomUUID();
-        when(changeRequestFacade.getCurrentReviewItems(changeRequestId))
-                .thenReturn(new CurrentReviewItems(changeRequestId, UUID.randomUUID(), UUID.randomUUID(), List.of(UUID.randomUUID())));
+        doThrow(new BusinessException(GlobalErrorCode.NOT_FOUND, "변경 요청을 찾을 수 없습니다."))
+                .when(scopeAccessChecker).requireChangeRequest(ACTOR_ID, PROJECT_ID, changeRequestId);
 
         assertThatThrownBy(() -> scopeSummaryService.summarize(PROJECT_ID, changeRequestId, ACTOR_ID))
                 .isInstanceOf(BusinessException.class)
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(GlobalErrorCode.NOT_FOUND);
         verify(pmJudgmentRepository, never()).findLatestByRequestItemIds(anyCollection());
-    }
-
-    @Test
-    @DisplayName("CR 범위 요약: 없는 CR이면 B 404를 그대로 던진다")
-    void summarizeMissingChangeRequestPropagatesB() {
-        UUID changeRequestId = UUID.randomUUID();
-        when(changeRequestFacade.getCurrentReviewItems(changeRequestId))
-                .thenThrow(new BusinessException(GlobalErrorCode.NOT_FOUND, "변경 요청을 찾을 수 없습니다."));
-
-        assertThatThrownBy(() -> scopeSummaryService.summarize(PROJECT_ID, changeRequestId, ACTOR_ID))
-                .isInstanceOf(BusinessException.class)
-                .extracting(e -> ((BusinessException) e).getErrorCode())
-                .isEqualTo(GlobalErrorCode.NOT_FOUND);
-    }
-
-    @Test
-    @DisplayName("CR 범위 요약: 권한이 없으면 B를 조회하지 않는다")
-    void summarizeWithoutAccessDoesNotLookUpChangeRequest() {
-        doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN))
-                .when(scopeAccessChecker).requireProjectAccess(ACTOR_ID, PROJECT_ID);
-
-        assertThatThrownBy(() -> scopeSummaryService.summarize(PROJECT_ID, UUID.randomUUID(), ACTOR_ID))
-                .isInstanceOf(BusinessException.class);
-        verify(changeRequestFacade, never()).getCurrentReviewItems(any());
+        verifyNoInteractions(aiAnalysisFacade);
     }
 
     @Test
@@ -187,16 +240,48 @@ class ScopeSummaryServiceTest {
     }
 
     @Test
-    @DisplayName("AI 집계와 범위 분석 상태는 G 연동 전까지 null이다")
+    @DisplayName("분석한 적 없는 검토 버전은 AI 집계와 범위 분석 상태가 null이다")
     void summarizeAllWithoutAiAnalysis() {
         UUID cr = UUID.randomUUID();
+        UUID reviewVersionId = UUID.randomUUID();
         List<UUID> items = List.of(UUID.randomUUID());
         when(pmJudgmentRepository.findLatestByRequestItemIds(anyCollection())).thenReturn(List.of());
+        when(aiAnalysisFacade.getLatestAnalyses(List.of(reviewVersionId), "SCOPE")).thenReturn(Map.of());
 
-        ScopeSummary summary = scopeSummaryService.summarizeAll(List.of(new ScopeSummaryQuery(cr, UUID.randomUUID(), items))).get(cr);
+        ScopeSummary summary = scopeSummaryService.summarizeAll(List.of(new ScopeSummaryQuery(cr, reviewVersionId, items))).get(cr);
 
         assertThat(summary.ai()).isNull();
         assertThat(summary.analysisStatus()).isNull();
+    }
+
+    @Test
+    @DisplayName("여러 CR의 AI 집계·분석 상태를 검토 버전별 최근 분석 한 번 조회로 채운다")
+    void summarizeAllFillsAiWithOneCall() {
+        UUID crA = UUID.randomUUID();
+        UUID crB = UUID.randomUUID();
+        UUID crC = UUID.randomUUID();
+        UUID versionA = UUID.randomUUID();
+        UUID versionB = UUID.randomUUID();
+        UUID analysisA = UUID.randomUUID();
+        UUID itemA = UUID.randomUUID();
+        UUID itemB = UUID.randomUUID();
+        when(pmJudgmentRepository.findLatestByRequestItemIds(anyCollection())).thenReturn(List.of());
+        when(aiAnalysisFacade.getLatestAnalyses(List.of(versionA, versionB), "SCOPE")).thenReturn(Map.of(
+                versionA, new LatestAnalysisView(versionA, "COMPLETED", completed(analysisA, versionA, result(itemA, "unclear"))),
+                versionB, new LatestAnalysisView(versionB, "QUEUED", null)));
+
+        Map<UUID, ScopeSummary> summaries = scopeSummaryService.summarizeAll(List.of(
+                new ScopeSummaryQuery(crA, versionA, List.of(itemA)),
+                new ScopeSummaryQuery(crB, versionB, List.of(itemB)),
+                new ScopeSummaryQuery(crC, null, List.of())));
+
+        assertThat(summaries.get(crA).analysisStatus()).isEqualTo("COMPLETED");
+        assertThat(summaries.get(crA).ai()).isEqualTo(new ScopeSummaryResponse.AiSummary(analysisA, NOW, 0, 0, 1, 0, 0, 0));
+        assertThat(summaries.get(crB).analysisStatus()).isEqualTo("QUEUED");
+        assertThat(summaries.get(crB).ai()).isNull();
+        assertThat(summaries.get(crC).analysisStatus()).isNull();
+        assertThat(summaries.get(crC).ai()).isNull();
+        verify(aiAnalysisFacade, times(1)).getLatestAnalyses(anyCollection(), any());
     }
 
     @Test
@@ -209,6 +294,7 @@ class ScopeSummaryServiceTest {
         assertThat(summaries.get(cr)).isEqualTo(new ScopeSummary(cr, null, 0,
                 new ScopeSummaryResponse.PmSummary(0, 0, 0, 0, 0), null, null));
         verify(pmJudgmentRepository, never()).findLatestByRequestItemIds(anyCollection());
+        verifyNoInteractions(aiAnalysisFacade);
     }
 
     @Test
@@ -236,6 +322,31 @@ class ScopeSummaryServiceTest {
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> scopeSummaryService.summarizeAll(List.of(new ScopeSummaryQuery(UUID.randomUUID(), null, null))))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private void givenCurrent(UUID changeRequestId, UUID reviewVersionId, List<UUID> itemIds) {
+        when(scopeAccessChecker.requireChangeRequest(ACTOR_ID, PROJECT_ID, changeRequestId))
+                .thenReturn(new CurrentReviewItems(changeRequestId, PROJECT_ID, reviewVersionId, itemIds));
+    }
+
+    private AiAnalysisView completed(UUID analysisId, UUID reviewVersionId, ObjectNode result) {
+        return new AiAnalysisView(analysisId, reviewVersionId, "SCOPE", "COMPLETED", null, result, null, false,
+                ACTOR_ID, NOW.minusMinutes(1), NOW);
+    }
+
+    // (항목 ID, 라벨) 쌍으로 최소 AI 결과 JSON (스키마 0.3.0). 라벨 규칙 확인은 결과 처리기 몫이라 근거는 비워 둔다
+    private ObjectNode result(Object... itemAndLabel) {
+        ObjectNode result = objectMapper.createObjectNode();
+        result.putObject("meta").put("schema_version", "0.3.0");
+        result.put("status", "READY_FOR_REVIEW");
+        ArrayNode assessments = result.putArray("assessments");
+        for (int i = 0; i < itemAndLabel.length; i += 2) {
+            ObjectNode assessment = assessments.addObject();
+            assessment.put("item_id", itemAndLabel[i].toString());
+            assessment.put("label", (String) itemAndLabel[i + 1]);
+            assessment.putArray("evidence");
+        }
+        return result;
     }
 
     private PmJudgment judgment(UUID requestItemId, ScopeStatus status) {

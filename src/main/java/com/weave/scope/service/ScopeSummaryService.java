@@ -1,9 +1,12 @@
 package com.weave.scope.service;
 
 import com.weave.changerequest.dto.CurrentReviewItems;
-import com.weave.changerequest.facade.ChangeRequestFacade;
-import com.weave.global.exception.BusinessException;
-import com.weave.global.exception.GlobalErrorCode;
+import com.weave.common.ai.dto.AiAnalysisView;
+import com.weave.common.ai.dto.LatestAnalysisView;
+import com.weave.common.ai.facade.AiAnalysisFacade;
+import com.weave.scope.analysis.ScopeAnalysisResult;
+import com.weave.scope.analysis.ScopeAnalysisResultReader;
+import com.weave.scope.dto.AiScopeLabel;
 import com.weave.scope.dto.ScopeStatus;
 import com.weave.scope.dto.ScopeSummary;
 import com.weave.scope.dto.ScopeSummaryQuery;
@@ -15,10 +18,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Collection;
+import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -26,7 +31,8 @@ import java.util.stream.Collectors;
 /**
  * C-11: CR 범위 요약 조회, 다른 파트용 여러 CR 범위 요약 (ScopeFacade.summarize)
  *
- * C-11은 G 권한·B CR(현재 검토 버전·요청 항목 목록)을 확인한다. G AI 분석 결과 집계는 다음 이슈에서 추가한다.
+ * C-11은 G 권한·B CR(현재 검토 버전·요청 항목 목록)을 확인한다.
+ * AI 집계는 검토 버전의 가장 최근 완료 범위 분석(G) 결과로 한다. 재분석 중이어도 직전 완료 결과로 센다.
  */
 @Service
 @RequiredArgsConstructor
@@ -35,28 +41,26 @@ public class ScopeSummaryService {
 
     private final PmJudgmentRepository pmJudgmentRepository;
     private final ScopeAccessChecker scopeAccessChecker;
-    private final ChangeRequestFacade changeRequestFacade;
+    private final AiAnalysisFacade aiAnalysisFacade;
+    private final ScopeAnalysisResultReader resultReader;
 
     public ScopeSummaryResponse summarize(UUID projectId, UUID changeRequestId, UUID actorMemberId) {
-        scopeAccessChecker.requireProjectAccess(actorMemberId, projectId);
-        // 없는 CR이면 B가 404를 던진다. 검토 전 CR은 검토 버전 null, 항목 0건
-        CurrentReviewItems current = changeRequestFacade.getCurrentReviewItems(changeRequestId);
-        // 다른 프로젝트의 CR은 존재를 숨기기 위해 없는 CR과 같은 404 (B와 같은 message)
-        if (!projectId.equals(current.projectId())) {
-            throw new BusinessException(GlobalErrorCode.NOT_FOUND, "변경 요청을 찾을 수 없습니다.");
-        }
+        // 권한 → CR 소속(다른 프로젝트·없는 CR 404). 검토 전 CR은 검토 버전 null, 항목 0건
+        CurrentReviewItems current = scopeAccessChecker.requireChangeRequest(actorMemberId, projectId, changeRequestId);
         UUID reviewVersionId = current.reviewVersionId();
         List<UUID> requestItemIds = current.requestItemIds();
 
-        // TODO(G): 검토 버전의 가장 최근 완료 분석 결과(assessments[].label)로 AI 집계. 없으면 null
-        ScopeSummaryResponse.AiSummary ai = null;
+        Map<UUID, ScopeStatus> latestStatus = findLatestStatus(requestItemIds);
+        LatestAnalysisView latest = reviewVersionId == null
+                ? null
+                : findLatestAnalyses(List.of(reviewVersionId)).get(reviewVersionId);
 
         return new ScopeSummaryResponse(
                 changeRequestId,
                 reviewVersionId,
                 requestItemIds.size(),
-                summarizePm(requestItemIds),
-                ai
+                countPm(requestItemIds, latestStatus),
+                countAi(latest, requestItemIds, latestStatus)
         );
     }
 
@@ -80,16 +84,23 @@ public class ScopeSummaryService {
 
         Map<UUID, ScopeStatus> latestStatus = findLatestStatus(allItemIds);
 
-        // TODO(G): 검토 버전별 가장 최근 분석(상태·결과)을 한 번에 조회해 AI 집계·분석 상태를 채운다. 없으면 null
+        // 검토 버전별 최근 분석도 모든 CR을 한 번에 조회한다
+        Map<UUID, LatestAnalysisView> latestAnalyses = findLatestAnalyses(queries.stream()
+                .map(ScopeSummaryQuery::reviewVersionId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList());
+
         Map<UUID, ScopeSummary> summaries = new LinkedHashMap<>();
         for (ScopeSummaryQuery query : queries) {
+            LatestAnalysisView latest = query.reviewVersionId() == null ? null : latestAnalyses.get(query.reviewVersionId());
             summaries.put(query.changeRequestId(), new ScopeSummary(
                     query.changeRequestId(),
                     query.reviewVersionId(),
                     query.requestItemIds().size(),
                     countPm(query.requestItemIds(), latestStatus),
-                    null,
-                    null
+                    countAi(latest, query.requestItemIds(), latestStatus),
+                    latest == null ? null : latest.latestStatus()
             ));
         }
         return summaries;
@@ -126,6 +137,55 @@ public class ScopeSummaryService {
                 outOfScope,
                 unclear,
                 requestItemIds.size() - judgedItems
+        );
+    }
+
+    // 분석한 적 없는 검토 버전은 결과에 없다 (G). 검토 버전이 없으면 G를 부르지 않는다
+    private Map<UUID, LatestAnalysisView> findLatestAnalyses(List<UUID> reviewVersionIds) {
+        if (reviewVersionIds.isEmpty()) {
+            return Map.of();
+        }
+        return aiAnalysisFacade.getLatestAnalyses(reviewVersionIds, ScopeAnalysisService.ANALYSIS_TYPE);
+    }
+
+    /**
+     * 가장 최근 완료 분석의 라벨별 건수. 완료된 분석이 없으면 null
+     * 집계 대상은 지금 검토 버전의 항목만 (분석 후 추가된 항목은 notAnalyzed)
+     * mismatched는 PM 판단과 AI 라벨이 둘 다 있는 항목 중 다른 것. APPROVED_CHANGE는 IN_SCOPE로 비교한다
+     */
+    private ScopeSummaryResponse.AiSummary countAi(LatestAnalysisView latest, List<UUID> requestItemIds,
+                                                   Map<UUID, ScopeStatus> latestStatus) {
+        AiAnalysisView completed = latest == null ? null : latest.latestCompleted();
+        if (completed == null) {
+            return null;
+        }
+        Map<UUID, AiScopeLabel> labels = resultReader.read(completed.result()).assessments().stream()
+                .collect(Collectors.toMap(ScopeAnalysisResult.Assessment::requestItemId, ScopeAnalysisResult.Assessment::label));
+
+        Map<AiScopeLabel, Integer> countByLabel = new EnumMap<>(AiScopeLabel.class);
+        int notAnalyzed = 0;
+        int mismatched = 0;
+        for (UUID itemId : requestItemIds) {
+            AiScopeLabel label = labels.get(itemId);
+            if (label == null) {
+                notAnalyzed++;
+                continue;
+            }
+            countByLabel.merge(label, 1, Integer::sum);
+            ScopeStatus pm = latestStatus.get(itemId);
+            if (pm != null && pm != label.toScopeStatus()) {
+                mismatched++;
+            }
+        }
+        return new ScopeSummaryResponse.AiSummary(
+                completed.aiAnalysisId(),
+                completed.completedAt(),
+                countByLabel.getOrDefault(AiScopeLabel.IN_SCOPE, 0),
+                countByLabel.getOrDefault(AiScopeLabel.OUT_OF_SCOPE, 0),
+                countByLabel.getOrDefault(AiScopeLabel.UNCLEAR, 0),
+                countByLabel.getOrDefault(AiScopeLabel.APPROVED_CHANGE, 0),
+                notAnalyzed,
+                mismatched
         );
     }
 
