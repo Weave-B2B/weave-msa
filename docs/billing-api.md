@@ -1,8 +1,8 @@
 # F 실행·검수·청구 API
 
-모든 API는 임시 인증 어댑터인 `X-Company-Member-Id` 헤더를 요구한다. F는 다른 모듈의 테이블을 직접
-변경하지 않고 `BillingExternalGateway`를 통해 합의 항목, 프로젝트 권한, 직군, 파일을 조회한다.
-현재 `feat/#6`에는 E/A/G 구현이 없으므로 기본 어댑터는 가짜 성공을 만들지 않고 명시적으로 실패한다.
+모든 API는 공통 `CurrentMember` 인증을 사용한다. 운영에서는 JWT와 `X-Company-Id`, 로컬에서는
+`X-Dev-*` 헤더로 현재 구성원을 식별한다. F는 다른 모듈의 테이블을 직접 변경하지 않고
+`BillingExternalGateway`를 통해 E의 확정 합의, A의 직군·증빙 파일, G의 프로젝트 권한·감사 로그와 연동한다.
 
 ## 상태
 
@@ -12,8 +12,12 @@
 - 청구 후보: `PENDING`, `ELIGIBLE`, `BLOCKED`, `EXHAUSTED`.
 - 청구서: `DRAFT`, `ISSUED`. 실제 발행 기록이 생긴 초안은 수정할 수 없다.
 
-잘못된 Enum은 422, 불가능한 상태 전이·초과/중복 발행은 409로 응답한다. 금액과 MD는 모두
+잘못된 Enum과 요청 형식은 공통 오류 정책에 따라 400, 불가능한 상태 전이·초과/중복 발행은 409로 응답한다. 금액과 MD는 모두
 `BigDecimal`을 사용한다.
+
+F-10은 유상 최종 합의 여부, 실행 완료 조건, 고객 검수 조건, 별도 청구 조건, 잔여 합의액을 함께 검사한다.
+M-35 후보 생성은 F-10을 통과한 항목에 대해서만 허용된다. 실행·결과 등록과 청구서 작성은 PM/관리자,
+검수 및 실제 발행은 승인 권한 보유자만 수행할 수 있으며 주요 변경은 G 감사 로그에 기록한다.
 
 ## API
 
@@ -25,6 +29,9 @@
 - F-07 `PATCH /api/v1/billing/executions/{id}/results`
 - F-08 `POST /api/v1/billing/executions/{id}/acceptances`
 - F-09 `GET /api/v1/billing/executions/{id}/acceptance`
+- F-09a `POST /api/v1/billing/agreements/{id}/conditions` (F 소유 추가 청구 조건 등록)
+- F-09b `GET /api/v1/billing/agreements/{id}/conditions`
+- F-09c `PATCH /api/v1/billing/conditions/{id}/status`
 - F-10 `GET /api/v1/billing/agreement-items/{id}/billing-eligibility`
 - M-35 `POST /api/v1/billing/candidates`
 - F-11 `GET /api/v1/billing/projects/{id}/candidates`

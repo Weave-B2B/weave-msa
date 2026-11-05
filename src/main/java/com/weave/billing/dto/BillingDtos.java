@@ -10,6 +10,8 @@ import java.util.*;
 public final class BillingDtos {
  private BillingDtos() {}
  public record EligibilityView(UUID agreementItemId, boolean executable, List<String> blockers) {}
+ public record BillingEligibilityView(UUID agreementItemId, boolean eligible, List<String> blockers,
+   BigDecimal agreedAmount, BigDecimal issuedAmount, BigDecimal remainingAmount) {}
  public record ExecutionCreate(@NotNull UUID agreementItemId) {}
  public record StatusChange(@NotNull ExecutionStatus status, @NotBlank String reason, LocalDate completedDate) {}
  public record EffortInput(UUID actualEffortId, @NotNull UUID jobRoleId,
@@ -24,6 +26,8 @@ public final class BillingDtos {
  public record AcceptanceView(UUID id, UUID executionId, AcceptanceStatus status, String note,
    OffsetDateTime confirmedAt, List<UUID> evidenceFileIds) {}
  public record ConditionView(UUID id, String text, BillingConditionStatus status, UUID fileObjectId, OffsetDateTime checkedAt) {}
+ public record ConditionCreate(@NotBlank @Size(max=2000) String text, UUID evidenceFileId) {}
+ public record ConditionStatusChange(@NotNull BillingConditionStatus status, @NotBlank @Size(max=1000) String reason) {}
  public record AcceptanceAndConditionsView(AcceptanceView acceptance, List<ConditionView> conditions) {}
  public record CandidateCreate(@NotNull UUID agreementItemId,
    @NotNull @DecimalMin("0.01") @DecimalMax("100.00") BigDecimal billingRatio) {}

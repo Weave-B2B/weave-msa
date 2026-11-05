@@ -31,7 +31,7 @@ public class BillingRecord {
     @Column(name = "project_id", nullable = false)
     private UUID projectId;
 
-    @Column(name = "external_invoice_number", length = 100)
+    @Column(name = "external_invoice_number", nullable = false, length = 100)
     private String externalInvoiceNumber;
 
     @Column(name = "billed_subtotal", nullable = false, precision = 18, scale = 2)

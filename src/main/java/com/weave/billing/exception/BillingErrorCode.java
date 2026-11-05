@@ -17,6 +17,8 @@ public enum BillingErrorCode implements ErrorCode {
     EXECUTION_NOT_ALLOWED(HttpStatus.CONFLICT, "BILLING_EXECUTION_NOT_ALLOWED", "작업 실행 조건이 충족되지 않았습니다.", false),
     INVALID_STATUS_TRANSITION(HttpStatus.CONFLICT, "BILLING_INVALID_STATUS_TRANSITION", "허용되지 않는 상태 전이입니다.", false),
     ACCEPTANCE_REQUIRED(HttpStatus.CONFLICT, "BILLING_ACCEPTANCE_REQUIRED", "고객 검수 완료가 필요합니다.", false),
+    CONDITION_NOT_FOUND(HttpStatus.NOT_FOUND, "BILLING_CONDITION_NOT_FOUND", "청구 조건을 찾을 수 없습니다.", false),
+    CANDIDATE_NOT_ELIGIBLE(HttpStatus.CONFLICT, "BILLING_CANDIDATE_NOT_ELIGIBLE", "청구 후보 생성 조건이 충족되지 않았습니다.", false),
     CANDIDATE_NOT_FOUND(HttpStatus.NOT_FOUND, "BILLING_CANDIDATE_NOT_FOUND", "청구 후보를 찾을 수 없습니다.", false),
     INVOICE_NOT_FOUND(HttpStatus.NOT_FOUND, "BILLING_INVOICE_NOT_FOUND", "청구서 초안을 찾을 수 없습니다.", false),
     INVOICE_ALREADY_ISSUED(HttpStatus.CONFLICT, "BILLING_INVOICE_ALREADY_ISSUED", "이미 발행된 청구서는 수정할 수 없습니다.", false),
