@@ -80,12 +80,13 @@ class OnboardingServiceTest {
     void acceptingAnInvitationLinksTheUserAndActivatesTheMember() {
         Company company = Company.create("픽셀웍스", null);
         UUID invitationId = UUID.randomUUID();
-        CompanyMember invitation = CompanyMember.newInvitation(company, "이석현", "me@weave.dev", "ADMIN", true, null);
+        CompanyMember invitation = CompanyMember.newInvitation(company, "me", "me@weave.dev", "ADMIN", true, null);
         when(companyMemberRepository.findById(invitationId)).thenReturn(Optional.of(invitation));
 
         GoogleLoginResponse.CompanyMembershipInfo joined = service.acceptInvitation(userId, invitationId);
 
         assertEquals("ACTIVE", joined.memberStatus());
+        assertEquals("이석현", joined.memberName());
         assertEquals("ADMIN", joined.memberRole());
         assertEquals(user, invitation.getUser());
     }

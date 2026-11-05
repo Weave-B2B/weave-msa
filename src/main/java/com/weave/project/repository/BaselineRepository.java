@@ -21,6 +21,9 @@ public interface BaselineRepository extends JpaRepository<Baseline, UUID> {
 
     Page<Baseline> findByProject(Project project, Pageable pageable);
 
+    /** 가장 최근 기준선 (현재 기준선이 없을 때, 종료된 기준선을 이전 기준선으로 본다) */
+    Optional<Baseline> findFirstByProjectOrderByBaselineVersionNoDesc(Project project);
+
     Optional<Baseline> findByBaselineIdAndProject(UUID baselineId, Project project);
 
     /** ProjectFacade: 다른 파트에 현재 기준선을 알려줄 때 */

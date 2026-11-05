@@ -13,7 +13,8 @@ import lombok.NoArgsConstructor;
  * document — A파트 소유 (ERD v0.6)
  */
 @Entity
-@Table(name = "document")
+@Table(name = "document", uniqueConstraints = @UniqueConstraint(name = "uk_document_project_code",
+        columnNames = {"project_id", "document_code"}))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Document {
@@ -34,6 +35,10 @@ public class Document {
     @Column(name = "document_type", nullable = false, length = 30)
     private DocumentType documentType;
 
+    /** 문서 코드 — 등록할 때 프로젝트 안에서 유형별로 발급 (예: CTR-001). 화면에는 버전과 함께 CTR-001-v1로 보인다 */
+    @Column(name = "document_code", length = 30)
+    private String documentCode;
+
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
 
@@ -41,8 +46,10 @@ public class Document {
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
 
-    public static Document create(Project project, String documentTitle, DocumentType documentType, UUID createdBy) {
+    public static Document create(Project project, String documentTitle, DocumentType documentType,
+                                  String documentCode, UUID createdBy) {
         Document document = new Document();
+        document.documentCode = documentCode;
         document.project = project;
         document.documentTitle = documentTitle;
         document.documentType = documentType;

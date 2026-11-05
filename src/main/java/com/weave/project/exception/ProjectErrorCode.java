@@ -45,6 +45,11 @@ public enum ProjectErrorCode implements ErrorCode {
     BASELINE_OUTDATED(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_OUTDATED", "그 사이 현재 기준선이 바뀌었습니다. 최신 기준선으로 다시 시도해 주세요.", false),
     BASELINE_DUPLICATE_DOCUMENT(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_DUPLICATE_DOCUMENT", "한 문서의 버전은 기준선에 하나만 넣을 수 있습니다.", false),
     BASELINE_DOCUMENT_NOT_APPROVED(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_DOCUMENT_NOT_APPROVED", "승인된 문서 버전만 기준선에 넣을 수 있습니다.", false),
+    BASELINE_NOT_CURRENT(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_NOT_CURRENT", "현재 기준선만 바꿀 수 있습니다.", false),
+    BASELINE_EMPTY(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_EMPTY", "기준선에 넣을 문서를 하나 이상 골라 주세요.", false),
+    BASELINE_DOCUMENT_NOT_FOUND(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_DOCUMENT_NOT_FOUND", "기준선에 들어 있지 않은 문서입니다.", false),
+    // 청크
+    CHUNK_POSITION_INVALID(HttpStatus.BAD_REQUEST, "PROJECT_CHUNK_POSITION_INVALID", "끝 위치는 시작 위치와 같거나 뒤여야 합니다.", false),
 
     // 색인
     PROCESSING_NOT_RETRYABLE(HttpStatus.BAD_REQUEST, "PROJECT_PROCESSING_NOT_RETRYABLE", "재시도할 수 없는 색인 상태입니다.", false);

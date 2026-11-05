@@ -1,0 +1,114 @@
+package com.weave.project.repository;
+
+import com.weave.project.entity.Baseline;
+import com.weave.project.entity.BaselineDocument;
+import com.weave.project.entity.Document;
+import com.weave.project.entity.DocumentChunk;
+import com.weave.project.entity.DocumentVersion;
+import com.weave.project.entity.FileObject;
+import com.weave.project.entity.Project;
+import com.weave.project.entity.enums.BaselineStatus;
+import com.weave.project.entity.enums.ContractType;
+import com.weave.project.entity.enums.DocumentApprovalStatus;
+import com.weave.project.entity.enums.DocumentType;
+import com.weave.project.entity.enums.FilePurpose;
+import com.weave.project.entity.enums.JudgmentRole;
+import jakarta.persistence.EntityManager;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
+import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * A 화면 기준 쿼리(문서 검색·문서 코드·기준선 문서 제외·청크 조회)를 로컬 Postgres에서 확인한다.
+ * WEAVE_DB_TEST=true 일 때만 실행. 테스트 데이터는 롤백된다.
+ */
+@DataJpaTest
+@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+@EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
+class ProjectScreenPersistenceTest {
+
+    @Autowired private EntityManager em;
+    @Autowired private ProjectRepository projectRepository;
+    @Autowired private DocumentRepository documentRepository;
+    @Autowired private BaselineDocumentRepository baselineDocumentRepository;
+    @Autowired private BaselineRepository baselineRepository;
+    @Autowired private DocumentChunkRepository documentChunkRepository;
+
+    private final UUID companyId = UUID.randomUUID();
+    private final UUID memberId = UUID.randomUUID();
+    private Project project;
+    private Document contract;
+    private DocumentVersion contractV1;
+
+    @BeforeEach
+    void setUp() {
+        project = Project.create(companyId, "모노마켓", "모노마켓 구축", ContractType.FIXED_PRICE, null, null, "KRW", memberId);
+        em.persist(project);
+        contract = Document.create(project, "정보시스템_구축 계약서", DocumentType.CONTRACT, "CTR-001", memberId);
+        em.persist(contract);
+        FileObject file = FileObject.createPending(companyId, project, "k/" + UUID.randomUUID(), "a.pdf",
+                "application/pdf", 10, "0".repeat(64), FilePurpose.CONTRACT_DOCUMENT, memberId);
+        em.persist(file);
+        contractV1 = DocumentVersion.create(contract, file, 1, DocumentApprovalStatus.DRAFT, null, memberId);
+        em.persist(contractV1);
+        em.flush();
+    }
+
+    @Test
+    @DisplayName("문서 검색은 제목·코드 부분 일치이고 _는 글자 그대로 찾는다")
+    void searchByTitleOrCode() {
+        PageRequest page = PageRequest.of(0, 20, Sort.by(Sort.Direction.DESC, "createdAt"));
+        List<DocumentType> types = List.of(DocumentType.CONTRACT, DocumentType.SOW);
+
+        assertThat(documentRepository.search(project, types, "%ctr-0%", page).getContent()).containsExactly(contract);
+        assertThat(documentRepository.search(project, types, "%\\_구축%", page).getContent()).containsExactly(contract);
+        assertThat(documentRepository.search(project, types, "%x\\_%", page).getContent()).isEmpty();
+        assertThat(documentRepository.search(project, List.of(DocumentType.QUOTATION), "%", page).getContent()).isEmpty();
+        assertThat(documentRepository.findSameTitle(project, " 정보시스템_구축 계약서 ")).containsExactly(contract);
+        assertThat(documentRepository.findCodesStartingWith(project, "CTR-%")).containsExactly("CTR-001");
+        assertThat(projectRepository.findByCompanyIdOrderByCreatedAtDesc(companyId)).containsExactly(project);
+    }
+
+    @Test
+    @DisplayName("기준선 문서의 판단 역할이 저장되고 종료한 기준선은 최근 기준선으로 찾는다")
+    void judgmentRoleAndEndedBaseline() {
+        Baseline baseline = Baseline.createActive(project, 1, LocalDate.now(), null, memberId);
+        em.persist(baseline);
+        em.persist(BaselineDocument.create(baseline, contractV1, JudgmentRole.REFERENCE));
+        baseline.end(memberId);
+        em.flush();
+        em.clear();
+
+        Baseline found = em.find(Baseline.class, baseline.getBaselineId());
+        assertThat(baselineDocumentRepository.findWithVersionByBaseline(found))
+                .extracting(BaselineDocument::getJudgmentRole).containsExactly(JudgmentRole.REFERENCE);
+        assertThat(baselineRepository.findFirstByProjectOrderByBaselineVersionNoDesc(em.find(Project.class,
+                project.getProjectId()))).get().extracting(Baseline::getBaselineStatus).isEqualTo(BaselineStatus.ENDED);
+    }
+
+    @Test
+    @DisplayName("수동 근거 청크를 저장하고 페이지·위치 순으로 조회한다")
+    void manualChunk() {
+        documentChunkRepository.save(DocumentChunk.createManual(contractV1, "제2조 과업 범위", 2, "제2조", 10, 20));
+        documentChunkRepository.save(DocumentChunk.createManual(contractV1, "제1조 목적", 1, "제1조", 0, 9));
+        em.flush();
+
+        PageRequest page = PageRequest.of(0, 10, Sort.by("pageNumber", "startOffset"));
+        assertThat(documentChunkRepository.findByDocumentVersion(contractV1, page).getContent())
+                .extracting(DocumentChunk::getParagraphRef).containsExactly("제1조", "제2조");
+        assertThat(documentChunkRepository.findByDocumentVersionAndPageNumber(contractV1, 2, page).getContent())
+                .extracting(DocumentChunk::getChunkOrigin).containsExactly(DocumentChunk.ORIGIN_MANUAL);
+    }
+}

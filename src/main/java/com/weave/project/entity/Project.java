@@ -4,6 +4,7 @@ import com.weave.global.util.BusinessTime;
 import com.weave.project.entity.enums.ContractType;
 import com.weave.project.entity.enums.ProjectStatus;
 import jakarta.persistence.*;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.UUID;
@@ -48,6 +49,16 @@ public class Project {
     @Column(name = "project_currency", nullable = false, length = 3)
     private String projectCurrency;
 
+    // ---- 화면 기준 추가 컬럼 (ERD 반영 필요) ----
+
+    /** 총 계약 금액 (프로젝트 통화 기준). 화면 "총 계약 금액" */
+    @Column(name = "contract_amount", precision = 18, scale = 2)
+    private BigDecimal contractAmount;
+
+    /** 이 프로젝트에서 우리 회사의 역할 (예: SI 업체, 수행사, 발주사). 안내용, 권한과 무관 */
+    @Column(name = "company_role_name", length = 50)
+    private String companyRoleName;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "project_status", nullable = false, length = 30)
     private ProjectStatus projectStatus;
@@ -73,6 +84,25 @@ public class Project {
         project.createdAt = BusinessTime.now();
         project.createdBy = createdBy;
         return project;
+    }
+
+    /** 화면 기준 추가 정보 (계약 금액·회사의 역할) */
+    public void changeDisplayInfo(BigDecimal contractAmount, String companyRoleName) {
+        this.contractAmount = contractAmount;
+        this.companyRoleName = companyRoleName;
+    }
+
+    public void changeContractAmount(BigDecimal contractAmount) {
+        this.contractAmount = contractAmount;
+    }
+
+    public void changeCompanyRoleName(String companyRoleName) {
+        this.companyRoleName = companyRoleName;
+    }
+
+    /** 홈 탭 "진행 중" (준비 중 포함) */
+    public boolean isOngoing() {
+        return projectStatus == ProjectStatus.PREPARING || projectStatus == ProjectStatus.IN_PROGRESS;
     }
 
     public boolean isPreparing() {
