@@ -43,4 +43,19 @@ public class BillingCondition {
 
     @Column(name = "checked_at")
     private OffsetDateTime checkedAt;
+
+    public static BillingCondition create(UUID agreementId, String text, UUID fileObjectId) {
+        BillingCondition condition = new BillingCondition();
+        condition.changeAgreementId = agreementId;
+        condition.conditionText = text;
+        condition.conditionStatus = BillingConditionStatus.PENDING;
+        condition.fileObjectId = fileObjectId;
+        return condition;
+    }
+
+    public void changeStatus(BillingConditionStatus status, UUID actorId, OffsetDateTime checkedAt) {
+        this.conditionStatus = status;
+        this.companyMemberId = actorId;
+        this.checkedAt = checkedAt;
+    }
 }

@@ -3,6 +3,9 @@ package com.weave.billing.integration;
 import com.weave.agreement.facade.AgreementFacade;
 import com.weave.billing.dto.AgreementItemSnapshot;
 import com.weave.common.facade.CommonFacade;
+import com.weave.common.dto.AuditRecord;
+import java.time.OffsetDateTime;
+import java.util.Map;
 import com.weave.project.facade.ProjectFacade;
 import java.util.Collection;
 import java.util.UUID;
@@ -27,13 +30,33 @@ public class FacadeBillingExternalGateway implements BillingExternalGateway {
     }
 
     @Override
+    public UUID getAgreementProjectId(UUID agreementId) {
+        return agreementFacade.getAgreement(agreementId).projectId();
+    }
+
+    @Override
     public void assertProjectAccess(UUID actorId, UUID projectId) {
         commonFacade.assertProjectAccess(actorId, projectId);
     }
 
     @Override
     public void assertCanApprove(UUID actorId, UUID projectId) {
-        commonFacade.assertCanApprove(actorId, projectId);
+        commonFacade.validateAcceptancePermission(actorId, projectId);
+    }
+
+    @Override
+    public void assertCanExecute(UUID actorId, UUID projectId) {
+        commonFacade.validateExecutionPermission(actorId, projectId);
+    }
+
+    @Override
+    public void assertCanManageInvoice(UUID actorId, UUID projectId) {
+        commonFacade.validateInvoicePermission(actorId, projectId);
+    }
+
+    @Override
+    public void assertCanIssueInvoice(UUID actorId, UUID projectId) {
+        commonFacade.validateInvoiceIssuePermission(actorId, projectId);
     }
 
     @Override
@@ -49,5 +72,13 @@ public class FacadeBillingExternalGateway implements BillingExternalGateway {
     @Override
     public void validateBillingEvidenceFiles(UUID projectId, Collection<UUID> fileObjectIds) {
         projectFacade.validateBillingEvidenceFiles(projectId, fileObjectIds);
+    }
+
+    @Override
+    public void recordAudit(UUID projectId, String targetType, UUID targetId, String action,
+            UUID actorId, String reason, Map<String, Object> before, Map<String, Object> after) {
+        var project = projectFacade.getProjectBillingInfo(projectId);
+        commonFacade.recordAudit(new AuditRecord(project.companyId(), projectId, targetType, targetId,
+                action, actorId, before, after, reason, OffsetDateTime.now()));
     }
 }
