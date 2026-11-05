@@ -1,12 +1,16 @@
 spring:
   application:
     name: weave-backend
+  config:
+    # 비밀 값(DB 계정, Google client-id, JWT 키)은 application-secret.yml에서 읽는다 (git에 올리지 않음)
+    # 같은 이름의 환경 변수가 있으면 환경 변수가 우선한다 (운영은 환경 변수/Secret으로 주입)
+    import: optional:classpath:application-secret.yml
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:local}
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/weave}
-    username: ${DB_USERNAME:weave}
-    password: ${DB_PASSWORD:weave}
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
   jpa:
     open-in-view: false
     hibernate:
@@ -25,9 +29,9 @@ spring:
 app:
   security:
     google:
-      client-id: ${GOOGLE_CLIENT_ID:61994202230-uhpsk3bq5np2e6n2h6bcht9ufho11n6l.apps.googleusercontent.com}
+      client-id: ${GOOGLE_CLIENT_ID}
     jwt:
-      secret-base64: ${APP_JWT_SECRET_BASE64:0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ123456}
+      secret-base64: ${APP_JWT_SECRET_BASE64}
       access-token-ttl-seconds: ${APP_ACCESS_TOKEN_TTL_SECONDS:3600}
       refresh-token-ttl-seconds: ${APP_REFRESH_TOKEN_TTL_SECONDS:1209600}
     refresh-cookie:
