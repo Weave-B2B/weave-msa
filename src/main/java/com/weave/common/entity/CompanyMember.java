@@ -85,10 +85,13 @@ public class CompanyMember {
         return "INVITED".equalsIgnoreCase(memberStatus);
     }
 
-    /** 초대 수락 — 사용자와 연결하고 ACTIVE로 바꾼다. 역할·승인 권한은 초대 때 값을 그대로 쓴다 */
+    /** 초대 수락 — 사용자와 연결하고 ACTIVE로 바꾼다. 이름은 계정 이름으로 바꾸고, 역할·승인 권한은 초대 때 값을 그대로 쓴다 */
     public void acceptInvitation(AppUser user) {
         linkUser(user);
         this.memberStatus = "ACTIVE";
+        if (user.getUserName() != null && !user.getUserName().isBlank()) {
+            this.memberName = user.getUserName().trim();
+        }
     }
 
     public void updateMembership(String memberRole, Boolean canApprove, String memberStatus) {

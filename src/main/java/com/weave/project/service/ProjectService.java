@@ -34,7 +34,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * A. 프로젝트 및 계약 기준선 — 프로젝트 (A-04, A-06, A-07)
+ * A. 프로젝트 및 계약 기준선 — 프로젝트 (A-04, A-06, A-07). 목록·요약·내보내기는 ProjectListService
  */
 @Service
 @RequiredArgsConstructor
@@ -54,9 +54,14 @@ public class ProjectService {
         accessChecker.requireCompanyRole(member, CompanyRole.ADMIN, CompanyRole.PM);
         validatePeriod(request.startDate(), request.endDate());
 
-        Project project = projectRepository.save(Project.create(member.companyId(), request.customerName().trim(),
-                request.projectName().trim(), request.contractType(), request.startDate(), request.endDate(),
-                request.projectCurrency(), member.companyMemberId()));
+        Project project = Project.create(member.companyId(), request.customerName().trim(),
+                request.projectName().trim(),
+                request.contractType() != null ? request.contractType() : ProjectCreateRequest.DEFAULT_CONTRACT_TYPE,
+                request.startDate(), request.endDate(),
+                request.projectCurrency() != null ? request.projectCurrency() : ProjectCreateRequest.DEFAULT_CURRENCY,
+                member.companyMemberId());
+        project.changeDisplayInfo(request.contractAmount(), blankToNull(request.companyRoleName()));
+        project = projectRepository.save(project);
         UUID projectManagerId = request.pmCompanyMemberId() == null
                 ? member.companyMemberId()
                 : request.pmCompanyMemberId();
@@ -78,7 +83,16 @@ public class ProjectService {
                 .orElse(null);
         ChangeRequestCount count = changeRequestFacade.countChangeRequests(List.of(projectId))
                 .getOrDefault(projectId, new ChangeRequestCount(0, 0));
-        return ProjectDetailResponse.of(project, baseline, rateCard,
+        // TODO(B 연결): 요청 현황 상태별 건수 (확인 필요 / 내부 검토 / 고객 협의)
+        ProjectDetailResponse.RequestStatus requestStatus = new ProjectDetailResponse.RequestStatus(
+                null, null, null, count.openCount(), count.totalCount());
+        // TODO(D·E 연결): 누적 변경 영향 (추가 공수·추가 비용·일정 영향)
+        List<ProjectDetailResponse.ProjectManager> managers = commonFacade.getProjectManagers(List.of(projectId))
+                .getOrDefault(projectId, List.of()).stream()
+                .map(m -> new ProjectDetailResponse.ProjectManager(m.companyMemberId(), m.memberName()))
+                .toList();
+        return ProjectDetailResponse.of(project, managers, baseline, rateCard,
+                ProjectDetailResponse.CumulativeImpact.notConnected(), requestStatus,
                 new ProjectDetailResponse.Summary(count.totalCount(), java.math.BigDecimal.ZERO,
                         java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO));
     }
@@ -109,6 +123,12 @@ public class ProjectService {
         if (request.contractType() != null) {
             project.changeContractType(request.contractType());
         }
+        if (request.companyRoleName() != null) {
+            project.changeCompanyRoleName(blankToNull(request.companyRoleName()));
+        }
+        if (request.contractAmount() != null) {
+            project.changeContractAmount(request.contractAmount());
+        }
         project.changePeriod(startDate, endDate);
         if (request.projectStatus() != null) {
             project.changeStatus(request.projectStatus());
@@ -124,6 +144,10 @@ public class ProjectService {
         }
     }
 
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
     private Map<String, Object> projectSnapshot(Project project) {
         Map<String, Object> snapshot = new LinkedHashMap<>();
         snapshot.put("customerName", project.getCustomerName());
@@ -133,6 +157,8 @@ public class ProjectService {
         snapshot.put("startDate", project.getStartDate());
         snapshot.put("endDate", project.getEndDate());
         snapshot.put("projectCurrency", project.getProjectCurrency());
+        snapshot.put("contractAmount", project.getContractAmount());
+        snapshot.put("companyRoleName", project.getCompanyRoleName());
         return snapshot;
     }
 }

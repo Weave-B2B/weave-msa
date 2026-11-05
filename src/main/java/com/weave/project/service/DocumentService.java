@@ -4,9 +4,10 @@ import com.weave.global.auth.CurrentMember;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.response.PageRequests;
 import com.weave.global.response.PageResponse;
-import com.weave.project.dto.BaselineChangeRequest;
+import com.weave.project.dto.BaselineApplyRequest;
 import com.weave.project.dto.DocumentCreateRequest;
 import com.weave.project.dto.DocumentCreateResponse;
+import com.weave.project.dto.DocumentNameCheckResponse;
 import com.weave.project.dto.DocumentSummaryResponse;
 import com.weave.project.dto.DocumentVersionCreateRequest;
 import com.weave.project.dto.DocumentVersionResponse;
@@ -16,6 +17,7 @@ import com.weave.project.entity.DocumentVersion;
 import com.weave.project.entity.FileObject;
 import com.weave.project.entity.Project;
 import com.weave.project.entity.enums.DocumentApprovalStatus;
+import com.weave.project.entity.enums.DocumentCategory;
 import com.weave.project.entity.enums.DocumentType;
 import com.weave.project.exception.ProjectErrorCode;
 import com.weave.project.repository.BaselineDocumentRepository;
@@ -29,8 +31,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -39,6 +43,7 @@ import java.util.stream.Collectors;
 
 /**
  * A. 문서·버전 (A-11 ~ A-14, A-34). 버전을 등록하면 색인 요청 이벤트를 발행한다.
+ * 문서 코드는 등록할 때 프로젝트 안에서 유형별로 발급한다 (예: CTR-001).
  */
 @Service
 @RequiredArgsConstructor
@@ -57,14 +62,13 @@ public class DocumentService {
     @Transactional
     public DocumentCreateResponse create(UUID projectId, CurrentMember member, DocumentCreateRequest request) {
         Project project = accessChecker.getProjectAsPmForUpdate(projectId, member);
-        validateBaselineChange(request.documentApprovalStatus(), request.baselineChange());
         FileObject file = fileObjectService.getContractDocumentFile(project, request.fileObjectId());
-
         Document document = documentRepository.save(Document.create(project, request.documentTitle().trim(),
-                request.documentType(), member.companyMemberId()));
+                request.documentType(), issueDocumentCode(project, request.documentType()), member.companyMemberId()));
         DocumentVersion version = documentVersionRepository.save(DocumentVersion.create(document, file, 1,
-                request.documentApprovalStatus(), request.documentEffectiveDate(), member.companyMemberId()));
-        return afterVersionCreated(project, version, request.baselineChange(), member);
+                approvalOrDraft(request.documentApprovalStatus()), request.documentEffectiveDate(),
+                member.companyMemberId()));
+        return afterVersionCreated(project, version, request.baselineApply(), member);
     }
 
     /** A-13 새 버전 등록 (이 프로젝트의 PM) */
@@ -73,29 +77,38 @@ public class DocumentService {
                                              DocumentVersionCreateRequest request) {
         Project project = accessChecker.getProjectAsPmForUpdate(projectId, member);
         Document document = getDocument(project, documentId);
-        validateBaselineChange(request.documentApprovalStatus(), request.baselineChange());
         FileObject file = fileObjectService.getContractDocumentFile(project, request.fileObjectId());
-
         int versionNo = documentVersionRepository.findMaxVersionNo(document) + 1;
         DocumentVersion version = documentVersionRepository.save(DocumentVersion.create(document, file, versionNo,
-                request.documentApprovalStatus(), request.documentEffectiveDate(), member.companyMemberId()));
-        return afterVersionCreated(project, version, request.baselineChange(), member);
+                approvalOrDraft(request.documentApprovalStatus()), request.documentEffectiveDate(),
+                member.companyMemberId()));
+        return afterVersionCreated(project, version, request.baselineApply(), member);
     }
 
-    /** A-11 문서 목록 (프로젝트 멤버) — 등록일 내림차순 */
+    /**
+     * A-11 문서 목록 (프로젝트 멤버) — 등록일 내림차순.
+     * 화면 "등록된 문서 불러오기"의 분류 탭(category)과 유형(documentType)은 함께 주면 둘 다 맞아야 한다.
+     * keyword는 제목·문서 코드 부분 일치.
+     */
     public PageResponse<DocumentSummaryResponse> list(UUID projectId, CurrentMember member, DocumentType documentType,
-                                                      int page, int size) {
+                                                      DocumentCategory category, String keyword, int page, int size) {
         Project project = accessChecker.getProjectAsMember(projectId, member);
         PageRequest pageable = PageRequests.of(page, size, Sort.by(Sort.Direction.DESC, "createdAt"));
-        Page<Document> documents = documentType == null
-                ? documentRepository.findByProject(project, pageable)
-                : documentRepository.findByProjectAndDocumentType(project, documentType, pageable);
-
+        List<DocumentType> types = Arrays.stream(DocumentType.values())
+                .filter(t -> documentType == null || t == documentType)
+                .filter(t -> category == null || t.category() == category)
+                .toList();
+        if (types.isEmpty()) {
+            return new PageResponse<>(List.of(), page, size, 0, 0);
+        }
+        String pattern = keyword == null || keyword.isBlank() ? "%"
+                : "%" + keyword.trim().toLowerCase(Locale.ROOT).replace("\\", "\\\\").replace("%", "\\%")
+                .replace("_", "\\_") + "%";
+        Page<Document> documents = documentRepository.search(project, types, pattern, pageable);
         Map<UUID, DocumentVersion> latest = documents.isEmpty() ? Map.of()
                 : documentVersionRepository.findLatestByDocuments(documents.getContent()).stream()
                 .collect(Collectors.toMap(v -> v.getDocument().getDocumentId(), Function.identity()));
         Set<UUID> inCurrentBaseline = baselineService.findCurrentBaselineDocumentIds(project);
-
         List<DocumentSummaryResponse> content = documents.getContent().stream()
                 .map(d -> DocumentSummaryResponse.of(d, latest.get(d.getDocumentId()),
                         inCurrentBaseline.contains(d.getDocumentId())))
@@ -103,14 +116,31 @@ public class DocumentService {
         return PageResponse.of(documents, content);
     }
 
-    /** A-34 버전 승인 상태 변경 (이 프로젝트의 PM) */
+    /** 같은 이름 문서 확인 — "동일한 이름이 있어요" (프로젝트 멤버) */
+    public DocumentNameCheckResponse checkName(UUID projectId, CurrentMember member, String documentTitle) {
+        Project project = accessChecker.getProjectAsMember(projectId, member);
+        if (documentTitle == null || documentTitle.isBlank()) {
+            return new DocumentNameCheckResponse(false, null, null, null, 1);
+        }
+        return documentRepository.findSameTitle(project, documentTitle.trim()).stream().findFirst()
+                .map(d -> {
+                    int latest = documentVersionRepository.findMaxVersionNo(d);
+                    return new DocumentNameCheckResponse(true, d.getDocumentId(), d.getDocumentCode(), latest,
+                            latest + 1);
+                })
+                .orElse(new DocumentNameCheckResponse(false, null, null, null, 1));
+    }
+
+    /**
+     * A-34 버전 승인 상태·적용일 변경 (이 프로젝트의 PM). 기준선에 들어 있는 초안을 승인하면 "검토 중" → "기준 적용".
+     * 승인된 버전이 기준선에 들어가 판단에 쓰였으면 초안으로 되돌릴 수 없다 (판단 근거 보존).
+     */
     @Transactional
     public DocumentVersionResponse updateVersion(UUID projectId, UUID documentId, UUID documentVersionId,
                                                  CurrentMember member, DocumentVersionUpdateRequest request) {
         Project project = accessChecker.getProjectAsPm(projectId, member);
         DocumentVersion version = getVersionInProject(project, documentId, documentVersionId);
-
-        if (request.documentApprovalStatus() == DocumentApprovalStatus.DRAFT
+        if (request.documentApprovalStatus() == DocumentApprovalStatus.DRAFT && version.isApproved()
                 && baselineDocumentRepository.existsByDocumentVersion(version)) {
             throw new BusinessException(ProjectErrorCode.DOCUMENT_VERSION_IN_BASELINE);
         }
@@ -145,20 +175,27 @@ public class DocumentService {
                 .orElseThrow(() -> new BusinessException(ProjectErrorCode.DOCUMENT_NOT_FOUND));
     }
 
-    /** baselineChange는 APPROVED로 등록할 때만 */
-    private void validateBaselineChange(DocumentApprovalStatus status, BaselineChangeRequest baselineChange) {
-        if (baselineChange != null && status != DocumentApprovalStatus.APPROVED) {
-            throw new BusinessException(ProjectErrorCode.BASELINE_DOCUMENT_NOT_APPROVED);
-        }
+    private static DocumentApprovalStatus approvalOrDraft(DocumentApprovalStatus status) {
+        return status == null ? DocumentApprovalStatus.DRAFT : status;
+    }
+
+    /** 유형 앞자리 + 프로젝트 안 일련번호 3자리 (예: CTR-001). 프로젝트를 잠근 상태에서 부른다 */
+    private String issueDocumentCode(Project project, DocumentType type) {
+        String prefix = type.codePrefix() + "-";
+        int max = documentRepository.findCodesStartingWith(project, prefix + "%").stream()
+                .map(code -> code.substring(prefix.length()))
+                .filter(rest -> rest.matches("\\d+"))
+                .mapToInt(Integer::parseInt)
+                .max().orElse(0);
+        return prefix + String.format("%03d", max + 1);
     }
 
     private DocumentCreateResponse afterVersionCreated(Project project, DocumentVersion version,
-                                                       BaselineChangeRequest baselineChange, CurrentMember member) {
+                                                       BaselineApplyRequest apply, CurrentMember member) {
         UUID createdBaselineId = null;
-        if (baselineChange != null) {
-            createdBaselineId = baselineService
-                    .createWithNewVersion(project, version, baselineChange, member.companyMemberId())
-                    .baselineId();
+        if (apply != null) {
+            createdBaselineId = baselineService.createWithNewVersion(project, version, apply.roleOrDefault(),
+                    apply.baselineEffectiveDate(), apply.changeReason(), member.companyMemberId()).baselineId();
         }
         ingestRequester.request(version);   // 커밋 후 처리됨 (DocumentIngestEventListener)
         return DocumentCreateResponse.of(version, createdBaselineId);

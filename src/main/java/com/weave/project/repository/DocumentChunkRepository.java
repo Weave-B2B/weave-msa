@@ -1,6 +1,9 @@
 package com.weave.project.repository;
 
 import com.weave.project.entity.DocumentChunk;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Page;
+import com.weave.project.entity.DocumentVersion;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -28,4 +31,11 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, UU
     /** ProjectFacade.findChunk: 페이지만 (조항을 모를 때) */
     Optional<DocumentChunk> findFirstByDocumentVersionDocumentVersionIdAndPageNumberOrderByStartOffsetAscDocumentChunkIdAsc(
             UUID documentVersionId, Integer pageNumber);
+
+    /** A-22 문서 버전의 청크 (정렬은 Pageable로) */
+    Page<DocumentChunk> findByDocumentVersion(DocumentVersion documentVersion, Pageable pageable);
+
+    /** A-22 문서 버전의 특정 페이지 청크 */
+    Page<DocumentChunk> findByDocumentVersionAndPageNumber(DocumentVersion documentVersion, Integer pageNumber,
+                                                            Pageable pageable);
 }

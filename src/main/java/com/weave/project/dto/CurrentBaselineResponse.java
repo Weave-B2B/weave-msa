@@ -14,6 +14,7 @@ public record CurrentBaselineResponse(
     public record ExcludedDocument(
             UUID documentId,
             String documentTitle,
+            String documentCode,
             DocumentType documentType,
             UUID latestDocumentVersionId,
             Integer latestDocumentVersionNo,

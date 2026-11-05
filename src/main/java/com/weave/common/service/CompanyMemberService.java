@@ -148,8 +148,11 @@ public class CompanyMemberService {
 
     private CompanyMemberResponse toResponse(CompanyMember member) {
         UUID userId = member.getUser() == null ? null : member.getUser().getUserId();
+        // 계정이 연결된 구성원은 계정 이름(Google 이름)을 보여준다. 초대 때 넣은 이름(이메일 앞부분 등)보다 우선
+        String accountName = member.getUser() == null ? null : member.getUser().getUserName();
+        String memberName = StringUtils.hasText(accountName) ? accountName.trim() : member.getMemberName();
         return new CompanyMemberResponse(member.getCompanyMemberId(), member.getCompany().getCompanyId(),
-                member.getCompany().getCompanyName(), userId, member.getMemberName(), member.getMemberEmail(),
+                member.getCompany().getCompanyName(), userId, memberName, member.getMemberEmail(),
                 member.getMemberRole(), member.getMemberStatus(), member.getCanApprove(), member.getCreatedAt());
     }
 }

@@ -66,8 +66,25 @@ public class Baseline {
         return baseline;
     }
 
+    /** 화면 "기준 종료/삭제" 시각·처리자 (화면 기준 추가, ERD 반영 필요) */
+    @Column(name = "ended_at")
+    private OffsetDateTime endedAt;
+
+    @Column(name = "ended_by")
+    private UUID endedBy;
+
+    public boolean isActive() {
+        return baselineStatus == BaselineStatus.ACTIVE;
+    }
+
     public void supersede() {
         this.baselineStatus = BaselineStatus.SUPERSEDED;
+    }
+
+    public void end(UUID endedBy) {
+        this.baselineStatus = BaselineStatus.ENDED;
+        this.endedAt = BusinessTime.now();
+        this.endedBy = endedBy;
     }
 
     public void linkChangeAgreement(UUID changeAgreementId) {

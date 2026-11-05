@@ -4,12 +4,14 @@ import com.weave.global.auth.CurrentMember;
 import com.weave.global.response.PageResponse;
 import com.weave.project.dto.DocumentCreateRequest;
 import com.weave.project.dto.DocumentCreateResponse;
+import com.weave.project.dto.DocumentNameCheckResponse;
 import com.weave.project.dto.DocumentSummaryResponse;
 import com.weave.project.dto.DocumentVersionCreateRequest;
 import com.weave.project.dto.DocumentVersionResponse;
 import com.weave.project.dto.DocumentVersionUpdateRequest;
 import com.weave.project.dto.ProcessingRetryResponse;
 import com.weave.project.dto.ProcessingStatusResponse;
+import com.weave.project.entity.enums.DocumentCategory;
 import com.weave.project.entity.enums.DocumentType;
 import com.weave.project.service.DocumentProcessingService;
 import com.weave.project.service.DocumentService;
@@ -31,7 +33,7 @@ import java.net.URI;
 import java.util.UUID;
 
 /**
- * A. 문서·버전 (A-11 ~ A-14, A-34) + 색인 상태 (A-20, A-21)
+ * A. 문서·버전 (A-11 ~ A-14, A-34) + 색인 상태 (A-20, A-21). 청크(A-22, A-23)는 DocumentChunkController
  */
 @RestController
 @RequestMapping("/api/v1/projects/{projectId}/documents")
@@ -50,13 +52,22 @@ public class DocumentController {
         return ResponseEntity.created(location).body(response);
     }
 
-    /** A-11 문서 목록 */
+    /** A-11 문서 목록 (유형 또는 분류 탭, 제목·문서 코드 검색) */
     @GetMapping
     public PageResponse<DocumentSummaryResponse> list(@PathVariable UUID projectId, CurrentMember member,
                                                       @RequestParam(required = false) DocumentType documentType,
+                                                      @RequestParam(required = false) DocumentCategory category,
+                                                      @RequestParam(required = false) String keyword,
                                                       @RequestParam(defaultValue = "0") int page,
                                                       @RequestParam(defaultValue = "20") int size) {
-        return documentService.list(projectId, member, documentType, page, size);
+        return documentService.list(projectId, member, documentType, category, keyword, page, size);
+    }
+
+    /** 같은 이름 문서 확인 — "동일한 이름이 있어요" */
+    @GetMapping("/name-check")
+    public DocumentNameCheckResponse checkName(@PathVariable UUID projectId, CurrentMember member,
+                                               @RequestParam String documentTitle) {
+        return documentService.checkName(projectId, member, documentTitle);
     }
 
     /** A-13 새 버전 등록 */
