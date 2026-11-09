@@ -1,0 +1,122 @@
+# 백엔드 PR 검증: dev/main으로 들어오는 PR마다 시크릿 스캔 + 빌드·테스트 + Docker 이미지 빌드 확인
+name: Backend CI
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev]          # 머지 후 dev가 깨졌는지도 확인
+  workflow_dispatch:         # Actions 탭에서 수동 실행
+
+# 같은 PR에 새 커밋이 올라오면 이전 실행은 취소
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # 0) 시크릿 스캔: 비밀번호·API 키·토큰이 커밋에 들어갔는지 전체 기록 검사
+  secret-scan:
+    name: 시크릿 스캔
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: 8.28.0
+    steps:
+      - name: 코드 받기 (전체 커밋 기록 포함)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: gitleaks 설치
+        run: |
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP" gitleaks
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      # 발견되면 실패(exit 1). --redact: 로그에 비밀값을 그대로 찍지 않음
+      - name: 시크릿 검사
+        run: |
+          gitleaks version
+          gitleaks git --redact --verbose .
+
+  # 1) Gradle 빌드 + 테스트 (실제 PostgreSQL 사용)
+  build-and-test:
+    name: 빌드·테스트
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    # 테스트가 @DataJpaTest(Replace.NONE), @SpringBootTest로 실제 DB를 쓰므로
+    # 로컬 compose와 같은 이미지로 PostgreSQL을 띄운다
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: weave
+          POSTGRES_USER: weave
+          POSTGRES_PASSWORD: weave
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U weave -d weave"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    # application.yml이 읽는 필수 환경변수 (값은 CI 전용, 실제 비밀 아님)
+    env:
+      SPRING_PROFILES_ACTIVE: local          # ddl-auto: update로 테이블 자동 생성
+      DB_URL: jdbc:postgresql://localhost:5432/weave
+      DB_USERNAME: weave
+      DB_PASSWORD: weave
+      GOOGLE_CLIENT_ID: ci-dummy-client-id
+
+    steps:
+      - name: 코드 받기
+        uses: actions/checkout@v4
+
+      - name: Java 25 설치
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Gradle 설정 (의존성 캐시)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: JWT 테스트 키 생성 (32바이트 이상 필요)
+        run: echo "APP_JWT_SECRET_BASE64=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+
+      - name: 빌드 + 테스트
+        run: ./gradlew build --no-daemon
+
+      - name: 테스트 리포트 업로드
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report
+          path: build/reports/tests/test
+          retention-days: 7
+
+  # 2) Dockerfile이 깨지지 않았는지 확인 (푸시는 하지 않음)
+  docker-build:
+    name: Docker 이미지 빌드 확인
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 코드 받기
+        uses: actions/checkout@v4
+
+      - name: Buildx 설정
+        uses: docker/setup-buildx-action@v3
+
+      - name: 이미지 빌드 (푸시 안 함)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: weave-backend:ci-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
