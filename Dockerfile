@@ -1,4 +1,5 @@
 # build.gradle의 toolchain 버전과 맞춘다 (변경 시 둘 다 수정)
+# ecr에 올라가는지 확인하기 위한 변경
 ARG JAVA_VERSION=25
 
 # 1단계: 빌드
