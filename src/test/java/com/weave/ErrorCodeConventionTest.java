@@ -40,7 +40,8 @@ class ErrorCodeConventionTest {
             "estimate", "ESTIMATE",
             "agreement", "AGREEMENT",
             "billing", "BILLING",
-            "common", "COMMON"
+            "common", "COMMON",
+            "run", "RUN"
     );
 
     @Test

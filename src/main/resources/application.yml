@@ -27,6 +27,10 @@ spring:
       write-bigdecimal-as-plain: true
 
 app:
+  internal:
+    # AI Server → Backend 내부 API(/internal/**) 서비스 토큰. 비어 있으면 모든 요청 거부
+    service-token: ${INTERNAL_SERVICE_TOKEN:}
+    max-payload-bytes: 1048576
   security:
     google:
       client-id: ${GOOGLE_CLIENT_ID}
