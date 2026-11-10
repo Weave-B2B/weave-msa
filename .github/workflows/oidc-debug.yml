@@ -1,0 +1,64 @@
+# [임시] GitHub OIDC → AWS 역할 인증 테스트
+# 원인을 찾으면 이 파일은 삭제한다
+name: OIDC 인증 테스트 (임시)
+
+on:
+  push:
+    branches: ['feat/#56']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  oidc-debug:
+    name: OIDC 인증 테스트
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      AWS_REGION: ap-northeast-2
+      ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+    steps:
+      # 대괄호 안에 공백이나 줄바꿈이 보이면 변수 값에 문제가 있는 것
+      - name: 1) 요청할 역할 ARN 확인
+        run: |
+          echo "AWS_ROLE_ARN 글자 수: ${#ROLE_ARN}"
+          printf '요청할 역할: [%s]\n' "$ROLE_ARN"
+
+      # 토큰 전체가 아니라 신뢰 정책 조건에 쓰이는 항목만 출력
+      - name: 2) GitHub가 발급한 토큰 내용 확인
+        run: |
+          TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
+          echo "$TOKEN" | python3 -c '
+          import sys, base64, json
+          p = sys.stdin.read().strip().split(".")[1]
+          p += "=" * (-len(p) % 4)
+          c = json.loads(base64.urlsafe_b64decode(p))
+          keys = ["iss", "aud", "sub", "repository", "repository_owner", "ref", "event_name"]
+          print(json.dumps({k: c.get(k) for k in keys}, indent=2, ensure_ascii=False))
+          '
+
+      # AWS에 직접 요청해서 AWS가 돌려주는 오류 메시지를 그대로 확인
+      - name: 3) AWS에 직접 역할 요청 (AWS CLI)
+        continue-on-error: true
+        run: |
+          TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r .value)
+          aws sts assume-role-with-web-identity \
+            --role-arn "$ROLE_ARN" \
+            --role-session-name oidc-debug \
+            --web-identity-token "$TOKEN" \
+            --duration-seconds 900 \
+            --query 'AssumedRoleUser.Arn' --output text
+
+      # ci-cd.yml과 같은 방식으로 인증
+      - name: 4) ci-cd.yml과 같은 방식으로 인증
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: 5) 인증 성공 시 로그인된 신원 확인
+        run: aws sts get-caller-identity
