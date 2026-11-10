@@ -1,5 +1,6 @@
 package com.weave.project.entity;
 
+import com.weave.global.util.BusinessTime;
 import jakarta.persistence.*;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -45,4 +46,17 @@ public class RateCardVersion {
     // 작성·처리자 (company_member) — ERD상 관계선 없이 ID만 보관
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
+
+    public static RateCardVersion create(Project project, int rateCardVersionNo, BigDecimal hoursPerMd,
+                                         String rateCurrency, LocalDate rateEffectiveDate, UUID createdBy) {
+        RateCardVersion version = new RateCardVersion();
+        version.project = project;
+        version.rateCardVersionNo = rateCardVersionNo;
+        version.hoursPerMd = hoursPerMd;
+        version.rateCurrency = rateCurrency;
+        version.rateEffectiveDate = rateEffectiveDate;
+        version.createdAt = BusinessTime.now();
+        version.createdBy = createdBy;
+        return version;
+    }
 }

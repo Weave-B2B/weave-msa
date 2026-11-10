@@ -2,13 +2,14 @@ package com.weave.common.entity;
 
 import jakarta.persistence.*;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.UUID;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 /**
- * company_member — G파트 소유 (ERD v0.6)
+ * company_member — G파트 소유 (ERD v0.6).
  */
 @Entity
 @Table(name = "company_member")
@@ -50,4 +51,69 @@ public class CompanyMember {
 
     @Column(name = "member_role", nullable = false, length = 30)
     private String memberRole;
+
+    /** Creates an invitation record. Sending an email is intentionally outside this API for MVP. */
+    public static CompanyMember newInvitation(Company company, String memberName, String memberEmail,
+                                              String memberRole, boolean canApprove, UUID createdBy) {
+        CompanyMember member = new CompanyMember();
+        member.company = company;
+        member.memberName = memberName;
+        member.memberEmail = memberEmail;
+        member.memberRole = memberRole;
+        member.memberStatus = "INVITED";
+        member.canApprove = canApprove;
+        member.createdAt = OffsetDateTime.now(ZoneOffset.UTC);
+        member.createdBy = createdBy;
+        return member;
+    }
+
+    /** 워크스페이스를 만든 사람 — OWNER, 승인 권한 있음, 바로 ACTIVE */
+    public static CompanyMember newOwner(Company company, AppUser user, String memberName, String memberEmail) {
+        CompanyMember member = new CompanyMember();
+        member.company = company;
+        member.user = user;
+        member.memberName = memberName;
+        member.memberEmail = memberEmail;
+        member.memberRole = "OWNER";
+        member.memberStatus = "ACTIVE";
+        member.canApprove = true;
+        member.createdAt = OffsetDateTime.now(ZoneOffset.UTC);
+        return member;
+    }
+
+    public boolean isInvited() {
+        return "INVITED".equalsIgnoreCase(memberStatus);
+    }
+
+    /** 초대 수락 — 사용자와 연결하고 ACTIVE로 바꾼다. 이름은 계정 이름으로 바꾸고, 역할·승인 권한은 초대 때 값을 그대로 쓴다 */
+    public void acceptInvitation(AppUser user) {
+        linkUser(user);
+        this.memberStatus = "ACTIVE";
+        if (user.getUserName() != null && !user.getUserName().isBlank()) {
+            this.memberName = user.getUserName().trim();
+        }
+    }
+
+    public void updateMembership(String memberRole, Boolean canApprove, String memberStatus) {
+        if (memberRole != null && !memberRole.isBlank()) {
+            this.memberRole = memberRole.trim();
+        }
+        if (canApprove != null) {
+            this.canApprove = canApprove;
+        }
+        if (memberStatus != null && !memberStatus.isBlank()) {
+            this.memberStatus = memberStatus.trim();
+        }
+    }
+
+    /**
+     * Google에서 검증한 이메일과 초대 이메일이 일치할 때, 미연결 초대 구성원을 실제 사용자와 연결한다.
+     * 권한/상태 값은 변경하지 않는다.
+     */
+    public void linkUser(AppUser user) {
+        if (this.user != null && !this.user.getUserId().equals(user.getUserId())) {
+            throw new IllegalStateException("이미 다른 사용자와 연결된 회사 구성원입니다.");
+        }
+        this.user = user;
+    }
 }

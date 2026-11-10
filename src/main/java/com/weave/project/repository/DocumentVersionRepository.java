@@ -1,9 +1,43 @@
 package com.weave.project.repository;
 
+import com.weave.project.entity.Document;
 import com.weave.project.entity.DocumentVersion;
+import com.weave.project.entity.Project;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface DocumentVersionRepository extends JpaRepository<DocumentVersion, UUID> {
+
+    @Query("select coalesce(max(v.documentVersionNo), 0) from DocumentVersion v where v.document = :document")
+    int findMaxVersionNo(@Param("document") Document document);
+
+    Optional<DocumentVersion> findByDocumentVersionIdAndDocument(UUID documentVersionId, Document document);
+
+    Page<DocumentVersion> findByDocument(Document document, Pageable pageable);
+
+    /** 프로젝트 안의 문서 버전만 (문서 함께 조회) */
+    @Query("select v from DocumentVersion v join fetch v.document d "
+            + "where v.documentVersionId in :ids and d.project = :project")
+    List<DocumentVersion> findAllInProject(@Param("ids") Collection<UUID> ids, @Param("project") Project project);
+
+    /** 문서별 최신 버전 */
+    @Query("select v from DocumentVersion v where v.document in :documents and v.documentVersionNo = "
+            + "(select max(v2.documentVersionNo) from DocumentVersion v2 where v2.document = v.document)")
+    List<DocumentVersion> findLatestByDocuments(@Param("documents") Collection<Document> documents);
+
+    /** [documentId(UUID), 최신 버전 번호(Integer)] — 프로젝트의 모든 문서 */
+    @Query("select v.document.documentId, max(v.documentVersionNo) from DocumentVersion v "
+            + "where v.document.project = :project group by v.document.documentId")
+    List<Object[]> findLatestVersionNos(@Param("project") Project project);
+
+    /** ProjectFacade: 문서 버전이 그 프로젝트 소속인지 확인 */
+    boolean existsByDocumentVersionIdAndDocumentProjectProjectId(UUID documentVersionId, UUID projectId);
 }

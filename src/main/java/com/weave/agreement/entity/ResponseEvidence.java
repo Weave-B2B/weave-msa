@@ -10,7 +10,8 @@ import lombok.NoArgsConstructor;
  * response_evidence — E파트 소유 (ERD v0.6)
  */
 @Entity
-@Table(name = "response_evidence")
+@Table(name = "response_evidence", uniqueConstraints = @UniqueConstraint(
+        name = "uk_response_evidence_file", columnNames = {"customer_response_id", "file_object_id"}))
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class ResponseEvidence {
@@ -27,4 +28,11 @@ public class ResponseEvidence {
     // FK -> file_object (A파트 project) : 다른 파트는 ID로만 참조
     @Column(name = "file_object_id", nullable = false)
     private UUID fileObjectId;
+
+    public static ResponseEvidence create(CustomerResponse response, UUID fileObjectId) {
+        ResponseEvidence evidence = new ResponseEvidence();
+        evidence.customerResponse = response;
+        evidence.fileObjectId = fileObjectId;
+        return evidence;
+    }
 }

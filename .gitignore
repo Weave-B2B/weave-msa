@@ -13,3 +13,6 @@ out/
 bin/
 .DS_Store
 .env
+
+# 비밀 설정 (템플릿: src/main/resources/application-secret.example.yml)
+application-secret.yml

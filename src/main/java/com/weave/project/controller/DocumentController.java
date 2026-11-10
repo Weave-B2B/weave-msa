@@ -1,0 +1,113 @@
+package com.weave.project.controller;
+
+import com.weave.global.auth.CurrentMember;
+import com.weave.global.response.PageResponse;
+import com.weave.project.dto.DocumentCreateRequest;
+import com.weave.project.dto.DocumentCreateResponse;
+import com.weave.project.dto.DocumentNameCheckResponse;
+import com.weave.project.dto.DocumentSummaryResponse;
+import com.weave.project.dto.DocumentVersionCreateRequest;
+import com.weave.project.dto.DocumentVersionResponse;
+import com.weave.project.dto.DocumentVersionUpdateRequest;
+import com.weave.project.dto.ProcessingRetryResponse;
+import com.weave.project.dto.ProcessingStatusResponse;
+import com.weave.project.entity.enums.DocumentCategory;
+import com.weave.project.entity.enums.DocumentType;
+import com.weave.project.service.DocumentProcessingService;
+import com.weave.project.service.DocumentService;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.net.URI;
+import java.util.UUID;
+
+/**
+ * A. 문서·버전 (A-11 ~ A-14, A-34) + 색인 상태 (A-20, A-21). 청크(A-22, A-23)는 DocumentChunkController
+ */
+@RestController
+@RequestMapping("/api/v1/projects/{projectId}/documents")
+@RequiredArgsConstructor
+public class DocumentController {
+
+    private final DocumentService documentService;
+    private final DocumentProcessingService processingService;
+
+    /** A-12 문서 등록 (첫 버전) */
+    @PostMapping
+    public ResponseEntity<DocumentCreateResponse> create(@PathVariable UUID projectId, CurrentMember member,
+                                                         @Valid @RequestBody DocumentCreateRequest request) {
+        DocumentCreateResponse response = documentService.create(projectId, member, request);
+        URI location = URI.create("/api/v1/projects/" + projectId + "/documents/" + response.documentId());
+        return ResponseEntity.created(location).body(response);
+    }
+
+    /** A-11 문서 목록 (유형 또는 분류 탭, 제목·문서 코드 검색) */
+    @GetMapping
+    public PageResponse<DocumentSummaryResponse> list(@PathVariable UUID projectId, CurrentMember member,
+                                                      @RequestParam(required = false) DocumentType documentType,
+                                                      @RequestParam(required = false) DocumentCategory category,
+                                                      @RequestParam(required = false) String keyword,
+                                                      @RequestParam(defaultValue = "0") int page,
+                                                      @RequestParam(defaultValue = "20") int size) {
+        return documentService.list(projectId, member, documentType, category, keyword, page, size);
+    }
+
+    /** 같은 이름 문서 확인 — "동일한 이름이 있어요" */
+    @GetMapping("/name-check")
+    public DocumentNameCheckResponse checkName(@PathVariable UUID projectId, CurrentMember member,
+                                               @RequestParam String documentTitle) {
+        return documentService.checkName(projectId, member, documentTitle);
+    }
+
+    /** A-13 새 버전 등록 */
+    @PostMapping("/{documentId}/versions")
+    @ResponseStatus(HttpStatus.CREATED)
+    public DocumentCreateResponse addVersion(@PathVariable UUID projectId, @PathVariable UUID documentId,
+                                             CurrentMember member,
+                                             @Valid @RequestBody DocumentVersionCreateRequest request) {
+        return documentService.addVersion(projectId, documentId, member, request);
+    }
+
+    /** A-14 버전 이력 */
+    @GetMapping("/{documentId}/versions")
+    public PageResponse<DocumentVersionResponse> listVersions(@PathVariable UUID projectId,
+                                                              @PathVariable UUID documentId, CurrentMember member,
+                                                              @RequestParam(defaultValue = "0") int page,
+                                                              @RequestParam(defaultValue = "20") int size) {
+        return documentService.listVersions(projectId, documentId, member, page, size);
+    }
+
+    /** A-34 버전 승인 상태 변경 */
+    @PatchMapping("/{documentId}/versions/{documentVersionId}")
+    public DocumentVersionResponse updateVersion(@PathVariable UUID projectId, @PathVariable UUID documentId,
+                                                 @PathVariable UUID documentVersionId, CurrentMember member,
+                                                 @Valid @RequestBody DocumentVersionUpdateRequest request) {
+        return documentService.updateVersion(projectId, documentId, documentVersionId, member, request);
+    }
+
+    /** A-20 색인 상태 조회 */
+    @GetMapping("/{documentId}/versions/{documentVersionId}/processing")
+    public ProcessingStatusResponse getProcessing(@PathVariable UUID projectId, @PathVariable UUID documentId,
+                                                  @PathVariable UUID documentVersionId, CurrentMember member) {
+        return processingService.getStatus(projectId, documentId, documentVersionId, member);
+    }
+
+    /** A-21 색인 재시도 */
+    @PostMapping("/{documentId}/versions/{documentVersionId}/processing/retry")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public ProcessingRetryResponse retryProcessing(@PathVariable UUID projectId, @PathVariable UUID documentId,
+                                                   @PathVariable UUID documentVersionId, CurrentMember member) {
+        return processingService.retry(projectId, documentId, documentVersionId, member);
+    }
+}

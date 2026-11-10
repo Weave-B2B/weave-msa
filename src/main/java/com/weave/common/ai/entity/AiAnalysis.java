@@ -2,6 +2,7 @@ package com.weave.common.ai.entity;
 
 import jakarta.persistence.*;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.UUID;
 import lombok.AccessLevel;
 import lombok.Getter;
@@ -40,6 +41,10 @@ public class AiAnalysis {
     @Column(name = "input_hash", length = 64, columnDefinition = "char(64)")
     private String inputHash;
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "input_snapshot", columnDefinition = "jsonb")
+    private String inputSnapshot;
+
     @Column(name = "analysis_status", nullable = false, length = 30)
     private String analysisStatus;
 
@@ -65,4 +70,48 @@ public class AiAnalysis {
 
     @Column(name = "retryable")
     private Boolean retryable;
+
+    public static AiAnalysis pendingProposalDraft(UUID reviewVersionId, UUID requestedBy,
+            String inputHash, OffsetDateTime now) {
+        AiAnalysis analysis = new AiAnalysis();
+        analysis.reviewVersionId = reviewVersionId;
+        analysis.analysisType = "PROPOSAL_DRAFT";
+        analysis.inputHash = inputHash;
+        analysis.analysisStatus = "PENDING";
+        analysis.retryCount = 0;
+        analysis.analysisCreatedAt = now;
+        analysis.requestedBy = requestedBy;
+        analysis.retryable = true;
+        return analysis;
+    }
+
+    public static AiAnalysis queued(UUID reviewVersionId, String analysisType, String inputSnapshot,
+                                    String inputHash, UUID requestedBy, OffsetDateTime requestedAt) {
+        AiAnalysis analysis = new AiAnalysis();
+        analysis.reviewVersionId = reviewVersionId;
+        analysis.analysisType = analysisType;
+        analysis.inputSnapshot = inputSnapshot;
+        analysis.inputHash = inputHash;
+        analysis.analysisStatus = "QUEUED";
+        analysis.retryCount = 0;
+        analysis.analysisCreatedAt = requestedAt;
+        analysis.requestedBy = requestedBy;
+        analysis.retryable = false;
+        return analysis;
+    }
+
+    public void complete(String output, OffsetDateTime completedAt) {
+        this.result = output;
+        this.analysisStatus = "COMPLETED";
+        this.errorCode = null;
+        this.retryable = false;
+        this.completedAt = completedAt;
+    }
+
+    public void fail(String failureCode, boolean canRetry, OffsetDateTime completedAt) {
+        this.analysisStatus = "FAILED";
+        this.errorCode = failureCode;
+        this.retryable = canRetry;
+        this.completedAt = completedAt;
+    }
 }

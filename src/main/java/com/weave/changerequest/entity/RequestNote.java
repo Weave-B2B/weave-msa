@@ -25,7 +25,7 @@ public class RequestNote {
     @JoinColumn(name = "change_request_id", nullable = false)
     private ChangeRequest changeRequest;
 
-    // FK -> company_member (G파트 common) : 다른 파트는 ID로만 참조
+    // G파트 company_member는 UUID로만 참조한다.
     @Column(name = "company_member_id", nullable = false)
     private UUID companyMemberId;
 
@@ -34,4 +34,19 @@ public class RequestNote {
 
     @Column(name = "note_created_at", nullable = false)
     private OffsetDateTime noteCreatedAt;
+
+    public static RequestNote create(
+            ChangeRequest changeRequest,
+            UUID companyMemberId,
+            String body,
+            OffsetDateTime createdAt
+    ) {
+        RequestNote note = new RequestNote();
+        note.changeRequest = changeRequest;
+        note.companyMemberId = companyMemberId;
+        note.body = body;
+        note.noteCreatedAt = createdAt;
+
+        return note;
+    }
 }

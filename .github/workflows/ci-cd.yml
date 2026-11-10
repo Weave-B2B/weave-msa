@@ -1,0 +1,181 @@
+# 백엔드 CI/CD
+#   CI : [시크릿 스캔] + [빌드·테스트] 동시 실행 → 둘 다 통과하면 → [Docker 이미지 빌드]
+#   CD : dev/main에 머지된 경우에만 이미지를 ECR에 푸시 (태그: dev-<SHA>, main-<SHA>)
+name: Backend CI/CD
+
+on:
+  pull_request:
+    branches: [dev, main]    # PR: 검사 + 이미지 빌드 확인까지만 (푸시 안 함)
+  push:
+    branches: [dev, main]    # 머지: 검사 통과 시 ECR 푸시
+  workflow_dispatch:         # Actions 탭에서 수동 실행 (푸시 안 함)
+
+# PR에 새 커밋이 오면 이전 실행 취소. dev/main 푸시는 중간에 끊기지 않도록 취소하지 않음
+concurrency:
+  group: ci-cd-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # ── CI 1) 시크릿 스캔 (빌드·테스트와 동시 실행) ─────────────────────────────
+  # 비밀번호·API 키·토큰이 커밋에 들어갔는지 전체 기록 검사
+  secret-scan:
+    name: 시크릿 스캔
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: 8.28.0
+    steps:
+      - name: 코드 받기 (전체 커밋 기록 포함)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: gitleaks 설치
+        run: |
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP" gitleaks
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      # 발견되면 실패(exit 1). --redact: 로그에 비밀값을 그대로 찍지 않음
+      - name: 시크릿 검사
+        run: |
+          gitleaks version
+          gitleaks git --redact --verbose .
+
+  # ── CI 2) Gradle 빌드 + 테스트 (시크릿 스캔과 동시 실행) ────────────────────
+  build-and-test:
+    name: 빌드·테스트
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    # 테스트가 @DataJpaTest(Replace.NONE), @SpringBootTest로 실제 DB를 쓰므로
+    # 로컬 compose와 같은 이미지로 PostgreSQL을 띄운다
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: weave
+          POSTGRES_USER: weave
+          POSTGRES_PASSWORD: weave
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U weave -d weave"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    # application.yml이 읽는 필수 환경변수 (값은 CI 전용, 실제 비밀 아님)
+    env:
+      SPRING_PROFILES_ACTIVE: local          # ddl-auto: update로 테이블 자동 생성
+      DB_URL: jdbc:postgresql://localhost:5432/weave
+      DB_USERNAME: weave
+      DB_PASSWORD: weave
+      GOOGLE_CLIENT_ID: ci-dummy-client-id
+
+    steps:
+      - name: 코드 받기
+        uses: actions/checkout@v4
+
+      - name: Java 25 설치
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Gradle 설정 (의존성 캐시)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: JWT 테스트 키 생성 (32바이트 이상 필요)
+        run: echo "APP_JWT_SECRET_BASE64=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+
+      - name: 빌드 + 테스트
+        run: ./gradlew build --no-daemon
+
+      - name: 테스트 리포트 업로드
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report
+          path: build/reports/tests/test
+          retention-days: 7
+
+  # ── CI 3) Docker 이미지 빌드 → CD) dev/main 머지일 때만 ECR 푸시 ───────────
+  # 시크릿 스캔과 빌드·테스트가 모두 통과해야 실행된다
+  # 같은 작업 안에서 빌드한 이미지를 그대로 푸시해서 두 번 빌드하지 않는다
+  image:
+    name: 이미지 빌드 / ECR 푸시
+    needs: [secret-scan, build-and-test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write        # GitHub OIDC로 AWS 임시 권한을 받기 위해 필요
+    env:
+      ECR_REPOSITORY: weave-backend
+      AWS_REGION: ap-northeast-2
+      # 레포 변수(Settings > Secrets and variables > Actions > Variables)로 설정
+      #   AWS_ROLE_ARN   : GitHub Actions용 IAM 역할 ARN (설정 전에는 푸시를 건너뜀)
+      #   IMAGE_PLATFORM : 노드 아키텍처 (linux/amd64 또는 linux/arm64, 기본 linux/amd64)
+      IMAGE_PLATFORM: ${{ vars.IMAGE_PLATFORM || 'linux/amd64' }}
+      SHOULD_PUSH: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && vars.AWS_ROLE_ARN != '' }}
+    steps:
+      - name: 코드 받기
+        uses: actions/checkout@v4
+
+      # dev 머지 → dev-<SHA 7자리>, main 머지 → main-<SHA 7자리>, PR·수동 실행 → ci-<SHA 7자리>(푸시 안 함)
+      - name: 이미지 태그 정하기
+        id: meta
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}-${SHORT_SHA}"
+          else
+            TAG="ci-${SHORT_SHA}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "이미지 태그: ${TAG}"
+
+      # arm64 이미지를 x86 러너에서 빌드할 때 필요
+      - name: QEMU 설정
+        if: contains(env.IMAGE_PLATFORM, 'arm64')
+        uses: docker/setup-qemu-action@v3
+
+      - name: Buildx 설정
+        uses: docker/setup-buildx-action@v3
+
+      - name: AWS 인증 (OIDC, 액세스 키 저장 없음)
+        if: env.SHOULD_PUSH == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: ECR 로그인
+        if: env.SHOULD_PUSH == 'true'
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: 이미지 빌드 (dev/main 머지 시 ECR 푸시)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ env.IMAGE_PLATFORM }}
+          push: ${{ env.SHOULD_PUSH == 'true' }}
+          tags: ${{ env.SHOULD_PUSH == 'true' && format('{0}/{1}:{2}', steps.ecr.outputs.registry, env.ECR_REPOSITORY, steps.meta.outputs.tag) || format('{0}:{1}', env.ECR_REPOSITORY, steps.meta.outputs.tag) }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: 결과 요약
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          if [ "$SHOULD_PUSH" = "true" ]; then
+            echo "ECR 푸시 완료: ${REGISTRY}/${ECR_REPOSITORY}:${TAG} (${IMAGE_PLATFORM})" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "이미지 빌드 확인만 함 (푸시 안 함): ${ECR_REPOSITORY}:${TAG} (${IMAGE_PLATFORM})" >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -11,5 +11,18 @@ services:
       - "5432:5432"
     volumes:
       - weave-pgdata:/var/lib/postgresql/data
+  localstack:
+    image: localstack/localstack:4.0.3@sha256:17c2f79ca4e1f804eb912291a19713d4134806325ef0d21d4c1053161dfa72d0
+    container_name: weave-localstack
+    environment:
+      SERVICES: s3
+      PERSISTENCE: "1"
+    ports:
+      - "127.0.0.1:4566:4566"
+    volumes:
+      - weave-localstack-data:/var/lib/localstack
+      - ./docker/localstack/init-s3.sh:/etc/localstack/init/ready.d/init-s3.sh:ro
 volumes:
+  weave-localstack-data:
+    name: weave-localstack-data
   weave-pgdata:

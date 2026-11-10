@@ -1,0 +1,18 @@
+package com.weave.global.storage;
+
+import java.util.OptionalLong;
+
+/**
+ * 파일 저장소 (S3). 파일 내용은 서버를 거치지 않고 클라이언트가 Presigned URL로 직접 올리고 받는다.
+ */
+public interface ObjectStorage {
+
+    /** 업로드용 PUT URL. 클라이언트는 같은 Content-Type 헤더로 PUT 해야 한다. */
+    PresignedUrl presignUpload(String objectKey, String contentType);
+
+    /** 다운로드용 GET URL. inline=true면 브라우저에서 열고, false면 다운로드 */
+    PresignedUrl presignDownload(String objectKey, String filename, String contentType, boolean inline);
+
+    /** 저장된 객체 크기. 객체가 없으면 empty */
+    OptionalLong findObjectSize(String objectKey);
+}

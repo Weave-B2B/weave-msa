@@ -6,6 +6,7 @@ import java.util.UUID;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import com.weave.billing.domain.BillingConditionStatus;
 
 /**
  * billing_condition — F파트 소유 (ERD v0.6)
@@ -29,7 +30,8 @@ public class BillingCondition {
     private String conditionText;
 
     @Column(name = "condition_status", nullable = false, length = 30)
-    private String conditionStatus;
+    @Enumerated(EnumType.STRING)
+    private BillingConditionStatus conditionStatus;
 
     // FK -> file_object (A파트 project) : 다른 파트는 ID로만 참조
     @Column(name = "file_object_id")
@@ -41,4 +43,19 @@ public class BillingCondition {
 
     @Column(name = "checked_at")
     private OffsetDateTime checkedAt;
+
+    public static BillingCondition create(UUID agreementId, String text, UUID fileObjectId) {
+        BillingCondition condition = new BillingCondition();
+        condition.changeAgreementId = agreementId;
+        condition.conditionText = text;
+        condition.conditionStatus = BillingConditionStatus.PENDING;
+        condition.fileObjectId = fileObjectId;
+        return condition;
+    }
+
+    public void changeStatus(BillingConditionStatus status, UUID actorId, OffsetDateTime checkedAt) {
+        this.conditionStatus = status;
+        this.companyMemberId = actorId;
+        this.checkedAt = checkedAt;
+    }
 }

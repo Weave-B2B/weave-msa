@@ -1,9 +1,34 @@
 package com.weave.project.repository;
 
 import com.weave.project.entity.Baseline;
+import com.weave.project.entity.Project;
+import com.weave.project.entity.enums.BaselineStatus;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
+import java.util.Optional;
 import java.util.UUID;
 
 public interface BaselineRepository extends JpaRepository<Baseline, UUID> {
+
+    Optional<Baseline> findFirstByProjectAndBaselineStatus(Project project, BaselineStatus baselineStatus);
+
+    @Query("select coalesce(max(b.baselineVersionNo), 0) from Baseline b where b.project = :project")
+    int findMaxVersionNo(@Param("project") Project project);
+
+    Page<Baseline> findByProject(Project project, Pageable pageable);
+
+    /** 가장 최근 기준선 (현재 기준선이 없을 때, 종료된 기준선을 이전 기준선으로 본다) */
+    Optional<Baseline> findFirstByProjectOrderByBaselineVersionNoDesc(Project project);
+
+    Optional<Baseline> findByBaselineIdAndProject(UUID baselineId, Project project);
+
+    /** ProjectFacade: 다른 파트에 현재 기준선을 알려줄 때 */
+    Optional<Baseline> findFirstByProjectProjectIdAndBaselineStatus(UUID projectId, BaselineStatus baselineStatus);
+
+    /** ProjectFacade: 기준선이 그 프로젝트 소속인지 확인 */
+    boolean existsByBaselineIdAndProjectProjectId(UUID baselineId, UUID projectId);
 }
