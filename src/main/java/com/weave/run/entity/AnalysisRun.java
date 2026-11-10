@@ -215,6 +215,11 @@ public class AnalysisRun {
         touch(now);
     }
 
+    /** 입력 문서가 추가됐음을 알리기 위해 revision만 올린다(Agent 상태·결과는 바꾸지 않는다). */
+    public void recordInput(OffsetDateTime now) {
+        touch(now);
+    }
+
     /** 결과가 있는 하위 Agent만 stale로 표시한다. 결과와 포인터는 지우지 않는다. */
     private void markDownstreamStale(AgentType changed) {
         for (AnalysisRunAgent other : agents) {

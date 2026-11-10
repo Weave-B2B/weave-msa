@@ -1,6 +1,7 @@
 package com.weave.run.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -18,6 +19,8 @@ import com.weave.run.dto.RunDtos.PendingReviewView;
 import com.weave.run.dto.RunDtos.RecordEditRequest;
 import com.weave.run.dto.RunDtos.RequestReviewRequest;
 import com.weave.run.dto.RunDtos.ResolveReviewRequest;
+import com.weave.run.dto.RunDtos.RunInputsView;
+import com.weave.run.dto.RunDtos.SubmitInputRequest;
 import com.weave.run.dto.RunDtos.RunStateView;
 import com.weave.run.dto.RunDtos.StartAgentRequest;
 import com.weave.run.dto.RunDtos.StateChangeReceipt;
@@ -26,6 +29,7 @@ import com.weave.run.entity.AnalysisRun;
 import com.weave.run.entity.AnalysisRunAgent;
 import com.weave.run.entity.ResultExecutionStatus;
 import com.weave.run.entity.RunStatus;
+import com.weave.run.entity.RunInput;
 import com.weave.run.entity.RunOperation;
 import com.weave.run.entity.RunReviewResolution;
 import com.weave.run.entity.RunResult;
@@ -33,6 +37,7 @@ import com.weave.run.exception.RunErrorCode;
 import com.weave.run.exception.RunStateException;
 import com.weave.run.repository.AnalysisRunRepository;
 import com.weave.run.repository.RunOperationRepository;
+import com.weave.run.repository.RunInputRepository;
 import com.weave.run.repository.RunReviewResolutionRepository;
 import com.weave.run.repository.RunResultRepository;
 import java.nio.charset.StandardCharsets;
@@ -59,11 +64,13 @@ public class RunStateService {
     private static final String EDIT = "RECORD_EDIT";
     private static final String REVIEW = "REQUEST_REVIEW";
     private static final String RESOLVE = "RESOLVE_REVIEW";
+    private static final String INPUT = "SUBMIT_INPUT";
 
     private final AnalysisRunRepository runs;
     private final RunResultRepository results;
     private final RunOperationRepository operations;
     private final RunReviewResolutionRepository resolutions;
+    private final RunInputRepository inputs;
     private final CommonFacade commonFacade;
     private final ChangeRequestFacade changeRequestFacade;
     private final InternalRunProperties properties;
@@ -73,13 +80,15 @@ public class RunStateService {
 
     public RunStateService(AnalysisRunRepository runs, RunResultRepository results,
                            RunOperationRepository operations,
-                           RunReviewResolutionRepository resolutions, CommonFacade commonFacade,
+                           RunReviewResolutionRepository resolutions, RunInputRepository inputs,
+                           CommonFacade commonFacade,
                            ChangeRequestFacade changeRequestFacade, InternalRunProperties properties,
                            ObjectMapper objectMapper, Clock clock) {
         this.runs = runs;
         this.results = results;
         this.operations = operations;
         this.resolutions = resolutions;
+        this.inputs = inputs;
         this.commonFacade = commonFacade;
         this.changeRequestFacade = changeRequestFacade;
         this.properties = properties;
@@ -101,6 +110,17 @@ public class RunStateService {
         AnalysisRun run = runs.findByChangeRequestId(request.changeRequestId()).orElseGet(() ->
                 runs.saveAndFlush(AnalysisRun.create(request.projectId(), request.changeRequestId(),
                         actorMemberId, now())));
+        // 최초 입력은 한 번만 고정한다(이미 있으면 기존 값을 유지).
+        if (request.agent1Input() != null && request.rateCardId() != null && !request.rateCardId().isBlank()
+                && inputs.findFirstByRunIdAndKindOrderByInputRevisionDesc(run.getRunId(),
+                RunInput.REQUEST_INPUT).isEmpty()) {
+            ObjectNode payload = objectMapper.createObjectNode();
+            payload.set("agent1_input", request.agent1Input());
+            payload.put("rate_card_id", request.rateCardId());
+            String json = serialize(payload);
+            requirePayloadSize(json);
+            inputs.save(RunInput.of(run.getRunId(), RunInput.REQUEST_INPUT, 1, json, actorMemberId, null, now()));
+        }
         return toView(run);
     }
 
@@ -209,6 +229,42 @@ public class RunStateService {
                     return new StateChangeReceipt(runId, request.operationId(), run.getStateRevision(),
                             run.getStatus(), null, null, false);
                 });
+    }
+
+    /** 입력 문서를 추가하고 state_revision을 올린다. Agent 상태·결과는 바꾸지 않는다. */
+    @Transactional
+    public StateChangeReceipt submitInput(UUID actorMemberId, UUID runId, SubmitInputRequest request) {
+        if (!actorMemberId.equals(request.submittedBy())) {
+            throw new BusinessException(GlobalErrorCode.FORBIDDEN, "submitted_by가 요청 사용자와 다릅니다.");
+        }
+        String payload = serialize(request.payload());
+        requirePayloadSize(payload);
+        return write(actorMemberId, runId, request.operationId(), INPUT, digest(INPUT, request),
+                request.expectedStateRevision(), (run) -> {
+                    int next = inputs.findFirstByRunIdAndKindOrderByInputRevisionDesc(runId, request.kind())
+                            .map(i -> i.getInputRevision() + 1).orElse(1);
+                    OffsetDateTime now = now();
+                    inputs.save(RunInput.of(runId, request.kind(), next, payload, request.submittedBy(),
+                            request.operationId(), now));
+                    run.recordInput(now);
+                    return new StateChangeReceipt(runId, request.operationId(), run.getStateRevision(),
+                            run.getStatus(), null, null, false);
+                });
+    }
+
+    @Transactional(readOnly = true)
+    public RunInputsView getInputs(UUID actorMemberId, UUID runId) {
+        AnalysisRun run = runs.findSnapshot(runId)
+                .orElseThrow(() -> new RunStateException(RunErrorCode.NOT_FOUND, "Run을 찾을 수 없습니다: " + runId));
+        commonFacade.assertProjectAccess(actorMemberId, run.getProjectId());
+        RunInput request = inputs.findFirstByRunIdAndKindOrderByInputRevisionDesc(runId, RunInput.REQUEST_INPUT)
+                .orElseThrow(() -> new RunStateException(RunErrorCode.INPUT_NOT_FOUND,
+                        "Run의 최초 입력이 저장되어 있지 않습니다: " + runId));
+        ObjectNode body = parse(request.getPayload());
+        var review = inputs.findFirstByRunIdAndKindOrderByInputRevisionDesc(runId, RunInput.PM_REVIEW);
+        return new RunInputsView(runId, body.get("agent1_input"), body.path("rate_card_id").asText(null),
+                review.map(r -> (JsonNode) parse(r.getPayload())).orElse(null),
+                review.map(RunInput::getInputRevision).orElse(null));
     }
 
     @Transactional(readOnly = true)

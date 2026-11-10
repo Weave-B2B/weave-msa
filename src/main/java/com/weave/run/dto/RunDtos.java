@@ -1,5 +1,6 @@
 package com.weave.run.dto;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -22,7 +23,36 @@ public final class RunDtos {
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-    public record CreateRunRequest(@NotNull UUID projectId, @NotNull UUID changeRequestId) {
+    public record CreateRunRequest(@NotNull UUID projectId, @NotNull UUID changeRequestId,
+                                   JsonNode agent1Input, String rateCardId) {
+
+        public CreateRunRequest(UUID projectId, UUID changeRequestId) {
+            this(projectId, changeRequestId, null, null);
+        }
+    }
+
+    /** payload는 AI의 PMReview JSON을 그대로 담는다. Backend는 내용을 해석하지 않는다. */
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record SubmitInputRequest(@NotNull @PositiveOrZero Long expectedStateRevision,
+                                     @NotBlank String operationId,
+                                     @NotBlank String kind,
+                                     @NotNull UUID submittedBy,
+                                     @NotNull JsonNode payload) {
+
+        public SubmitInputRequest {
+            if (kind != null && !kind.equals("PM_REVIEW")) {
+                throw new IllegalArgumentException("지원하지 않는 kind: " + kind);
+            }
+            if (payload != null && !payload.isObject()) {
+                throw new IllegalArgumentException("payload는 JSON 객체여야 합니다");
+            }
+        }
+    }
+
+    /** AI RunInputs(agent1_input, rate_card_id, pm_review)와 같은 모양. */
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record RunInputsView(UUID runId, JsonNode agent1Input, String rateCardId, JsonNode pmReview,
+                                Integer pmReviewRevision) {
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)

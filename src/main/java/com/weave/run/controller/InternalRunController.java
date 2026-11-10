@@ -8,6 +8,8 @@ import com.weave.run.dto.RunDtos.CreateRunRequest;
 import com.weave.run.dto.RunDtos.RecordEditRequest;
 import com.weave.run.dto.RunDtos.RequestReviewRequest;
 import com.weave.run.dto.RunDtos.ResolveReviewRequest;
+import com.weave.run.dto.RunDtos.RunInputsView;
+import com.weave.run.dto.RunDtos.SubmitInputRequest;
 import com.weave.run.dto.RunDtos.RunStateView;
 import com.weave.run.dto.RunDtos.StartAgentRequest;
 import com.weave.run.dto.RunDtos.StateChangeReceipt;
@@ -79,6 +81,19 @@ public class InternalRunController {
                                             @PathVariable UUID runId,
                                             @Valid @RequestBody ResolveReviewRequest request) {
         return service.resolveReview(actor(actor), runId, request);
+    }
+
+    @PostMapping("/{runId}/inputs")
+    public StateChangeReceipt submitInput(@RequestHeader(value = ACTOR_HEADER, required = false) String actor,
+                                          @PathVariable UUID runId,
+                                          @Valid @RequestBody SubmitInputRequest request) {
+        return service.submitInput(actor(actor), runId, request);
+    }
+
+    @GetMapping("/{runId}/inputs")
+    public RunInputsView getInputs(@RequestHeader(value = ACTOR_HEADER, required = false) String actor,
+                                   @PathVariable UUID runId) {
+        return service.getInputs(actor(actor), runId);
     }
 
     @GetMapping("/{runId}/results/{resultId}")

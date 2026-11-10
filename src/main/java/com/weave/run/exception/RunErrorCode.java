@@ -15,6 +15,7 @@ public enum RunErrorCode implements ErrorCode {
 
     NOT_FOUND(HttpStatus.NOT_FOUND, "RUN_NOT_FOUND", "Run을 찾을 수 없습니다.", false),
     RESULT_NOT_FOUND(HttpStatus.NOT_FOUND, "RUN_RESULT_NOT_FOUND", "결과를 찾을 수 없습니다.", false),
+    INPUT_NOT_FOUND(HttpStatus.NOT_FOUND, "RUN_INPUT_NOT_FOUND", "Run 입력을 찾을 수 없습니다.", false),
     STATE_REVISION_CONFLICT(HttpStatus.CONFLICT, "RUN_STATE_REVISION_CONFLICT", "state_revision이 일치하지 않습니다.", false),
     OPERATION_CONFLICT(HttpStatus.CONFLICT, "RUN_OPERATION_CONFLICT", "같은 operation_id가 다른 요청에 사용되었습니다.", false),
     INVALID_STATE_TRANSITION(HttpStatus.CONFLICT, "RUN_INVALID_STATE_TRANSITION", "허용되지 않는 상태 전환입니다.", false),

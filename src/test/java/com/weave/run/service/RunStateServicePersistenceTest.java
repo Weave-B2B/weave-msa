@@ -16,6 +16,7 @@ import com.weave.run.dto.RunDtos.CreateRunRequest;
 import com.weave.run.dto.RunDtos.RecordEditRequest;
 import com.weave.run.dto.RunDtos.RequestReviewRequest;
 import com.weave.run.dto.RunDtos.ResolveReviewRequest;
+import com.weave.run.dto.RunDtos.SubmitInputRequest;
 import com.weave.run.dto.RunDtos.RunStateView;
 import com.weave.run.dto.RunDtos.StartAgentRequest;
 import com.weave.run.dto.RunDtos.StateChangeReceipt;
@@ -253,5 +254,68 @@ class RunStateServicePersistenceTest {
         assertThatThrownBy(() -> service.resolveReview(actor, runId,
                 new ResolveReviewRequest(1L, "op-3", UUID.randomUUID(), "APPROVED", null)))
                 .isInstanceOf(com.weave.global.exception.BusinessException.class);
+    }
+
+    private UUID createWithInput() {
+        UUID crId = UUID.randomUUID();
+        when(changeRequestFacade.getCurrentReviewItems(any()))
+                .thenReturn(new CurrentReviewItems(crId, projectId, UUID.randomUUID(), List.of()));
+        ObjectNode a1 = mapper.createObjectNode().put("message_text", "원문");
+        return service.create(actor, new CreateRunRequest(projectId, crId, a1, "RC-1")).runId();
+    }
+
+    @Test
+    @DisplayName("입력이 없는 Run의 입력 조회는 RUN_INPUT_NOT_FOUND")
+    void getInputs_withoutInput() {
+        assertThatThrownBy(() -> service.getInputs(actor, runId)).isInstanceOfSatisfying(RunStateException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo(RunErrorCode.INPUT_NOT_FOUND));
+    }
+
+    @Test
+    @DisplayName("Run 생성 시 최초 입력이 고정되고 재생성해도 바뀌지 않으며, PM 검토는 없다")
+    void createWithInput_isFixedOnce() {
+        UUID id = createWithInput();
+        var view = service.getInputs(actor, id);
+        assertThat(view.agent1Input().get("message_text").asText()).isEqualTo("원문");
+        assertThat(view.rateCardId()).isEqualTo("RC-1");
+        assertThat(view.pmReview()).isNull();
+        assertThat(service.get(actor, id).stateRevision()).isZero();
+    }
+
+    @Test
+    @DisplayName("PM 검토 제출은 새 입력 revision을 만들고 state_revision을 올리며 멱등이다")
+    void submitInput_pmReview() {
+        UUID id = createWithInput();
+        ObjectNode review = mapper.createObjectNode().put("review_id", "rv-1").put("target_result_id", "r2");
+        var req = new SubmitInputRequest(0L, "in-1", "PM_REVIEW", actor, review);
+        StateChangeReceipt receipt = service.submitInput(actor, id, req);
+        assertThat(receipt.stateRevision()).isEqualTo(1);
+        assertThat(service.submitInput(actor, id, req).replayed()).isTrue();
+        assertThat(service.get(actor, id).stateRevision()).isEqualTo(1);
+
+        service.submitInput(actor, id, new SubmitInputRequest(1L, "in-2", "PM_REVIEW", actor,
+                mapper.createObjectNode().put("review_id", "rv-2")));
+        var view = service.getInputs(actor, id);
+        assertThat(view.pmReview().get("review_id").asText()).isEqualTo("rv-2");
+        assertThat(view.pmReviewRevision()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("입력 제출: revision 충돌, 다른 사용자, 같은 operation_id 다른 내용을 거부한다")
+    void submitInput_rejections() {
+        UUID id = createWithInput();
+        ObjectNode review = mapper.createObjectNode().put("review_id", "rv-1");
+        assertThatThrownBy(() -> service.submitInput(actor, id,
+                new SubmitInputRequest(5L, "in-1", "PM_REVIEW", actor, review)))
+                .isInstanceOfSatisfying(RunStateException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(RunErrorCode.STATE_REVISION_CONFLICT));
+        assertThatThrownBy(() -> service.submitInput(actor, id,
+                new SubmitInputRequest(0L, "in-2", "PM_REVIEW", UUID.randomUUID(), review)))
+                .isInstanceOf(com.weave.global.exception.BusinessException.class);
+        service.submitInput(actor, id, new SubmitInputRequest(0L, "in-3", "PM_REVIEW", actor, review));
+        assertThatThrownBy(() -> service.submitInput(actor, id, new SubmitInputRequest(1L, "in-3", "PM_REVIEW",
+                actor, mapper.createObjectNode().put("review_id", "other"))))
+                .isInstanceOfSatisfying(RunStateException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(RunErrorCode.OPERATION_CONFLICT));
     }
 }

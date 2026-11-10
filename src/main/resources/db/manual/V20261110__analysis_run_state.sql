@@ -73,3 +73,17 @@ CREATE TABLE IF NOT EXISTS run_review_resolution (
     created_at         TIMESTAMPTZ  NOT NULL,
     CONSTRAINT uq_run_review_resolution UNIQUE (run_id, operation_id)
 );
+
+-- Run 입력 문서 (불변, 추가만). REQUEST_INPUT: {agent1_input, rate_card_id}, PM_REVIEW: AI의 PMReview JSON 그대로.
+-- Backend는 payload 내용을 해석하지 않고 보관한다(내용 검증은 AI Agent 계약이 소유).
+CREATE TABLE IF NOT EXISTS run_input (
+    run_input_id   UUID PRIMARY KEY,
+    run_id         UUID         NOT NULL REFERENCES analysis_run (run_id),
+    kind           VARCHAR(20)  NOT NULL,
+    input_revision INTEGER      NOT NULL,
+    payload        TEXT         NOT NULL,
+    submitted_by   UUID         NOT NULL,
+    operation_id   VARCHAR(255),
+    created_at     TIMESTAMPTZ  NOT NULL,
+    CONSTRAINT uq_run_input UNIQUE (run_id, kind, input_revision)
+);
