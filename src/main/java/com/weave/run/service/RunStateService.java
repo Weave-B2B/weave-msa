@@ -312,7 +312,7 @@ public class RunStateService {
         return receipt;
     }
 
-    private RunStateView toView(AnalysisRun run) {
+    RunStateView toView(AnalysisRun run) {
         Map<String, AgentStateView> agents = new LinkedHashMap<>();
         for (AgentType type : AgentType.values()) {
             AnalysisRunAgent a = run.agent(type);

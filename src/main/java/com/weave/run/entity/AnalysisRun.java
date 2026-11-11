@@ -220,6 +220,40 @@ public class AnalysisRun {
         touch(now);
     }
 
+    public void markAgentRunning(AgentType type, OffsetDateTime now) {
+        agent(type).markRunning(now);
+        status = RunStatus.RUNNING;
+        touch(now);
+    }
+
+    public void completeUnchanged(AgentType type, OffsetDateTime now) {
+        agent(type).completeUnchanged();
+        touch(now);
+    }
+
+    public void markAgentStale(AgentType type) {
+        AnalysisRunAgent target = agent(type);
+        if (target.getCurrentResultId() != null) {
+            target.markStale();
+        }
+    }
+
+    public void markDownstreamAgentsStale(AgentType changed) {
+        markDownstreamStale(changed);
+    }
+
+    public void setRunStatus(RunStatus newStatus) {
+        this.status = newStatus;
+    }
+
+    public void clearPendingReview(OffsetDateTime now) {
+        clearPending();
+    }
+
+    public void touchRevision(OffsetDateTime now) {
+        touch(now);
+    }
+
     /** 결과가 있는 하위 Agent만 stale로 표시한다. 결과와 포인터는 지우지 않는다. */
     private void markDownstreamStale(AgentType changed) {
         for (AnalysisRunAgent other : agents) {
