@@ -356,7 +356,7 @@ public class RunCoordinationService {
 
                     OffsetDateTime now = now();
                     targetQuestion.put("answer", answer);
-                    targetQuestion.put("status", unknown ? "open" : "resolved");
+                    targetQuestion.put("status", "resolved");
 
                     // 공통 Answer 추가
                     ArrayNode answers = (ArrayNode) coordState.path("answers");
@@ -374,10 +374,8 @@ public class RunCoordinationService {
                     if (!hasOpenBlockingQuestions(coordState)) {
                         run.setRunStatus(RunStatus.RUNNING);
                         run.clearPendingReview(now);
-                        if (!unknown) {
-                            coordState.put("segment_steps", 0);
-                            coordState.put("segment_llm_calls", 0);
-                        }
+                        coordState.put("segment_steps", 0);
+                        coordState.put("segment_llm_calls", 0);
                     }
 
                     if (!unknown) {
@@ -700,10 +698,46 @@ public class RunCoordinationService {
         return map;
     }
 
+    private JsonNode stripNulls(JsonNode node) {
+        if (node == null || node.isNull() || node.isMissingNode()) {
+            return null;
+        }
+        if (node.isObject()) {
+            ObjectNode cleanNode = canonicalMapper.createObjectNode();
+            Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
+            while (fields.hasNext()) {
+                Map.Entry<String, JsonNode> entry = fields.next();
+                JsonNode val = entry.getValue();
+                if (val != null && !val.isNull()) {
+                    JsonNode cleaned = stripNulls(val);
+                    if (cleaned != null) {
+                        cleanNode.set(entry.getKey(), cleaned);
+                    }
+                }
+            }
+            return cleanNode;
+        }
+        if (node.isArray()) {
+            ArrayNode cleanArray = canonicalMapper.createArrayNode();
+            for (JsonNode elem : node) {
+                if (elem != null && !elem.isNull()) {
+                    JsonNode cleaned = stripNulls(elem);
+                    if (cleaned != null) {
+                        cleanArray.add(cleaned);
+                    }
+                }
+            }
+            return cleanArray;
+        }
+        return node;
+    }
+
     private String canonicalJson(JsonNode node) {
-        if (node == null || node.isMissingNode()) return "null";
+        if (node == null || node.isMissingNode() || node.isNull()) return "null";
         try {
-            Object obj = canonicalMapper.treeToValue(node, Object.class);
+            JsonNode cleaned = stripNulls(node);
+            if (cleaned == null) return "null";
+            Object obj = canonicalMapper.treeToValue(cleaned, Object.class);
             return canonicalMapper.writeValueAsString(obj);
         } catch (Exception e) {
             return node.toString();
