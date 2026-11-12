@@ -13,7 +13,16 @@ import org.springframework.http.HttpStatus;
 @RequiredArgsConstructor
 public enum EstimateErrorCode implements ErrorCode {
 
-    ; // TODO: 오류 코드 추가
+    LINE_NOT_FOUND(HttpStatus.NOT_FOUND, "ESTIMATE_LINE_NOT_FOUND", "산정 라인을 찾을 수 없습니다.", false),
+    LINE_ALREADY_CONFIRMED(HttpStatus.CONFLICT, "ESTIMATE_LINE_ALREADY_CONFIRMED", "이미 확정된 산정 라인은 수정할 수 없습니다.", false),
+    INVALID_EFFORT_MD(HttpStatus.BAD_REQUEST, "ESTIMATE_INVALID_EFFORT_MD", "공수(MD)는 0 이상이어야 하며 0.5 단위여야 합니다.", false),
+    JOB_ROLE_NOT_FOUND(HttpStatus.NOT_FOUND, "ESTIMATE_JOB_ROLE_NOT_FOUND", "직무를 찾을 수 없습니다.", false),
+    ROLE_RATE_NOT_FOUND(HttpStatus.NOT_FOUND, "ESTIMATE_ROLE_RATE_NOT_FOUND", "해당 직무의 적용 단가를 찾을 수 없습니다.", false),
+    RATE_CARD_NOT_FOUND(HttpStatus.NOT_FOUND, "ESTIMATE_RATE_CARD_NOT_FOUND", "적용할 단가표 버전을 찾을 수 없습니다.", false),
+    INTERNAL_APPROVAL_NOT_FOUND(HttpStatus.NOT_FOUND, "ESTIMATE_INTERNAL_APPROVAL_NOT_FOUND", "내부 승인을 찾을 수 없습니다.", false),
+    INTERNAL_APPROVAL_ALREADY_EXISTS(HttpStatus.CONFLICT, "ESTIMATE_INTERNAL_APPROVAL_ALREADY_EXISTS", "해당 협의안에 대한 내부 승인이 이미 존재합니다.", false),
+    PROPOSAL_NOT_MATCHED(HttpStatus.BAD_REQUEST, "ESTIMATE_PROPOSAL_NOT_MATCHED", "내부 승인과 협의안 버전이 일치하지 않습니다.", false),
+    NOT_APPROVED(HttpStatus.CONFLICT, "ESTIMATE_NOT_APPROVED", "내부 승인 완료 후 고객에게 전달할 수 있습니다.", false);
 
     private final HttpStatus status;
     private final String code;

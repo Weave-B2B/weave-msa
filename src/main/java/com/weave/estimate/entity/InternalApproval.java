@@ -47,4 +47,38 @@ public class InternalApproval {
 
     @Column(name = "approval_decided_at")
     private OffsetDateTime approvalDecidedAt;
+
+    public static InternalApproval create(
+            UUID proposalVersionId,
+            UUID companyMemberId,
+            UUID requesterMemberId,
+            String internalApprovalStatus,
+            String approvalReason,
+            String approvedContentHash,
+            OffsetDateTime requestedAt,
+            OffsetDateTime approvalDecidedAt
+    ) {
+        InternalApproval approval = new InternalApproval();
+        approval.proposalVersionId = proposalVersionId;
+        approval.companyMemberId = companyMemberId;
+        approval.requesterMemberId = requesterMemberId;
+        approval.internalApprovalStatus = internalApprovalStatus;
+        approval.approvalReason = approvalReason;
+        approval.approvedContentHash = approvedContentHash;
+        approval.requestedAt = requestedAt;
+        approval.approvalDecidedAt = approvalDecidedAt;
+        return approval;
+    }
+
+    public static InternalApproval createApproved(
+            UUID proposalVersionId,
+            UUID companyMemberId,
+            UUID requesterMemberId,
+            String approvalReason,
+            String approvedContentHash,
+            OffsetDateTime now
+    ) {
+        return create(proposalVersionId, companyMemberId, requesterMemberId,
+                "APPROVED", approvalReason, approvedContentHash, now, now);
+    }
 }

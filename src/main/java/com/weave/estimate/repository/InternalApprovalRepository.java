@@ -9,4 +9,6 @@ import java.util.List;
 
 public interface InternalApprovalRepository extends JpaRepository<InternalApproval, UUID> {
     List<InternalApproval> findByProposalVersionIdIn(Collection<UUID> proposalVersionIds);
+    java.util.Optional<InternalApproval> findByProposalVersionId(UUID proposalVersionId);
+    boolean existsByProposalVersionId(UUID proposalVersionId);
 }

@@ -3,7 +3,13 @@ package com.weave.estimate.repository;
 import com.weave.estimate.entity.EstimateLine;
 import org.springframework.data.jpa.repository.JpaRepository;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.UUID;
 
 public interface EstimateLineRepository extends JpaRepository<EstimateLine, UUID> {
+    List<EstimateLine> findByRequestItemId(UUID requestItemId);
+    List<EstimateLine> findByRequestItemIdIn(Collection<UUID> requestItemIds);
+    void deleteByRequestItemIdIn(Collection<UUID> requestItemIds);
+    boolean existsByRequestItemId(UUID requestItemId);
 }

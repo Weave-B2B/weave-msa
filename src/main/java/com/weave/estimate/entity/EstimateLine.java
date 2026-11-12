@@ -68,4 +68,70 @@ public class EstimateLine {
     // 작성·처리자 (company_member) — ERD상 관계선 없이 ID만 보관
     @Column(name = "confirmed_by")
     private UUID confirmedBy;
+
+    public static EstimateLine create(
+            UUID requestItemId,
+            UUID roleRateId,
+            UUID jobRoleId,
+            String task,
+            BigDecimal estimatedMd,
+            BigDecimal internalRateSnapshot,
+            BigDecimal sellingRateSnapshot,
+            String assumptions,
+            String estimateStatus,
+            UUID createdBy,
+            OffsetDateTime createdAt
+    ) {
+        EstimateLine line = new EstimateLine();
+        line.requestItemId = requestItemId;
+        line.roleRateId = roleRateId;
+        line.jobRoleId = jobRoleId;
+        line.task = task;
+        line.estimatedMd = estimatedMd;
+        line.internalRateSnapshot = internalRateSnapshot;
+        line.sellingRateSnapshot = sellingRateSnapshot;
+        line.assumptions = assumptions;
+        line.estimateStatus = (estimateStatus != null && !estimateStatus.isBlank()) ? estimateStatus : "DRAFT";
+        line.createdBy = createdBy;
+        line.createdAt = createdAt;
+        return line;
+    }
+
+    public void update(
+            String task,
+            UUID jobRoleId,
+            UUID roleRateId,
+            BigDecimal estimatedMd,
+            BigDecimal internalRateSnapshot,
+            BigDecimal sellingRateSnapshot,
+            String assumptions,
+            String estimateEditReason
+    ) {
+        if (task != null && !task.isBlank()) {
+            this.task = task;
+        }
+        if (jobRoleId != null) {
+            this.jobRoleId = jobRoleId;
+        }
+        if (roleRateId != null) {
+            this.roleRateId = roleRateId;
+        }
+        if (estimatedMd != null) {
+            this.estimatedMd = estimatedMd;
+        }
+        if (internalRateSnapshot != null) {
+            this.internalRateSnapshot = internalRateSnapshot;
+        }
+        if (sellingRateSnapshot != null) {
+            this.sellingRateSnapshot = sellingRateSnapshot;
+        }
+        this.assumptions = assumptions;
+        this.estimateEditReason = estimateEditReason;
+    }
+
+    public void confirm(UUID confirmedBy, OffsetDateTime confirmedAt) {
+        this.confirmedBy = confirmedBy;
+        this.confirmedAt = confirmedAt;
+        this.estimateStatus = "CONFIRMED";
+    }
 }

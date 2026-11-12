@@ -1,0 +1,106 @@
+package com.weave.estimate.dto;
+
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+public final class EstimateDtos {
+    private EstimateDtos() {}
+
+    /** 단일 작업 라인 응답 */
+    public record EstimateLineResponse(
+            UUID estimateLineId,
+            UUID requestItemId,
+            UUID jobRoleId,
+            String jobRoleCode,
+            String task,
+            BigDecimal estimatedMd,
+            BigDecimal internalRateSnapshot,
+            BigDecimal sellingRateSnapshot,
+            BigDecimal internalAmount,
+            BigDecimal sellingAmount,
+            String assumptions,
+            String estimateStatus,
+            String estimateEditReason,
+            OffsetDateTime createdAt,
+            UUID createdBy,
+            OffsetDateTime confirmedAt,
+            UUID confirmedBy
+    ) {}
+
+    /** PM 작업 라인 수정 요청 */
+    public record EstimateLineUpdateRequest(
+            @NotBlank String task,
+            @NotNull UUID jobRoleId,
+            UUID roleRateId,
+            @NotNull @DecimalMin("0.0") BigDecimal estimatedMd,
+            String assumptions,
+            @NotBlank String estimateEditReason
+    ) {}
+
+    /** 영향 산정 요약 응답 (차주 계산서 v1 확장 필드 포함) */
+    public record EstimateSummaryResponse(
+            BigDecimal totalMd,
+            Map<String, BigDecimal> mdByRole,
+            BigDecimal totalCost,
+            BigDecimal totalPrice,
+            BigDecimal margin,
+            String currency,
+            List<EstimateLineResponse> lines,
+
+            // 차주 계산식 v1 대비 확장 필드 (선택/null 허용)
+            BigDecimal subtotal,
+            BigDecimal discount,
+            BigDecimal contingency,
+            BigDecimal supplyAmount,
+            BigDecimal vat,
+            BigDecimal grandTotal,
+            Integer scheduleDays,
+            String estimatedCompletionDate
+    ) {
+        public EstimateSummaryResponse(
+                BigDecimal totalMd,
+                Map<String, BigDecimal> mdByRole,
+                BigDecimal totalCost,
+                BigDecimal totalPrice,
+                BigDecimal margin,
+                String currency,
+                List<EstimateLineResponse> lines
+        ) {
+            this(totalMd, mdByRole, totalCost, totalPrice, margin, currency, lines,
+                    null, null, null, null, null, null, null, null);
+        }
+    }
+
+    /** 내부 결재 승인 응답 */
+    public record InternalApprovalResponse(
+            UUID internalApprovalId,
+            UUID proposalVersionId,
+            UUID companyMemberId,
+            UUID requesterMemberId,
+            String internalApprovalStatus,
+            String approvalReason,
+            String approvedContentHash,
+            OffsetDateTime requestedAt,
+            OffsetDateTime approvalDecidedAt
+    ) {}
+
+    /** 작업 라인 생성 커맨드 (내부 서비스용) */
+    public record EstimateLineCreateCommand(
+            UUID requestItemId,
+            UUID jobRoleId,
+            UUID roleRateId,
+            String task,
+            BigDecimal estimatedMd,
+            BigDecimal internalRateSnapshot,
+            BigDecimal sellingRateSnapshot,
+            String assumptions,
+            UUID createdBy
+    ) {}
+}
