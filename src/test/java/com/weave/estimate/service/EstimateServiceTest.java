@@ -1,0 +1,363 @@
+package com.weave.estimate.service;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.weave.changerequest.dto.RequestItemContext;
+import com.weave.changerequest.dto.ReviewContext;
+import com.weave.changerequest.dto.ReviewItemsResponse;
+import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.common.facade.CommonFacade;
+import com.weave.estimate.dto.EstimateDtos.*;
+import com.weave.estimate.entity.EstimateLine;
+import com.weave.estimate.entity.InternalApproval;
+import com.weave.estimate.exception.EstimateErrorCode;
+import com.weave.estimate.repository.EstimateLineRepository;
+import com.weave.estimate.repository.InternalApprovalRepository;
+import com.weave.global.exception.BusinessException;
+import com.weave.project.dto.JobRoleResponse;
+import com.weave.project.dto.RateCardResponse;
+import com.weave.project.dto.RateCardResponse.RoleRateResponse;
+import com.weave.project.entity.enums.JobRoleCode;
+import com.weave.project.facade.ProjectFacade;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.*;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+class EstimateServiceTest {
+
+    @Mock
+    private EstimateLineRepository estimateLineRepository;
+    @Mock
+    private InternalApprovalRepository internalApprovalRepository;
+    @Mock
+    private ProjectFacade projectFacade;
+    @Mock
+    private ChangeRequestFacade changeRequestFacade;
+    @Mock
+    private CommonFacade commonFacade;
+    @Mock
+    private Clock clock;
+
+    @InjectMocks
+    private EstimateService estimateService;
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final OffsetDateTime fixedNow = OffsetDateTime.parse("2026-11-12T10:00:00Z");
+
+    private UUID projectId;
+    private UUID reviewVersionId;
+    private UUID actorMemberId;
+    private UUID requestItemId;
+    private UUID jobRoleBeId;
+    private UUID jobRoleFeId;
+    private UUID roleRateBeId;
+    private UUID roleRateFeId;
+    private RateCardResponse testRateCard;
+    private List<JobRoleResponse> testJobRoles;
+
+    @BeforeEach
+    void setUp() {
+        projectId = UUID.randomUUID();
+        reviewVersionId = UUID.randomUUID();
+        actorMemberId = UUID.randomUUID();
+        requestItemId = UUID.randomUUID();
+        jobRoleBeId = UUID.randomUUID();
+        jobRoleFeId = UUID.randomUUID();
+        roleRateBeId = UUID.randomUUID();
+        roleRateFeId = UUID.randomUUID();
+
+        RoleRateResponse beRate = new RoleRateResponse(
+                roleRateBeId, jobRoleBeId, JobRoleCode.BE, "백엔드 개발자",
+                BigDecimal.valueOf(400000), BigDecimal.valueOf(600000)
+        );
+        RoleRateResponse feRate = new RoleRateResponse(
+                roleRateFeId, jobRoleFeId, JobRoleCode.FE, "프론트엔드 개발자",
+                BigDecimal.valueOf(350000), BigDecimal.valueOf(550000)
+        );
+
+        testRateCard = new RateCardResponse(
+                UUID.randomUUID(), 1, LocalDate.of(2026, 1, 1), BigDecimal.valueOf(8),
+                "KRW", List.of(beRate, feRate), fixedNow, actorMemberId
+        );
+
+        testJobRoles = List.of(
+                new JobRoleResponse(jobRoleBeId, JobRoleCode.BE, "백엔드 개발자"),
+                new JobRoleResponse(jobRoleFeId, JobRoleCode.FE, "프론트엔드 개발자")
+        );
+
+        given(clock.instant()).willReturn(fixedNow.toInstant());
+        given(clock.getZone()).willReturn(ZoneOffset.UTC);
+    }
+
+    @Test
+    @DisplayName("syncEstimateLinesFromAgent3: Agent 3 산정 결과를 받아 estimate_line에 정상 동기화한다")
+    void syncEstimateLinesFromAgent3_success() {
+        ReviewContext reviewContext = new ReviewContext(reviewVersionId, projectId, UUID.randomUUID(), null, UUID.randomUUID(), 1, false);
+        given(changeRequestFacade.getReviewContext(reviewVersionId)).willReturn(reviewContext);
+        given(projectFacade.findCurrentRateCard(projectId)).willReturn(Optional.of(testRateCard));
+
+        ReviewItemsResponse.Item item = new ReviewItemsResponse.Item(
+                requestItemId, UUID.randomUUID(), "리뷰 기능", "function", null, null, null, "CUSTOMER"
+        );
+        ReviewItemsResponse itemsResponse = new ReviewItemsResponse(
+                reviewVersionId, reviewContext.changeRequestId(), projectId, reviewContext.baselineId(),
+                List.of(), List.of(item)
+        );
+        given(changeRequestFacade.getReviewItems(reviewVersionId)).willReturn(itemsResponse);
+        given(projectFacade.getJobRolesByProject(projectId)).willReturn(testJobRoles);
+
+        // Mock Agent 3 Output JSON
+        ObjectNode agent3Output = objectMapper.createObjectNode();
+        ArrayNode estimates = agent3Output.putArray("estimates");
+        ObjectNode est = estimates.addObject();
+        est.putArray("item_ids").add(requestItemId.toString());
+        ArrayNode lines = est.putArray("lines");
+
+        ObjectNode line1 = lines.addObject();
+        line1.put("task", "리뷰 API 개발");
+        line1.put("role", "BE");
+        line1.put("md", 3.5);
+        line1.put("assumption", "기존 DB 재사용");
+
+        ObjectNode line2 = lines.addObject();
+        line2.put("task", "리뷰 UI 화면 구현");
+        line2.put("role", "FE");
+        line2.put("md", 2.0);
+
+        EstimateLine savedLine1 = EstimateLine.create(
+                requestItemId, roleRateBeId, jobRoleBeId, "리뷰 API 개발",
+                BigDecimal.valueOf(3.5), BigDecimal.valueOf(400000), BigDecimal.valueOf(600000),
+                "기존 DB 재사용", "DRAFT", actorMemberId, fixedNow
+        );
+        EstimateLine savedLine2 = EstimateLine.create(
+                requestItemId, roleRateFeId, jobRoleFeId, "리뷰 UI 화면 구현",
+                BigDecimal.valueOf(2.0), BigDecimal.valueOf(350000), BigDecimal.valueOf(550000),
+                null, "DRAFT", actorMemberId, fixedNow
+        );
+
+        given(estimateLineRepository.saveAll(anyCollection())).willReturn(List.of(savedLine1, savedLine2));
+
+        List<EstimateLineResponse> responses = estimateService.syncEstimateLinesFromAgent3(
+                reviewVersionId, agent3Output, actorMemberId
+        );
+
+        assertThat(responses).hasSize(2);
+        assertThat(responses.get(0).task()).isEqualTo("리뷰 API 개발");
+        assertThat(responses.get(0).jobRoleCode()).isEqualTo("BE");
+        assertThat(responses.get(0).estimatedMd()).isEqualByComparingTo(BigDecimal.valueOf(3.5));
+        assertThat(responses.get(0).internalAmount()).isEqualByComparingTo(BigDecimal.valueOf(1400000)); // 3.5 * 400,000
+        assertThat(responses.get(0).sellingAmount()).isEqualByComparingTo(BigDecimal.valueOf(2100000));  // 3.5 * 600,000
+
+        verify(estimateLineRepository).deleteByRequestItemIdIn(List.of(requestItemId));
+        verify(estimateLineRepository).saveAll(anyCollection());
+    }
+
+    @Test
+    @DisplayName("syncEstimateLinesFromAgent3: 공수(MD)가 0.5 단위가 아니면 INVALID_EFFORT_MD 예외를 던진다")
+    void syncEstimateLinesFromAgent3_invalidMd() {
+        ReviewContext reviewContext = new ReviewContext(reviewVersionId, projectId, UUID.randomUUID(), null, UUID.randomUUID(), 1, false);
+        given(changeRequestFacade.getReviewContext(reviewVersionId)).willReturn(reviewContext);
+        given(projectFacade.findCurrentRateCard(projectId)).willReturn(Optional.of(testRateCard));
+
+        ReviewItemsResponse.Item item = new ReviewItemsResponse.Item(
+                requestItemId, UUID.randomUUID(), "리뷰 기능", "function", null, null, null, "CUSTOMER"
+        );
+        given(changeRequestFacade.getReviewItems(reviewVersionId)).willReturn(new ReviewItemsResponse(
+                reviewVersionId, UUID.randomUUID(), projectId, UUID.randomUUID(),
+                List.of(), List.of(item)
+        ));
+
+        ObjectNode agent3Output = objectMapper.createObjectNode();
+        ArrayNode estimates = agent3Output.putArray("estimates");
+        ObjectNode est = estimates.addObject();
+        ArrayNode lines = est.putArray("lines");
+        ObjectNode line1 = lines.addObject();
+        line1.put("task", "리뷰 API 개발");
+        line1.put("role", "BE");
+        line1.put("md", 3.3); // 0.5 단위 아님!
+
+        assertThatThrownBy(() -> estimateService.syncEstimateLinesFromAgent3(reviewVersionId, agent3Output, actorMemberId))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
+                        .isEqualTo(EstimateErrorCode.INVALID_EFFORT_MD));
+
+        verify(estimateLineRepository, never()).saveAll(any());
+    }
+
+    @Test
+    @DisplayName("getEstimateSummary: 산정 라인들의 총 공수, 직군별 공수, 원가, 판매가, 마진을 정확히 집계한다")
+    void getEstimateSummary_success() {
+        ReviewContext reviewContext = new ReviewContext(reviewVersionId, projectId, UUID.randomUUID(), null, UUID.randomUUID(), 1, false);
+        given(changeRequestFacade.getReviewContext(reviewVersionId)).willReturn(reviewContext);
+
+        ReviewItemsResponse.Item item = new ReviewItemsResponse.Item(
+                requestItemId, UUID.randomUUID(), "리뷰 기능", "function", null, null, null, "CUSTOMER"
+        );
+        given(changeRequestFacade.getReviewItems(reviewVersionId)).willReturn(new ReviewItemsResponse(
+                reviewVersionId, UUID.randomUUID(), projectId, UUID.randomUUID(),
+                List.of(), List.of(item)
+        ));
+
+        EstimateLine line1 = EstimateLine.create(
+                requestItemId, roleRateBeId, jobRoleBeId, "BE 작업",
+                BigDecimal.valueOf(3.0), BigDecimal.valueOf(400000), BigDecimal.valueOf(600000),
+                null, "DRAFT", actorMemberId, fixedNow
+        );
+        EstimateLine line2 = EstimateLine.create(
+                requestItemId, roleRateFeId, jobRoleFeId, "FE 작업",
+                BigDecimal.valueOf(2.0), BigDecimal.valueOf(300000), BigDecimal.valueOf(500000),
+                null, "DRAFT", actorMemberId, fixedNow
+        );
+
+        given(estimateLineRepository.findByRequestItemIdIn(List.of(requestItemId))).willReturn(List.of(line1, line2));
+        given(projectFacade.getJobRolesByProject(projectId)).willReturn(testJobRoles);
+
+        EstimateSummaryResponse summary = estimateService.getEstimateSummary(reviewVersionId, actorMemberId);
+
+        // 총 공수: 3.0 + 2.0 = 5.0
+        assertThat(summary.totalMd()).isEqualByComparingTo(BigDecimal.valueOf(5.0));
+        // 직군별 공수: BE 3.0, FE 2.0
+        assertThat(summary.mdByRole().get("BE")).isEqualByComparingTo(BigDecimal.valueOf(3.0));
+        assertThat(summary.mdByRole().get("FE")).isEqualByComparingTo(BigDecimal.valueOf(2.0));
+        // 원가: 3.0 * 400,000 + 2.0 * 300,000 = 1,200,000 + 600,000 = 1,800,000
+        assertThat(summary.totalCost()).isEqualByComparingTo(BigDecimal.valueOf(1800000));
+        // 판매가: 3.0 * 600,000 + 2.0 * 500,000 = 1,800,000 + 1,000,000 = 2,800,000
+        assertThat(summary.totalPrice()).isEqualByComparingTo(BigDecimal.valueOf(2800000));
+        // 마진: (2,800,000 - 1,800,000) / 2,800,000 = 1,000,000 / 2,800,000 = 0.3571
+        assertThat(summary.margin()).isEqualByComparingTo(BigDecimal.valueOf(0.3571));
+        assertThat(summary.lines()).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("updateEstimateLine: PM이 작업명, 공수, 직군, 가정을 수정하고 수정 사유를 남긴다")
+    void updateEstimateLine_success() {
+        UUID estimateLineId = UUID.randomUUID();
+        EstimateLine line = EstimateLine.create(
+                requestItemId, roleRateBeId, jobRoleBeId, "기존 작업",
+                BigDecimal.valueOf(2.0), BigDecimal.valueOf(400000), BigDecimal.valueOf(600000),
+                null, "DRAFT", actorMemberId, fixedNow
+        );
+
+        given(estimateLineRepository.findById(estimateLineId)).willReturn(Optional.of(line));
+
+        RequestItemContext itemContext = new RequestItemContext(
+                requestItemId, UUID.randomUUID(), projectId, reviewVersionId, UUID.randomUUID(), null, UUID.randomUUID(), null
+        );
+        given(changeRequestFacade.getRequestItemContext(requestItemId)).willReturn(itemContext);
+        given(projectFacade.findCurrentRateCard(projectId)).willReturn(Optional.of(testRateCard));
+        given(projectFacade.getJobRolesByProject(projectId)).willReturn(testJobRoles);
+
+        EstimateLineUpdateRequest updateReq = new EstimateLineUpdateRequest(
+                "수정된 BE 고도화 작업",
+                jobRoleBeId,
+                roleRateBeId,
+                BigDecimal.valueOf(4.5),
+                "신규 보안 요구사항 반영",
+                "PM 요구사항 구체화로 2.5MD 증액"
+        );
+
+        EstimateLineResponse response = estimateService.updateEstimateLine(estimateLineId, updateReq, actorMemberId);
+
+        assertThat(response.task()).isEqualTo("수정된 BE 고도화 작업");
+        assertThat(response.estimatedMd()).isEqualByComparingTo(BigDecimal.valueOf(4.5));
+        assertThat(response.assumptions()).isEqualTo("신규 보안 요구사항 반영");
+        assertThat(response.estimateEditReason()).isEqualTo("PM 요구사항 구체화로 2.5MD 증액");
+        assertThat(response.internalAmount()).isEqualByComparingTo(BigDecimal.valueOf(1800000)); // 4.5 * 400,000
+        assertThat(response.sellingAmount()).isEqualByComparingTo(BigDecimal.valueOf(2700000));  // 4.5 * 600,000
+    }
+
+    @Test
+    @DisplayName("updateEstimateLine: 이미 CONFIRMED된 라인은 수정할 수 없으며 LINE_ALREADY_CONFIRMED 예외를 던진다")
+    void updateEstimateLine_alreadyConfirmed() {
+        UUID estimateLineId = UUID.randomUUID();
+        EstimateLine line = EstimateLine.create(
+                requestItemId, roleRateBeId, jobRoleBeId, "확정된 작업",
+                BigDecimal.valueOf(2.0), BigDecimal.valueOf(400000), BigDecimal.valueOf(600000),
+                null, "DRAFT", actorMemberId, fixedNow
+        );
+        line.confirm(actorMemberId, fixedNow);
+
+        given(estimateLineRepository.findById(estimateLineId)).willReturn(Optional.of(line));
+        given(changeRequestFacade.getRequestItemContext(requestItemId)).willReturn(new RequestItemContext(
+                requestItemId, UUID.randomUUID(), projectId, reviewVersionId, UUID.randomUUID(), null, UUID.randomUUID(), null
+        ));
+
+        EstimateLineUpdateRequest updateReq = new EstimateLineUpdateRequest(
+                "수정 시도", jobRoleBeId, roleRateBeId, BigDecimal.valueOf(3.0), null, "사유"
+        );
+
+        assertThatThrownBy(() -> estimateService.updateEstimateLine(estimateLineId, updateReq, actorMemberId))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
+                        .isEqualTo(EstimateErrorCode.LINE_ALREADY_CONFIRMED));
+    }
+
+    @Test
+    @DisplayName("createInternalApproval: PM 최종 승인 시 결재 레코드를 APPROVED 상태로 저장한다")
+    void createInternalApproval_success() {
+        UUID proposalVersionId = UUID.randomUUID();
+        UUID pmId = UUID.randomUUID();
+        UUID requesterId = UUID.randomUUID();
+        String hash = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
+
+        given(internalApprovalRepository.existsByProposalVersionId(proposalVersionId)).willReturn(false);
+
+        ArgumentCaptor<InternalApproval> captor = ArgumentCaptor.forClass(InternalApproval.class);
+        given(internalApprovalRepository.save(captor.capture())).willAnswer(invocation -> invocation.getArgument(0));
+
+        InternalApprovalResponse response = estimateService.createInternalApproval(
+                proposalVersionId, pmId, requesterId, "최종 영향 산정 승인", hash
+        );
+
+        assertThat(response.proposalVersionId()).isEqualTo(proposalVersionId);
+        assertThat(response.internalApprovalStatus()).isEqualTo("APPROVED");
+        assertThat(response.approvalReason()).isEqualTo("최종 영향 산정 승인");
+        assertThat(response.approvedContentHash()).isEqualTo(hash);
+        assertThat(response.requestedAt()).isEqualTo(fixedNow);
+        assertThat(response.approvalDecidedAt()).isEqualTo(fixedNow);
+
+        InternalApproval saved = captor.getValue();
+        assertThat(saved.getProposalVersionId()).isEqualTo(proposalVersionId);
+        assertThat(saved.getInternalApprovalStatus()).isEqualTo("APPROVED");
+    }
+
+    @Test
+    @DisplayName("createInternalApproval: 이미 내부 결재가 존재하면 INTERNAL_APPROVAL_ALREADY_EXISTS 예외를 던진다")
+    void createInternalApproval_alreadyExists() {
+        UUID proposalVersionId = UUID.randomUUID();
+        given(internalApprovalRepository.existsByProposalVersionId(proposalVersionId)).willReturn(true);
+
+        assertThatThrownBy(() -> estimateService.createInternalApproval(
+                proposalVersionId, UUID.randomUUID(), UUID.randomUUID(), "승인", "hash"
+        )).isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
+                        .isEqualTo(EstimateErrorCode.INTERNAL_APPROVAL_ALREADY_EXISTS));
+
+        verify(internalApprovalRepository, never()).save(any());
+    }
+}
