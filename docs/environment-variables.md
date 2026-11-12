@@ -1,0 +1,81 @@
+# 환경 변수 목록
+
+백엔드가 읽는 환경 변수를 정리한 문서다. 기준 파일은 `application.yml`, `application-local.yml`, `application-secret.example.yml`, `compose.yaml`, `Dockerfile`, `.github/workflows/ci-cd.yml`이다. 설정을 바꾸면 이 문서도 함께 고친다.
+
+## 1. 애플리케이션 런타임 (Spring Boot)
+
+### 필수 (기본값 없음)
+
+| 변수 | 용도 | 로컬 값 / 비고 |
+|---|---|---|
+| `DB_URL` | PostgreSQL JDBC URL | `jdbc:postgresql://localhost:5432/weave` |
+| `DB_USERNAME` | DB 계정 | compose 기준 `weave` |
+| `DB_PASSWORD` | DB 비밀번호 | compose 기준 `weave` |
+| `GOOGLE_CLIENT_ID` | Google OAuth 클라이언트 ID | 팀 공유 채널에서 받는다 |
+| `APP_JWT_SECRET_BASE64` | JWT 서명 키 (Base64, 32바이트 이상) | `openssl rand -base64 32`로 생성한다 |
+
+로컬에서는 `application-secret.example.yml`을 `application-secret.yml`로 복사해서 값을 채운다. 이 파일은 git에 올리지 않는다.
+
+```bash
+cp src/main/resources/application-secret.example.yml src/main/resources/application-secret.yml
+```
+
+같은 이름의 환경 변수가 있으면 환경 변수 값을 쓴다. 운영 환경에서는 환경 변수나 Secret으로 주입한다.
+
+### 선택 (기본값 있음)
+
+| 변수 | 기본값 | 용도 |
+|---|---|---|
+| `SPRING_PROFILES_ACTIVE` | `local` (Docker 이미지는 `prod`) | 활성 프로필 |
+| `APP_ACCESS_TOKEN_TTL_SECONDS` | `3600` (1시간) | Access 토큰 유효 시간 |
+| `APP_REFRESH_TOKEN_TTL_SECONDS` | `1209600` (14일) | Refresh 토큰 유효 시간 |
+| `APP_REFRESH_COOKIE_SECURE` | `false` | Refresh 쿠키에 Secure 속성을 붙일지 여부 |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://localhost:3000` | CORS 허용 Origin (쉼표로 구분) |
+| `S3_BUCKET` | `weave-files` | S3 버킷 이름 (local 프로필은 `weave-dev-files`로 고정) |
+| `AWS_REGION` | `ap-northeast-2` | S3 리전 |
+
+### local 프로필 전용 (`application-local.yml`)
+
+| 변수 | 기본값 | 용도 |
+|---|---|---|
+| `S3_ENDPOINT` | `http://localhost:4566` | 서버가 접속하는 LocalStack 주소 |
+| `S3_PUBLIC_ENDPOINT` | (비어 있음) | Presigned URL에 넣을 주소. 비어 있으면 `S3_ENDPOINT`를 쓴다. 백엔드를 Docker로 띄울 때만 `http://localhost:4566`으로 지정한다 |
+| `CHANGE_REQUEST_INITIAL_PROGRESS_STATUS` | `RECEIVED` | 변경 요청을 만들 때의 초기 진행 상태 |
+
+### AWS 자격 증명 (운영)
+
+운영 설정에는 S3 access key를 넣지 않는다. access key가 비어 있으면 앱은 AWS 기본 자격 증명 체인을 쓴다. 따라서 IRSA나 인스턴스 역할을 쓰거나, 표준 변수인 `AWS_ACCESS_KEY_ID`와 `AWS_SECRET_ACCESS_KEY`를 주입하면 된다.
+
+## 2. 로컬 인프라 (`compose.yaml`)
+
+| 서비스 | 변수 | 값 |
+|---|---|---|
+| postgres | `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | `weave` / `weave` / `weave` |
+| localstack | `SERVICES` | `s3` |
+| localstack | `PERSISTENCE` | `"1"` |
+
+LocalStack이 준비되면 `docker/localstack/init-s3.sh`가 `weave-dev-files` 버킷과 CORS 설정을 만든다.
+
+## 3. CI/CD (GitHub Actions)
+
+| 위치 | 변수 | 비고 |
+|---|---|---|
+| Repo Variables | `AWS_ROLE_ARN` | OIDC로 맡을 IAM 역할 ARN. 비어 있으면 ECR 푸시를 건너뛴다 |
+| Repo Variables | `IMAGE_PLATFORM` | `linux/amd64`(기본) 또는 `linux/arm64` |
+| 워크플로 env | `ECR_REPOSITORY` | `weave-backend` (하드코딩) |
+| 워크플로 env | `AWS_REGION` | `ap-northeast-2` (하드코딩) |
+| 워크플로 env | `GITLEAKS_VERSION` | `8.28.0` (시크릿 스캔) |
+| build-and-test env | `SPRING_PROFILES_ACTIVE`, `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `GOOGLE_CLIENT_ID` | CI 전용 더미 값 |
+| build-and-test env | `APP_JWT_SECRET_BASE64` | 실행할 때마다 `openssl rand -base64 32`로 생성한다 |
+
+Repo Variables는 Settings > Secrets and variables > Actions > Variables에서 설정한다. Repository Secrets는 쓰지 않는다. AWS 인증은 OIDC로 받는다.
+
+## 4. 운영 배포 체크리스트
+
+- [ ] 필수 변수 5개(`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `GOOGLE_CLIENT_ID`, `APP_JWT_SECRET_BASE64`)를 Secret으로 주입했다.
+- [ ] HTTPS 환경에서 `APP_REFRESH_COOKIE_SECURE=true`로 설정했다.
+- [ ] `CORS_ALLOWED_ORIGINS`에 실제 프론트엔드 도메인을 넣었다.
+- [ ] `S3_BUCKET`을 실제 버킷 이름으로 지정했다. 지정하지 않으면 `weave-files`가 된다.
+- [ ] S3 접근 권한(IRSA 또는 인스턴스 역할)을 부여했다.
+
+> 참고: 아직 `application-prod.yml`이 없다. Docker 이미지는 `prod` 프로필로 뜨지만 prod 전용 설정이 없어서 모든 값이 `application.yml` 기본값을 따른다.
