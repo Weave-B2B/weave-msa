@@ -431,4 +431,66 @@ class EstimateServiceTest {
         assertThat(response.proposalVersionId()).isEqualTo(proposalVersionId);
         verify(agreementFacade).getProposal(proposalVersionId, actorMemberId);
     }
+
+    @Test
+    @DisplayName("syncEstimateLinesFromAgent3: 존재하지 않는 문자열 rate_card_id가 주어지면 현재 단가표로 임의 대체하지 않고 RATE_CARD_NOT_FOUND 예외를 던진다")
+    void syncEstimateLines_rateCardNotFound_failsFast() {
+        ReviewContext reviewContext = new ReviewContext(reviewVersionId, projectId, UUID.randomUUID(), null, UUID.randomUUID(), 1, false);
+        given(changeRequestFacade.getReviewContext(reviewVersionId)).willReturn(reviewContext);
+
+        ObjectNode output = objectMapper.createObjectNode();
+        output.put("rate_card_id", "RC-UNKNOWN-9999");
+        output.putArray("estimates");
+
+        assertThatThrownBy(() -> estimateService.syncEstimateLinesFromAgent3(reviewVersionId, output, actorMemberId))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
+                        .isEqualTo(EstimateErrorCode.RATE_CARD_NOT_FOUND));
+    }
+
+    @Test
+    @DisplayName("syncEstimateLinesFromAgent3: 합성 식별자 RC-SYNTH-2026H2-v2가 전달되면 버전 2 단가표를 정상 조회하여 적용한다")
+    void syncEstimateLines_matchesRateCardByVersionNo() {
+        ReviewContext reviewContext = new ReviewContext(reviewVersionId, projectId, UUID.randomUUID(), null, UUID.randomUUID(), 1, false);
+        given(changeRequestFacade.getReviewContext(reviewVersionId)).willReturn(reviewContext);
+
+        ReviewItemsResponse.Item item = new ReviewItemsResponse.Item(
+                requestItemId, UUID.randomUUID(), "항목 1", "CHANGE", null, null, null, "CUSTOMER"
+        );
+        given(changeRequestFacade.getReviewItems(reviewVersionId)).willReturn(new ReviewItemsResponse(
+                reviewVersionId, reviewContext.changeRequestId(), projectId, reviewContext.baselineId(),
+                List.of(), List.of(item)
+        ));
+        given(projectFacade.getJobRolesByProject(projectId)).willReturn(testJobRoles);
+
+        RateCardResponse rateCardV2 = new RateCardResponse(
+                UUID.randomUUID(), 2, LocalDate.of(2026, 7, 1), BigDecimal.valueOf(8),
+                "KRW", List.of(new RoleRateResponse(roleRateBeId, jobRoleBeId, JobRoleCode.BE, "BE",
+                        BigDecimal.valueOf(500000), BigDecimal.valueOf(700000))),
+                fixedNow, actorMemberId
+        );
+        given(projectFacade.findRateCardByVersionNo(projectId, 2)).willReturn(Optional.of(rateCardV2));
+
+        ObjectNode output = objectMapper.createObjectNode();
+        output.put("rate_card_id", "RC-SYNTH-2026H2-v2");
+        ArrayNode estimates = output.putArray("estimates");
+        ObjectNode est = estimates.addObject();
+        est.putArray("item_ids").add(requestItemId.toString());
+        ArrayNode lines = est.putArray("lines");
+        ObjectNode l1 = lines.addObject();
+        l1.put("task", "v2 단가 적용 작업");
+        l1.put("role", "BE");
+        l1.put("md", 1.0);
+
+        EstimateLine savedLine = EstimateLine.create(
+                requestItemId, roleRateBeId, jobRoleBeId, "v2 단가 적용 작업",
+                BigDecimal.valueOf(1.0), BigDecimal.valueOf(500000), BigDecimal.valueOf(700000),
+                null, "DRAFT", actorMemberId, fixedNow
+        );
+        given(estimateLineRepository.saveAll(anyCollection())).willReturn(List.of(savedLine));
+
+        List<EstimateLineResponse> result = estimateService.syncEstimateLinesFromAgent3(reviewVersionId, output, actorMemberId);
+        assertThat(result).hasSize(1);
+        verify(projectFacade).findRateCardByVersionNo(projectId, 2);
+    }
 }

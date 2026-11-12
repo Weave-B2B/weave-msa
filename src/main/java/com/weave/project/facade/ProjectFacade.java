@@ -328,6 +328,16 @@ public class ProjectFacade {
                 });
     }
 
+    /** 프로젝트의 버전 번호별 단가표 조회 */
+    public Optional<RateCardResponse> findRateCardByVersionNo(UUID projectId, Integer versionNo) {
+        Project project = getProject(projectId);
+        return rateCardVersionRepository.findByProjectAndRateCardVersionNo(project, versionNo)
+                .map(version -> {
+                    List<RoleRate> roleRates = roleRateRepository.findWithJobRoleByRateCardVersion(version);
+                    return RateCardResponse.of(version, roleRates);
+                });
+    }
+
     /** 프로젝트의 현재 적용 단가표 (오늘 기준 유효 버전) */
     public Optional<RateCardResponse> findCurrentRateCard(UUID projectId) {
         Project project = getProject(projectId);

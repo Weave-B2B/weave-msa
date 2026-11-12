@@ -333,18 +333,46 @@ public class EstimateService {
 
         if (!rateCardIdStr.isBlank()) {
             final String targetRateCardId = rateCardIdStr;
+            // 1. UUID 매칭 시도
             try {
                 UUID rateCardVersionId = UUID.fromString(targetRateCardId);
                 return projectFacade.findRateCardById(projectId, rateCardVersionId)
                         .orElseThrow(() -> new BusinessException(EstimateErrorCode.RATE_CARD_NOT_FOUND,
                                 "지정된 단가표 버전을 찾을 수 없습니다: " + targetRateCardId));
-            } catch (IllegalArgumentException ignored) {
-                // 문자열 식별자 (예: RC-SYNTH-2026H2-v2 등 합성 단가 식별자)
+            } catch (IllegalArgumentException e) {
+                // 2. 비-UUID 식별자 (예: RC-SYNTH-2026H2-v1, v1 등) -> 버전 번호 추출 매칭 시도
+                Integer versionNo = extractVersionNo(targetRateCardId);
+                if (versionNo != null) {
+                    Optional<RateCardResponse> matched = projectFacade.findRateCardByVersionNo(projectId, versionNo);
+                    if (matched.isPresent()) {
+                        return matched.get();
+                    }
+                }
+                // 지정된 rate_card_id를 찾지 못한 경우 조용히 현재 단가표로 대체하지 않고 즉시 실패
+                throw new BusinessException(EstimateErrorCode.RATE_CARD_NOT_FOUND,
+                        "지정된 단가표 버전을 찾을 수 없습니다: " + targetRateCardId);
             }
         }
 
         return projectFacade.findCurrentRateCard(projectId)
-                .orElseThrow(() -> new BusinessException(EstimateErrorCode.RATE_CARD_NOT_FOUND));
+                .orElseThrow(() -> new BusinessException(EstimateErrorCode.RATE_CARD_NOT_FOUND,
+                        "프로젝트에 유효한 현재 단가표가 존재하지 않습니다."));
+    }
+
+    private Integer extractVersionNo(String str) {
+        if (str == null || str.isBlank()) return null;
+        try {
+            return Integer.parseInt(str);
+        } catch (NumberFormatException ignored) {
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(".*[vV]([0-9]+)$").matcher(str);
+        if (m.find()) {
+            try {
+                return Integer.parseInt(m.group(1));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return null;
     }
 
     private void validateMd(BigDecimal md) {

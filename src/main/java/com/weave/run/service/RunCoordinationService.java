@@ -873,7 +873,8 @@ public class RunCoordinationService {
                 totalProposedAmount = summary.totalPrice();
                 hasEstimateLines = true;
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            throw invalid("견적 라인 집계 조회 실패: " + e.getMessage());
         }
 
         // DB에 라인이 없으면 Agent 3 페이로드에서 금액 합산
