@@ -1,15 +1,19 @@
 package com.weave.agreement.facade;
 
+import com.weave.agreement.dto.AgreementDtos.ProposalCreateRequest;
+import com.weave.agreement.dto.AgreementDtos.ProposalResponse;
 import com.weave.agreement.dto.AgreementItemView;
 import com.weave.agreement.dto.AgreementView;
 import com.weave.agreement.entity.AgreementItem;
 import com.weave.agreement.entity.ChangeAgreement;
 import com.weave.agreement.repository.AgreementItemRepository;
 import com.weave.agreement.repository.ChangeAgreementRepository;
+import com.weave.agreement.service.AgreementService;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,6 +29,13 @@ public class AgreementFacade {
 
     private final ChangeAgreementRepository agreementRepository;
     private final AgreementItemRepository agreementItemRepository;
+    private final ObjectProvider<AgreementService> agreementServiceProvider;
+
+    /** 오케스트레이션(Run) 등: PM 승인된 내용으로 협의안 버전을 생성한다. */
+    @Transactional
+    public ProposalResponse createProposalVersion(ProposalCreateRequest request, UUID actorId) {
+        return agreementServiceProvider.getObject().createVersion(request, actorId);
+    }
 
     /** F: 실행·청구 판단에 필요한 확정 합의 항목을 조회한다. */
     public AgreementItemView getAgreementItem(UUID agreementItemId) {

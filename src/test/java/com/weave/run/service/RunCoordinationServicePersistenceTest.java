@@ -9,9 +9,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.weave.agreement.facade.AgreementFacade;
 import com.weave.changerequest.dto.CurrentReviewItems;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.facade.CommonFacade;
+import com.weave.estimate.facade.EstimateFacade;
 import com.weave.run.config.InternalRunProperties;
 import com.weave.run.dto.RunCoordinationDtos.AcquireExecutionRequest;
 import com.weave.run.dto.RunCoordinationDtos.AnswerQuestionRequest;
@@ -84,6 +86,10 @@ class RunCoordinationServicePersistenceTest {
     private CommonFacade commonFacade;
     @MockitoBean
     private ChangeRequestFacade changeRequestFacade;
+    @MockitoBean
+    private EstimateFacade estimateFacade;
+    @MockitoBean
+    private AgreementFacade agreementFacade;
 
     private final UUID actor = UUID.randomUUID();
     private final UUID projectId = UUID.randomUUID();

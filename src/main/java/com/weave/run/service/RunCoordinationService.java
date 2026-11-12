@@ -7,7 +7,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.weave.agreement.dto.AgreementDtos.ProposalCreateRequest;
+import com.weave.agreement.dto.AgreementDtos.ProposalResponse;
+import com.weave.agreement.facade.AgreementFacade;
+import com.weave.changerequest.dto.CurrentReviewItems;
+import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.facade.CommonFacade;
+import com.weave.estimate.facade.EstimateFacade;
 import com.weave.run.config.InternalRunProperties;
 import com.weave.run.dto.RunCoordinationDtos.AcquireExecutionRequest;
 import com.weave.run.dto.RunCoordinationDtos.AnswerQuestionRequest;
@@ -38,6 +44,7 @@ import com.weave.run.repository.AnalysisRunRepository;
 import com.weave.run.repository.RunCoordinationRepository;
 import com.weave.run.repository.RunOperationRepository;
 import com.weave.run.repository.RunResultRepository;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -58,6 +65,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class RunCoordinationService {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(RunCoordinationService.class);
+
     private static final String ACQUIRE = "ACQUIRE_EXECUTION";
     private static final String COMMIT = "COMMIT_EXECUTION";
     private static final String FINISH_UNCHANGED = "FINISH_UNCHANGED";
@@ -74,6 +83,9 @@ public class RunCoordinationService {
     private final RunCoordinationRepository coordinations;
     private final RunStateService runStateService;
     private final CommonFacade commonFacade;
+    private final ChangeRequestFacade changeRequestFacade;
+    private final EstimateFacade estimateFacade;
+    private final AgreementFacade agreementFacade;
     private final InternalRunProperties properties;
     private final ObjectMapper objectMapper;
     private final ObjectMapper canonicalMapper;
@@ -82,6 +94,9 @@ public class RunCoordinationService {
     public RunCoordinationService(AnalysisRunRepository runs, RunResultRepository results,
                                   RunOperationRepository operations, RunCoordinationRepository coordinations,
                                   RunStateService runStateService, CommonFacade commonFacade,
+                                  ChangeRequestFacade changeRequestFacade,
+                                  EstimateFacade estimateFacade,
+                                  AgreementFacade agreementFacade,
                                   InternalRunProperties properties, ObjectMapper objectMapper, Clock clock) {
         this.runs = runs;
         this.results = results;
@@ -89,6 +104,9 @@ public class RunCoordinationService {
         this.coordinations = coordinations;
         this.runStateService = runStateService;
         this.commonFacade = commonFacade;
+        this.changeRequestFacade = changeRequestFacade;
+        this.estimateFacade = estimateFacade;
+        this.agreementFacade = agreementFacade;
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.canonicalMapper = objectMapper.copy()
@@ -182,6 +200,11 @@ public class RunCoordinationService {
                             request.requestedRunStatus(), now);
                     results.save(RunResult.of(runId, request.agentType(), request.resultId(), revision,
                             request.executionStatus(), request.upstreamResultIds(), payload, now));
+
+                    if (request.agentType() == AgentType.AGENT3
+                            && request.executionStatus() == ResultExecutionStatus.COMPLETED) {
+                        trySyncEstimateLines(run, request.resultPayload(), actorMemberId);
+                    }
 
                     leases.remove(request.agentType().wire());
                     coord.update(coord.getCoordinationState(), serialize(leases), null, now);
@@ -437,6 +460,7 @@ public class RunCoordinationService {
                         run.setRunStatus(RunStatus.COMPLETED);
                         run.clearPendingReview(now);
                         reviewBundle = null;
+                        tryCreateProposalAndApproval(run, actorMemberId);
                     } else if ("reject".equalsIgnoreCase(request.decision())) {
                         run.setRunStatus(RunStatus.RUNNING);
                         run.clearPendingReview(now);
@@ -790,6 +814,69 @@ public class RunCoordinationService {
 
     private OffsetDateTime now() {
         return OffsetDateTime.now(clock);
+    }
+
+    private void trySyncEstimateLines(AnalysisRun run, JsonNode agent3Output, UUID actorMemberId) {
+        if (changeRequestFacade == null || estimateFacade == null) {
+            return;
+        }
+        try {
+            CurrentReviewItems cr = changeRequestFacade.getCurrentReviewItems(run.getChangeRequestId());
+            if (cr != null && cr.reviewVersionId() != null) {
+                estimateFacade.syncEstimateLines(cr.reviewVersionId(), agent3Output, actorMemberId);
+            }
+        } catch (Exception e) {
+            log.warn("Agent 3 산정 라인 동기화 중 오류 발생 (runId={}): {}", run.getRunId(), e.getMessage());
+        }
+    }
+
+    private void tryCreateProposalAndApproval(AnalysisRun run, UUID actorMemberId) {
+        if (changeRequestFacade == null || estimateFacade == null || agreementFacade == null) {
+            return;
+        }
+        try {
+            AnalysisRunAgent a3Agent = run.agent(AgentType.AGENT3);
+            if (a3Agent == null || a3Agent.getCurrentResultId() == null) {
+                return;
+            }
+            RunResult a3Result = results.findByRunIdAndResultId(run.getRunId(), a3Agent.getCurrentResultId())
+                    .orElse(null);
+            if (a3Result == null) {
+                return;
+            }
+
+            JsonNode a3Node = parse(a3Result.getResultPayload());
+            String proposalText = a3Node.path("documents").path("agreement").path("body").asText("");
+            if (proposalText.isBlank()) {
+                proposalText = a3Node.path("draft").path("summary").asText("");
+            }
+            if (proposalText.isBlank()) {
+                return;
+            }
+
+            BigDecimal proposedAmount = BigDecimal.valueOf(
+                    a3Node.path("estimates").path(0).path("totals").path("price").asDouble(0.0));
+
+            CurrentReviewItems cr = changeRequestFacade.getCurrentReviewItems(run.getChangeRequestId());
+            if (cr == null || cr.reviewVersionId() == null) {
+                return;
+            }
+
+            ProposalResponse proposal = agreementFacade.createProposalVersion(
+                    new ProposalCreateRequest(cr.reviewVersionId(), proposalText, proposedAmount, "KRW"),
+                    actorMemberId
+            );
+
+            estimateFacade.createInternalApproval(
+                    proposal.proposalVersionId(),
+                    actorMemberId,
+                    run.getCreatedBy() != null ? run.getCreatedBy() : actorMemberId,
+                    "PM 최종 승인",
+                    proposal.contentHash()
+            );
+        } catch (Exception e) {
+            log.warn("PM 최종 승인 후 협의안/내부승인 자동 연계 중 오류 발생 (runId={}): {}", run.getRunId(), e.getMessage());
+        }
     }
 
     private static RunStateException invalid(String message) {
