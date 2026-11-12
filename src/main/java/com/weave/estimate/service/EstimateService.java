@@ -1,6 +1,7 @@
 package com.weave.estimate.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.weave.agreement.facade.AgreementFacade;
 import com.weave.changerequest.dto.RequestItemContext;
 import com.weave.changerequest.dto.ReviewContext;
 import com.weave.changerequest.dto.ReviewItemsResponse;
@@ -13,12 +14,14 @@ import com.weave.estimate.exception.EstimateErrorCode;
 import com.weave.estimate.repository.EstimateLineRepository;
 import com.weave.estimate.repository.InternalApprovalRepository;
 import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
 import com.weave.project.dto.JobRoleResponse;
 import com.weave.project.dto.RateCardResponse;
 import com.weave.project.dto.RateCardResponse.RoleRateResponse;
 import com.weave.project.facade.ProjectFacade;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,6 +46,7 @@ public class EstimateService {
     private final ProjectFacade projectFacade;
     private final ChangeRequestFacade changeRequestFacade;
     private final CommonFacade commonFacade;
+    private final ObjectProvider<AgreementFacade> agreementFacadeProvider;
     private final Clock clock;
 
     /**
@@ -59,8 +63,7 @@ public class EstimateService {
             commonFacade.assertProjectAccess(actorMemberId, review.projectId());
         }
 
-        RateCardResponse rateCard = projectFacade.findCurrentRateCard(review.projectId())
-                .orElseThrow(() -> new BusinessException(EstimateErrorCode.RATE_CARD_NOT_FOUND));
+        RateCardResponse rateCard = resolveRateCard(review.projectId(), agent3Output);
 
         Map<String, RoleRateResponse> roleRateByCode = new HashMap<>();
         for (RoleRateResponse rr : rateCard.roleRates()) {
@@ -74,7 +77,6 @@ public class EstimateService {
         }
 
         Map<String, UUID> itemIdMap = resolveItemMap(items);
-        UUID defaultItemId = items.get(0).requestItemId();
 
         OffsetDateTime now = OffsetDateTime.now(clock);
         List<EstimateLine> toSave = new ArrayList<>();
@@ -101,7 +103,7 @@ public class EstimateService {
 
                     String assumption = lineNode.path("assumption").isNull() ? null : lineNode.path("assumption").asText(null);
 
-                    UUID targetItemId = resolveTargetItemId(lineNode, estNode, itemIdMap, defaultItemId);
+                    UUID targetItemId = resolveTargetItemId(lineNode, estNode, itemIdMap, items);
 
                     EstimateLine line = EstimateLine.create(
                             targetItemId,
@@ -262,15 +264,69 @@ public class EstimateService {
     }
 
     /**
-     * 특정 협의안 버전의 내부 결재 상태 조회
+     * PM 최종 승인 시 해당 검토 버전의 모든 산정 라인을 확정(CONFIRMED) 상태로 전환하여 잠금
      */
-    public InternalApprovalResponse getInternalApproval(UUID proposalVersionId) {
+    @Transactional
+    public void confirmEstimateLines(UUID reviewVersionId, UUID actorMemberId) {
+        ReviewItemsResponse itemsResponse = changeRequestFacade.getReviewItems(reviewVersionId);
+        List<UUID> itemIds = itemsResponse.items().stream()
+                .map(ReviewItemsResponse.Item::requestItemId)
+                .toList();
+        if (itemIds.isEmpty()) return;
+
+        List<EstimateLine> lines = estimateLineRepository.findByRequestItemIdIn(itemIds);
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        for (EstimateLine line : lines) {
+            line.confirm(actorMemberId, now);
+        }
+        estimateLineRepository.saveAll(lines);
+    }
+
+    /**
+     * 특정 협의안 버전의 내부 결재 상태 조회 (요청자 프로젝트 접근 권한 검증 포함)
+     */
+    public InternalApprovalResponse getInternalApproval(UUID proposalVersionId, UUID actorMemberId) {
+        if (actorMemberId != null && agreementFacadeProvider != null) {
+            AgreementFacade agreementFacade = agreementFacadeProvider.getIfAvailable();
+            if (agreementFacade != null) {
+                agreementFacade.getProposal(proposalVersionId, actorMemberId);
+            }
+        }
         InternalApproval approval = internalApprovalRepository.findByProposalVersionId(proposalVersionId)
                 .orElseThrow(() -> new BusinessException(EstimateErrorCode.INTERNAL_APPROVAL_NOT_FOUND));
         return toApprovalResponse(approval);
     }
 
+    public InternalApprovalResponse getInternalApproval(UUID proposalVersionId) {
+        return getInternalApproval(proposalVersionId, null);
+    }
+
     // ===== 내부 헬퍼 메서드 =====
+
+    private RateCardResponse resolveRateCard(UUID projectId, JsonNode agent3Output) {
+        String rateCardIdStr = agent3Output.path("rate_card_id").asText("");
+        if (rateCardIdStr.isBlank()) {
+            JsonNode estNode = agent3Output.path("estimates");
+            if (estNode.isArray() && !estNode.isEmpty()) {
+                rateCardIdStr = estNode.get(0).path("rate_card_id").asText("");
+            }
+        }
+
+        if (!rateCardIdStr.isBlank()) {
+            try {
+                UUID rateCardVersionId = UUID.fromString(rateCardIdStr);
+                Optional<RateCardResponse> specific = projectFacade.findRateCardById(projectId, rateCardVersionId);
+                if (specific.isPresent()) {
+                    return specific.get();
+                }
+            } catch (IllegalArgumentException ignored) {
+                // 문자열 식별자 (예: RC-SYNTH-2026H2-v2 등 합성 단가 식별자)
+            }
+        }
+
+        return projectFacade.findCurrentRateCard(projectId)
+                .orElseThrow(() -> new BusinessException(EstimateErrorCode.RATE_CARD_NOT_FOUND));
+    }
 
     private void validateMd(BigDecimal md) {
         if (md == null || md.compareTo(BigDecimal.ZERO) < 0) {
@@ -292,12 +348,13 @@ public class EstimateService {
         return map;
     }
 
-    private UUID resolveTargetItemId(JsonNode lineNode, JsonNode estNode, Map<String, UUID> itemIdMap, UUID defaultItemId) {
+    private UUID resolveTargetItemId(JsonNode lineNode, JsonNode estNode, Map<String, UUID> itemIdMap, List<ReviewItemsResponse.Item> items) {
         JsonNode lineItemIds = lineNode.path("item_ids");
         if (lineItemIds.isArray() && !lineItemIds.isEmpty()) {
             String firstId = lineItemIds.get(0).asText();
             UUID mapped = matchUuidOrKey(firstId, itemIdMap);
             if (mapped != null) return mapped;
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "검토 버전에 존재하지 않는 변경 항목 ID입니다: " + firstId);
         }
 
         JsonNode estItemIds = estNode.path("item_ids");
@@ -305,19 +362,26 @@ public class EstimateService {
             String firstId = estItemIds.get(0).asText();
             UUID mapped = matchUuidOrKey(firstId, itemIdMap);
             if (mapped != null) return mapped;
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "검토 버전에 존재하지 않는 변경 항목 ID입니다: " + firstId);
         }
 
-        return defaultItemId;
+        if (items.size() == 1) {
+            return items.get(0).requestItemId();
+        }
+        throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "여러 변경 항목이 존재할 때는 작업의 대상 item_ids를 반드시 지정해야 합니다.");
     }
 
     private UUID matchUuidOrKey(String idStr, Map<String, UUID> itemIdMap) {
         if (idStr == null || idStr.isBlank()) return null;
         if (itemIdMap.containsKey(idStr)) return itemIdMap.get(idStr);
         try {
-            return UUID.fromString(idStr);
+            UUID parsed = UUID.fromString(idStr);
+            if (itemIdMap.containsValue(parsed)) {
+                return parsed;
+            }
         } catch (IllegalArgumentException ignored) {
-            return null;
         }
+        return null;
     }
 
     private EstimateLineResponse toResponse(EstimateLine line, Map<UUID, JobRoleResponse> jobRolesById) {

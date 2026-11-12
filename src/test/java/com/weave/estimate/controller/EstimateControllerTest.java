@@ -131,13 +131,13 @@ class EstimateControllerTest {
                 "승인 완료", "hash", OffsetDateTime.now(), OffsetDateTime.now()
         );
 
-        given(service.getInternalApproval(proposalVersionId)).willReturn(response);
+        given(service.getInternalApproval(proposalVersionId, memberId)).willReturn(response);
 
         mvc.perform(get("/api/v1/estimates/proposals/" + proposalVersionId + "/approval"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.internalApprovalStatus").value("APPROVED"))
                 .andExpect(jsonPath("$.proposalVersionId").value(proposalVersionId.toString()));
 
-        verify(service).getInternalApproval(proposalVersionId);
+        verify(service).getInternalApproval(proposalVersionId, memberId);
     }
 }

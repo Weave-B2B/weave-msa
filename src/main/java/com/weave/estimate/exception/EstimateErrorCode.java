@@ -22,6 +22,7 @@ public enum EstimateErrorCode implements ErrorCode {
     INTERNAL_APPROVAL_NOT_FOUND(HttpStatus.NOT_FOUND, "ESTIMATE_INTERNAL_APPROVAL_NOT_FOUND", "내부 승인을 찾을 수 없습니다.", false),
     INTERNAL_APPROVAL_ALREADY_EXISTS(HttpStatus.CONFLICT, "ESTIMATE_INTERNAL_APPROVAL_ALREADY_EXISTS", "해당 협의안에 대한 내부 승인이 이미 존재합니다.", false),
     PROPOSAL_NOT_MATCHED(HttpStatus.BAD_REQUEST, "ESTIMATE_PROPOSAL_NOT_MATCHED", "내부 승인과 협의안 버전이 일치하지 않습니다.", false),
+    APPROVAL_CONTENT_MISMATCH(HttpStatus.CONFLICT, "ESTIMATE_APPROVAL_CONTENT_MISMATCH", "승인 당시의 협의안 문안과 일치하지 않습니다.", false),
     NOT_APPROVED(HttpStatus.CONFLICT, "ESTIMATE_NOT_APPROVED", "내부 승인 완료 후 고객에게 전달할 수 있습니다.", false);
 
     private final HttpStatus status;

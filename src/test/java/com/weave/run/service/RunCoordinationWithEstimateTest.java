@@ -189,7 +189,108 @@ class RunCoordinationWithEstimateTest {
         StateChangeReceipt receipt = coordinationService.finalReviewDecision(actorId, thisRunId, request);
 
         assertThat(receipt.status()).isEqualTo(RunStatus.COMPLETED);
+        verify(commonFacade).assertCanApprove(eq(actorId), eq(projectId));
         verify(agreementFacade).createProposalVersion(any(), eq(actorId));
         verify(estimateFacade).createInternalApproval(eq(proposalVersionId), eq(actorId), any(), eq("PM 최종 승인"), eq("hash-prop-1"));
+        verify(estimateFacade).confirmEstimateLines(eq(reviewVersionId), eq(actorId));
+    }
+
+    @Test
+    @DisplayName("finalReviewDecision: 여러 항목의 견적이 존재할 때 모든 금액을 합산하여 협의안을 생성한다")
+    void finalReviewDecision_sumsMultipleEstimates() {
+        AnalysisRun run = AnalysisRun.create(projectId, changeRequestId, actorId, now);
+        advanceAgent(run, AgentType.AGENT1, "res-a1");
+        advanceAgent(run, AgentType.AGENT2, "res-a2");
+        advanceAgent(run, AgentType.AGENT3, "res-a3-1");
+        run.requestReview(AgentType.AGENT3, "res-a3-1", "PM 최종 검토 요청", "FINAL_REVIEW", now);
+
+        UUID thisRunId = run.getRunId();
+        given(runs.findForUpdate(thisRunId)).willReturn(Optional.of(run));
+        given(operations.findByRunIdAndOperationId(any(), any())).willReturn(Optional.empty());
+
+        ObjectNode a3Payload = mapper.createObjectNode();
+        a3Payload.put("status", "IMPACT_DRAFT_READY");
+        ObjectNode docs = a3Payload.putObject("documents");
+        ObjectNode agreement = docs.putObject("agreement");
+        agreement.put("body", "다중 항목 협의안 본문");
+
+        ArrayNode estimates = a3Payload.putArray("estimates");
+        // 항목 1: 3,000,000원
+        ObjectNode est1 = estimates.addObject();
+        est1.put("status", "draft");
+        est1.putObject("totals").put("price", 3000000);
+        // 항목 2: 2,500,000원
+        ObjectNode est2 = estimates.addObject();
+        est2.put("status", "draft");
+        est2.putObject("totals").put("price", 2500000);
+
+        String fp = coordinationService.payloadFingerprint(docs);
+        ReviewBundleView bundle = new ReviewBundleView(
+                Map.of("agent1", "res-a1", "agent2", "res-a2", "agent3", "res-a3-1"), fp);
+
+        RunCoordination coord = RunCoordination.of(thisRunId, "{}", "{}", mapper.valueToTree(bundle).toString(), now);
+        given(coordinations.findByRunId(thisRunId)).willReturn(Optional.of(coord));
+
+        RunResult a3Result = RunResult.of(thisRunId, AgentType.AGENT3, "res-a3-1", 1,
+                ResultExecutionStatus.COMPLETED, List.of("res-a1", "res-a2"), mapper.valueToTree(a3Payload).toString(), now);
+        given(results.findByRunIdAndResultId(thisRunId, "res-a3-1")).willReturn(Optional.of(a3Result));
+
+        CurrentReviewItems cr = new CurrentReviewItems(changeRequestId, projectId, reviewVersionId, List.of());
+        given(changeRequestFacade.getCurrentReviewItems(changeRequestId)).willReturn(cr);
+
+        ArgumentCaptor<com.weave.agreement.dto.AgreementDtos.ProposalCreateRequest> propCaptor =
+                ArgumentCaptor.forClass(com.weave.agreement.dto.AgreementDtos.ProposalCreateRequest.class);
+        given(agreementFacade.createProposalVersion(propCaptor.capture(), eq(actorId))).willReturn(
+                new ProposalResponse(UUID.randomUUID(), reviewVersionId, 1, "다중 항목 협의안 본문",
+                        BigDecimal.valueOf(5500000), "KRW", "hash", null, null, now, actorId)
+        );
+
+        FinalReviewDecisionRequest request = new FinalReviewDecisionRequest(run.getStateRevision(), "op-mult", bundle, null, "approve");
+        coordinationService.finalReviewDecision(actorId, thisRunId, request);
+
+        assertThat(propCaptor.getValue().proposedAmount()).isEqualByComparingTo("5500000");
+    }
+
+    @Test
+    @DisplayName("finalReviewDecision: 모든 항목이 not_estimable(미산정)이면 협의안 생성을 거부하고 예외를 던진다")
+    void finalReviewDecision_throwsWhenAllNotEstimable() {
+        AnalysisRun run = AnalysisRun.create(projectId, changeRequestId, actorId, now);
+        advanceAgent(run, AgentType.AGENT1, "res-a1");
+        advanceAgent(run, AgentType.AGENT2, "res-a2");
+        advanceAgent(run, AgentType.AGENT3, "res-a3-1");
+        run.requestReview(AgentType.AGENT3, "res-a3-1", "PM 최종 검토 요청", "FINAL_REVIEW", now);
+
+        UUID thisRunId = run.getRunId();
+        given(runs.findForUpdate(thisRunId)).willReturn(Optional.of(run));
+        given(operations.findByRunIdAndOperationId(any(), any())).willReturn(Optional.empty());
+
+        ObjectNode a3Payload = mapper.createObjectNode();
+        a3Payload.put("status", "IMPACT_DRAFT_READY");
+        ObjectNode docs = a3Payload.putObject("documents");
+        docs.putObject("agreement").put("body", "미산정 협의안 본문");
+
+        ArrayNode estimates = a3Payload.putArray("estimates");
+        ObjectNode est1 = estimates.addObject();
+        est1.put("status", "not_estimable");
+
+        String fp = coordinationService.payloadFingerprint(docs);
+        ReviewBundleView bundle = new ReviewBundleView(
+                Map.of("agent1", "res-a1", "agent2", "res-a2", "agent3", "res-a3-1"), fp);
+
+        RunCoordination coord = RunCoordination.of(thisRunId, "{}", "{}", mapper.valueToTree(bundle).toString(), now);
+        given(coordinations.findByRunId(thisRunId)).willReturn(Optional.of(coord));
+
+        RunResult a3Result = RunResult.of(thisRunId, AgentType.AGENT3, "res-a3-1", 1,
+                ResultExecutionStatus.COMPLETED, List.of("res-a1", "res-a2"), mapper.valueToTree(a3Payload).toString(), now);
+        given(results.findByRunIdAndResultId(thisRunId, "res-a3-1")).willReturn(Optional.of(a3Result));
+
+        CurrentReviewItems cr = new CurrentReviewItems(changeRequestId, projectId, reviewVersionId, List.of());
+        given(changeRequestFacade.getCurrentReviewItems(changeRequestId)).willReturn(cr);
+
+        FinalReviewDecisionRequest request = new FinalReviewDecisionRequest(run.getStateRevision(), "op-not-est", bundle, null, "approve");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> coordinationService.finalReviewDecision(actorId, thisRunId, request))
+                .isInstanceOf(com.weave.run.exception.RunStateException.class)
+                .hasMessageContaining("미산정");
     }
 }

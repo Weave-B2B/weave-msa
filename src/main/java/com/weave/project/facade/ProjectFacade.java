@@ -307,6 +307,16 @@ public class ProjectFacade {
 
     // ===== 단가표 및 직무 =====
 
+    /** 프로젝트의 특정 단가표 버전 조회 */
+    public Optional<RateCardResponse> findRateCardById(UUID projectId, UUID rateCardVersionId) {
+        Project project = getProject(projectId);
+        return rateCardVersionRepository.findByRateCardVersionIdAndProject(rateCardVersionId, project)
+                .map(version -> {
+                    List<RoleRate> roleRates = roleRateRepository.findWithJobRoleByRateCardVersion(version);
+                    return RateCardResponse.of(version, roleRates);
+                });
+    }
+
     /** 프로젝트의 현재 적용 단가표 (오늘 기준 유효 버전) */
     public Optional<RateCardResponse> findCurrentRateCard(UUID projectId) {
         Project project = getProject(projectId);

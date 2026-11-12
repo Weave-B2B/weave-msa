@@ -45,7 +45,11 @@ public class EstimateFacade {
                 proposalVersionId, pmMemberId, requesterMemberId, approvalReason, approvedContentHash);
     }
 
-    public InternalApprovalView requireApproved(UUID internalApprovalId, UUID proposalVersionId) {
+    public void confirmEstimateLines(UUID reviewVersionId, UUID actorMemberId) {
+        estimateService.confirmEstimateLines(reviewVersionId, actorMemberId);
+    }
+
+    public InternalApprovalView requireApproved(UUID internalApprovalId, UUID proposalVersionId, String expectedContentHash) {
         var approval = internalApprovalRepository.findById(internalApprovalId)
                 .orElseThrow(() -> new BusinessException(EstimateErrorCode.INTERNAL_APPROVAL_NOT_FOUND));
         if (!approval.getProposalVersionId().equals(proposalVersionId)) {
@@ -54,7 +58,15 @@ public class EstimateFacade {
         if (!"APPROVED".equals(approval.getInternalApprovalStatus())) {
             throw new BusinessException(EstimateErrorCode.NOT_APPROVED);
         }
+        if (expectedContentHash != null && approval.getApprovedContentHash() != null
+                && !approval.getApprovedContentHash().equals(expectedContentHash)) {
+            throw new BusinessException(EstimateErrorCode.APPROVAL_CONTENT_MISMATCH);
+        }
         return toView(approval);
+    }
+
+    public InternalApprovalView requireApproved(UUID internalApprovalId, UUID proposalVersionId) {
+        return requireApproved(internalApprovalId, proposalVersionId, null);
     }
 
     public InternalApprovalView get(UUID internalApprovalId) {

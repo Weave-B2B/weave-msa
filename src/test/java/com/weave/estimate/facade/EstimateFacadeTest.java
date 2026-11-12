@@ -163,4 +163,36 @@ class EstimateFacadeTest {
 
         org.mockito.Mockito.verify(estimateService).createInternalApproval(proposalVersionId, pmId, requesterId, "승인 사유", "hash");
     }
+
+    @Test
+    @DisplayName("requireApproved: 문안 해시가 일치하면 통과하고 불일치하면 APPROVAL_CONTENT_MISMATCH 예외를 던진다")
+    void requireApproved_contentHashValidation() {
+        UUID approvalId = UUID.randomUUID();
+        UUID proposalVersionId = UUID.randomUUID();
+
+        InternalApproval approval = InternalApproval.createApproved(
+                proposalVersionId, UUID.randomUUID(), UUID.randomUUID(), "승인", "valid-hash", now);
+        given(internalApprovalRepository.findById(approvalId)).willReturn(Optional.of(approval));
+
+        // 일치 시 통과
+        InternalApprovalView view = estimateFacade.requireApproved(approvalId, proposalVersionId, "valid-hash");
+        assertThat(view.approved()).isTrue();
+
+        // 불일치 시 예외
+        assertThatThrownBy(() -> estimateFacade.requireApproved(approvalId, proposalVersionId, "tampered-hash"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
+                        .isEqualTo(EstimateErrorCode.APPROVAL_CONTENT_MISMATCH));
+    }
+
+    @Test
+    @DisplayName("confirmEstimateLines: EstimateService의 confirmEstimateLines를 위임 호출한다")
+    void confirmEstimateLines_delegates() {
+        UUID reviewVersionId = UUID.randomUUID();
+        UUID actorId = UUID.randomUUID();
+
+        estimateFacade.confirmEstimateLines(reviewVersionId, actorId);
+
+        org.mockito.Mockito.verify(estimateService).confirmEstimateLines(reviewVersionId, actorId);
+    }
 }

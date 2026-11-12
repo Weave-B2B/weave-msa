@@ -457,6 +457,7 @@ public class RunCoordinationService {
                     String reviewBundle = coord.getReviewBundle();
 
                     if ("approve".equalsIgnoreCase(request.decision())) {
+                        commonFacade.assertCanApprove(actorMemberId, run.getProjectId());
                         run.setRunStatus(RunStatus.COMPLETED);
                         run.clearPendingReview(now);
                         reviewBundle = null;
@@ -834,39 +835,57 @@ public class RunCoordinationService {
         if (changeRequestFacade == null || estimateFacade == null || agreementFacade == null) {
             return;
         }
-        try {
-            AnalysisRunAgent a3Agent = run.agent(AgentType.AGENT3);
-            if (a3Agent == null || a3Agent.getCurrentResultId() == null) {
-                return;
-            }
-            RunResult a3Result = results.findByRunIdAndResultId(run.getRunId(), a3Agent.getCurrentResultId())
-                    .orElse(null);
-            if (a3Result == null) {
-                return;
-            }
+        AnalysisRunAgent a3Agent = run.agent(AgentType.AGENT3);
+        if (a3Agent == null || a3Agent.getCurrentResultId() == null) {
+            throw invalid("Agent 3의 실행 결과가 없습니다.");
+        }
+        RunResult a3Result = results.findByRunIdAndResultId(run.getRunId(), a3Agent.getCurrentResultId())
+                .orElseThrow(() -> invalid("Agent 3 결과 데이터를 찾을 수 없습니다."));
 
-            JsonNode a3Node = parse(a3Result.getResultPayload());
-            String proposalText = a3Node.path("documents").path("agreement").path("body").asText("");
-            if (proposalText.isBlank()) {
-                proposalText = a3Node.path("draft").path("summary").asText("");
+        JsonNode a3Node = parse(a3Result.getResultPayload());
+        String proposalText = a3Node.path("documents").path("agreement").path("body").asText("");
+        if (proposalText.isBlank()) {
+            proposalText = a3Node.path("draft").path("summary").asText("");
+        }
+        if (proposalText.isBlank()) {
+            throw invalid("Agent 3의 협의안 초안 내용이 없습니다.");
+        }
+
+        BigDecimal totalProposedAmount = BigDecimal.ZERO;
+        boolean anyEstimable = false;
+        boolean hasNotEstimable = false;
+
+        JsonNode estimatesNode = a3Node.path("estimates");
+        if (estimatesNode.isArray() && !estimatesNode.isEmpty()) {
+            for (JsonNode estNode : estimatesNode) {
+                String estStatus = estNode.path("status").asText("");
+                if ("not_estimable".equalsIgnoreCase(estStatus)) {
+                    hasNotEstimable = true;
+                    continue;
+                }
+                JsonNode totalsNode = estNode.path("totals");
+                if (totalsNode.hasNonNull("price")) {
+                    totalProposedAmount = totalProposedAmount.add(BigDecimal.valueOf(totalsNode.path("price").asDouble()));
+                    anyEstimable = true;
+                }
             }
-            if (proposalText.isBlank()) {
-                return;
-            }
+        }
 
-            BigDecimal proposedAmount = BigDecimal.valueOf(
-                    a3Node.path("estimates").path(0).path("totals").path("price").asDouble(0.0));
+        if (!anyEstimable && hasNotEstimable) {
+            throw invalid("영향 산정이 완료되지 않아(미산정) 협의안을 생성할 수 없습니다.");
+        }
 
-            CurrentReviewItems cr = changeRequestFacade.getCurrentReviewItems(run.getChangeRequestId());
-            if (cr == null || cr.reviewVersionId() == null) {
-                return;
-            }
+        CurrentReviewItems cr = changeRequestFacade.getCurrentReviewItems(run.getChangeRequestId());
+        if (cr == null || cr.reviewVersionId() == null) {
+            throw invalid("연결된 검토 버전을 찾을 수 없습니다.");
+        }
 
-            ProposalResponse proposal = agreementFacade.createProposalVersion(
-                    new ProposalCreateRequest(cr.reviewVersionId(), proposalText, proposedAmount, "KRW"),
-                    actorMemberId
-            );
+        ProposalResponse proposal = agreementFacade.createProposalVersion(
+                new ProposalCreateRequest(cr.reviewVersionId(), proposalText, totalProposedAmount, "KRW"),
+                actorMemberId
+        );
 
+        if (proposal != null) {
             estimateFacade.createInternalApproval(
                     proposal.proposalVersionId(),
                     actorMemberId,
@@ -874,8 +893,7 @@ public class RunCoordinationService {
                     "PM 최종 승인",
                     proposal.contentHash()
             );
-        } catch (Exception e) {
-            log.warn("PM 최종 승인 후 협의안/내부승인 자동 연계 중 오류 발생 (runId={}): {}", run.getRunId(), e.getMessage());
+            estimateFacade.confirmEstimateLines(cr.reviewVersionId(), actorMemberId);
         }
     }
 

@@ -59,7 +59,7 @@ public class EstimateController {
             @PathVariable UUID proposalVersionId
     ) {
         return ResponseEntity.ok(
-                estimateService.getInternalApproval(proposalVersionId)
+                estimateService.getInternalApproval(proposalVersionId, member != null ? member.companyMemberId() : null)
         );
     }
 }

@@ -112,7 +112,7 @@ public class AgreementService {
         ProposalVersion proposal = proposalRepository.findWithLockByProposalVersionId(proposalId)
                 .orElseThrow(() -> new BusinessException(AgreementErrorCode.PROPOSAL_NOT_FOUND));
         UUID projectId = assertProposalAccess(proposal, actorId);
-        estimateFacade.requireApproved(request.internalApprovalId(), proposalId);
+        estimateFacade.requireApproved(request.internalApprovalId(), proposalId, proposal.getProposalContentHash());
         proposal.freeze(now());
         DeliveryRecord saved = deliveryRepository.save(DeliveryRecord.create(request.internalApprovalId(),
                 request.recipient(), request.channel(), request.sentAt(), request.note(), actorId));

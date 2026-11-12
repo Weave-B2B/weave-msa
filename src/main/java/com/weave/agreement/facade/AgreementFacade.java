@@ -37,6 +37,11 @@ public class AgreementFacade {
         return agreementServiceProvider.getObject().createVersion(request, actorId);
     }
 
+    /** 특정 협의안 버전 상세 조회 (접근 권한 검증 포함) */
+    public ProposalResponse getProposal(UUID proposalId, UUID actorId) {
+        return agreementServiceProvider.getObject().getProposal(proposalId, actorId);
+    }
+
     /** F: 실행·청구 판단에 필요한 확정 합의 항목을 조회한다. */
     public AgreementItemView getAgreementItem(UUID agreementItemId) {
         AgreementItem item = agreementItemRepository.findById(agreementItemId)

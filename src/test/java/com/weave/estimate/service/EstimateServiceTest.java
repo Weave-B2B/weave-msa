@@ -61,6 +61,10 @@ class EstimateServiceTest {
     @Mock
     private CommonFacade commonFacade;
     @Mock
+    private org.springframework.beans.factory.ObjectProvider<com.weave.agreement.facade.AgreementFacade> agreementFacadeProvider;
+    @Mock
+    private com.weave.agreement.facade.AgreementFacade agreementFacade;
+    @Mock
     private Clock clock;
 
     @InjectMocks
@@ -112,6 +116,7 @@ class EstimateServiceTest {
 
         given(clock.instant()).willReturn(fixedNow.toInstant());
         given(clock.getZone()).willReturn(ZoneOffset.UTC);
+        given(agreementFacadeProvider.getIfAvailable()).willReturn(agreementFacade);
     }
 
     @Test
@@ -359,5 +364,71 @@ class EstimateServiceTest {
                         .isEqualTo(EstimateErrorCode.INTERNAL_APPROVAL_ALREADY_EXISTS));
 
         verify(internalApprovalRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("confirmEstimateLines: PM 최종 승인 시 해당 검토 버전의 모든 라인을 CONFIRMED 상태로 변경한다")
+    void confirmEstimateLines_confirmsAllLines() {
+        ReviewItemsResponse itemsResponse = new ReviewItemsResponse(
+                reviewVersionId, UUID.randomUUID(), projectId, UUID.randomUUID(), List.of(),
+                List.of(new ReviewItemsResponse.Item(requestItemId, UUID.randomUUID(), "항목 1", "CHANGE", null, null, null, "CUSTOMER"))
+        );
+        given(changeRequestFacade.getReviewItems(reviewVersionId)).willReturn(itemsResponse);
+
+        EstimateLine line = EstimateLine.create(
+                requestItemId, roleRateBeId, jobRoleBeId, "작업 1", BigDecimal.valueOf(1.0),
+                BigDecimal.valueOf(400000), BigDecimal.valueOf(600000), null, "DRAFT", actorMemberId, fixedNow
+        );
+        given(estimateLineRepository.findByRequestItemIdIn(List.of(requestItemId))).willReturn(List.of(line));
+
+        estimateService.confirmEstimateLines(reviewVersionId, actorMemberId);
+
+        assertThat(line.getEstimateStatus()).isEqualTo("CONFIRMED");
+        assertThat(line.getConfirmedBy()).isEqualTo(actorMemberId);
+        verify(estimateLineRepository).saveAll(List.of(line));
+    }
+
+    @Test
+    @DisplayName("syncEstimateLinesFromAgent3: 검토 버전에 없는 item_id가 지정되면 INVALID_INPUT 예외를 던진다")
+    void syncEstimateLinesFromAgent3_rejectsUnknownItemId() {
+        ReviewContext reviewContext = new ReviewContext(reviewVersionId, projectId, UUID.randomUUID(), null, UUID.randomUUID(), 1, false);
+        given(changeRequestFacade.getReviewContext(reviewVersionId)).willReturn(reviewContext);
+        given(projectFacade.findCurrentRateCard(projectId)).willReturn(Optional.of(testRateCard));
+
+        ReviewItemsResponse itemsResponse = new ReviewItemsResponse(
+                reviewVersionId, UUID.randomUUID(), projectId, UUID.randomUUID(), List.of(),
+                List.of(new ReviewItemsResponse.Item(requestItemId, UUID.randomUUID(), "항목 1", "CHANGE", null, null, null, "CUSTOMER"))
+        );
+        given(changeRequestFacade.getReviewItems(reviewVersionId)).willReturn(itemsResponse);
+
+        ObjectNode output = objectMapper.createObjectNode();
+        ArrayNode estimates = output.putArray("estimates");
+        ObjectNode est = estimates.addObject();
+        ArrayNode lines = est.putArray("lines");
+        ObjectNode l1 = lines.addObject();
+        l1.put("task", "존재하지 않는 항목 연결 작업");
+        l1.put("role", "BE");
+        l1.put("md", 1.0);
+        l1.putArray("item_ids").add("unknown-non-existent-id");
+
+        assertThatThrownBy(() -> estimateService.syncEstimateLinesFromAgent3(reviewVersionId, output, actorMemberId))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
+                        .isEqualTo(com.weave.global.exception.GlobalErrorCode.INVALID_INPUT));
+    }
+
+    @Test
+    @DisplayName("getInternalApproval: 요청자 ID가 전달되면 AgreementFacade를 통해 프로젝트 접근 권한을 확인한다")
+    void getInternalApproval_assertsProjectAccess() {
+        UUID proposalVersionId = UUID.randomUUID();
+        InternalApproval approval = InternalApproval.createApproved(
+                proposalVersionId, actorMemberId, actorMemberId, "승인", "hash", fixedNow
+        );
+        given(internalApprovalRepository.findByProposalVersionId(proposalVersionId)).willReturn(Optional.of(approval));
+
+        InternalApprovalResponse response = estimateService.getInternalApproval(proposalVersionId, actorMemberId);
+
+        assertThat(response.proposalVersionId()).isEqualTo(proposalVersionId);
+        verify(agreementFacade).getProposal(proposalVersionId, actorMemberId);
     }
 }
