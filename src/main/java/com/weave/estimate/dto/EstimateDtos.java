@@ -26,6 +26,7 @@ public final class EstimateDtos {
             BigDecimal internalAmount,
             BigDecimal sellingAmount,
             String assumptions,
+            String sharedWorkKey,
             String estimateStatus,
             String estimateEditReason,
             OffsetDateTime createdAt,
@@ -33,6 +34,30 @@ public final class EstimateDtos {
             OffsetDateTime confirmedAt,
             UUID confirmedBy
     ) {
+        public EstimateLineResponse(
+                UUID estimateLineId,
+                UUID requestItemId,
+                UUID jobRoleId,
+                String jobRoleCode,
+                String task,
+                BigDecimal estimatedMd,
+                BigDecimal internalRateSnapshot,
+                BigDecimal sellingRateSnapshot,
+                BigDecimal internalAmount,
+                BigDecimal sellingAmount,
+                String assumptions,
+                String estimateStatus,
+                String estimateEditReason,
+                OffsetDateTime createdAt,
+                UUID createdBy,
+                OffsetDateTime confirmedAt,
+                UUID confirmedBy
+        ) {
+            this(estimateLineId, requestItemId, jobRoleId, jobRoleCode, task,
+                    estimatedMd, internalRateSnapshot, sellingRateSnapshot, internalAmount, sellingAmount,
+                    assumptions, null, estimateStatus, estimateEditReason, createdAt, createdBy, confirmedAt, confirmedBy);
+        }
+
         public EstimateLineResponse(
                 UUID estimateLineId,
                 UUID requestItemId,
@@ -48,7 +73,7 @@ public final class EstimateDtos {
         ) {
             this(estimateLineId, requestItemId, UUID.randomUUID(), jobRoleCode, task,
                     estimatedMd, BigDecimal.ZERO, BigDecimal.ZERO, internalAmount, sellingAmount,
-                    assumptions, estimateStatus, null, createdAt, createdBy, null, null);
+                    assumptions, null, estimateStatus, null, createdAt, createdBy, null, null);
         }
     }
 

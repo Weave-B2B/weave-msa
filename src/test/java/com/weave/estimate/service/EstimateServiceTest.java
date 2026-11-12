@@ -117,6 +117,7 @@ class EstimateServiceTest {
         given(clock.instant()).willReturn(fixedNow.toInstant());
         given(clock.getZone()).willReturn(ZoneOffset.UTC);
         given(agreementFacadeProvider.getIfAvailable()).willReturn(agreementFacade);
+        given(projectFacade.findCurrentRateCard(projectId)).willReturn(Optional.of(testRateCard));
     }
 
     @Test
@@ -415,6 +416,73 @@ class EstimateServiceTest {
                 .isInstanceOf(BusinessException.class)
                 .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
                         .isEqualTo(com.weave.global.exception.GlobalErrorCode.INVALID_INPUT));
+    }
+
+    @Test
+    @DisplayName("syncEstimateLinesFromAgent3: 다중 item_ids 중 하나라도 존재하지 않는 ID가 섞여있으면 INVALID_INPUT 예외를 던진다")
+    void syncEstimateLines_partialInvalidItemIds_failsFast() {
+        ReviewContext reviewContext = new ReviewContext(reviewVersionId, projectId, UUID.randomUUID(), null, UUID.randomUUID(), 1, false);
+        given(changeRequestFacade.getReviewContext(reviewVersionId)).willReturn(reviewContext);
+
+        ReviewItemsResponse itemsResponse = new ReviewItemsResponse(
+                reviewVersionId, UUID.randomUUID(), projectId, UUID.randomUUID(),
+                List.of(),
+                List.of(new ReviewItemsResponse.Item(requestItemId, UUID.randomUUID(), "항목 1", "CHANGE", null, null, null, "CUSTOMER"))
+        );
+        given(changeRequestFacade.getReviewItems(reviewVersionId)).willReturn(itemsResponse);
+
+        ObjectNode output = objectMapper.createObjectNode();
+        ArrayNode estimates = output.putArray("estimates");
+        ObjectNode est = estimates.addObject();
+        ArrayNode lines = est.putArray("lines");
+        ObjectNode l1 = lines.addObject();
+        l1.put("task", "공유 작업 부분 유효성 검증");
+        l1.put("role", "BE");
+        l1.put("md", 1.0);
+        l1.putArray("item_ids").add(requestItemId.toString()).add("invalid-second-id");
+
+        assertThatThrownBy(() -> estimateService.syncEstimateLinesFromAgent3(reviewVersionId, output, actorMemberId))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
+                        .isEqualTo(com.weave.global.exception.GlobalErrorCode.INVALID_INPUT));
+    }
+
+    @Test
+    @DisplayName("syncEstimateLinesFromAgent3: shared_work_key가 전달되면 엔티티 및 응답에 정상 보존된다")
+    void syncEstimateLines_preservesSharedWorkKey() {
+        ReviewContext reviewContext = new ReviewContext(reviewVersionId, projectId, UUID.randomUUID(), null, UUID.randomUUID(), 1, false);
+        given(changeRequestFacade.getReviewContext(reviewVersionId)).willReturn(reviewContext);
+
+        ReviewItemsResponse.Item item = new ReviewItemsResponse.Item(
+                requestItemId, UUID.randomUUID(), "항목 1", "CHANGE", null, null, null, "CUSTOMER"
+        );
+        given(changeRequestFacade.getReviewItems(reviewVersionId)).willReturn(new ReviewItemsResponse(
+                reviewVersionId, UUID.randomUUID(), projectId, UUID.randomUUID(),
+                List.of(), List.of(item)
+        ));
+        given(projectFacade.getJobRolesByProject(projectId)).willReturn(testJobRoles);
+
+        ObjectNode output = objectMapper.createObjectNode();
+        ArrayNode estimates = output.putArray("estimates");
+        ObjectNode est = estimates.addObject();
+        est.putArray("item_ids").add(requestItemId.toString());
+        ArrayNode lines = est.putArray("lines");
+        ObjectNode l1 = lines.addObject();
+        l1.put("task", "공유 작업");
+        l1.put("role", "BE");
+        l1.put("md", 1.5);
+        l1.put("shared_work_key", "SHARED-AUTH-WORK");
+
+        EstimateLine savedLine = EstimateLine.create(
+                requestItemId, roleRateBeId, jobRoleBeId, "공유 작업",
+                BigDecimal.valueOf(1.5), BigDecimal.valueOf(400000), BigDecimal.valueOf(600000),
+                null, "SHARED-AUTH-WORK", "DRAFT", actorMemberId, fixedNow
+        );
+        given(estimateLineRepository.saveAll(anyCollection())).willReturn(List.of(savedLine));
+
+        List<EstimateLineResponse> result = estimateService.syncEstimateLinesFromAgent3(reviewVersionId, output, actorMemberId);
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).sharedWorkKey()).isEqualTo("SHARED-AUTH-WORK");
     }
 
     @Test

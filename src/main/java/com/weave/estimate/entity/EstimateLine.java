@@ -49,6 +49,9 @@ public class EstimateLine {
     @Column(name = "assumptions", columnDefinition = "text")
     private String assumptions;
 
+    @Column(name = "shared_work_key", length = 100)
+    private String sharedWorkKey;
+
     @Column(name = "estimate_status", nullable = false, length = 30)
     private String estimateStatus;
 
@@ -82,6 +85,24 @@ public class EstimateLine {
             UUID createdBy,
             OffsetDateTime createdAt
     ) {
+        return create(requestItemId, roleRateId, jobRoleId, task, estimatedMd,
+                internalRateSnapshot, sellingRateSnapshot, assumptions, null, estimateStatus, createdBy, createdAt);
+    }
+
+    public static EstimateLine create(
+            UUID requestItemId,
+            UUID roleRateId,
+            UUID jobRoleId,
+            String task,
+            BigDecimal estimatedMd,
+            BigDecimal internalRateSnapshot,
+            BigDecimal sellingRateSnapshot,
+            String assumptions,
+            String sharedWorkKey,
+            String estimateStatus,
+            UUID createdBy,
+            OffsetDateTime createdAt
+    ) {
         EstimateLine line = new EstimateLine();
         line.requestItemId = requestItemId;
         line.roleRateId = roleRateId;
@@ -91,6 +112,7 @@ public class EstimateLine {
         line.internalRateSnapshot = internalRateSnapshot;
         line.sellingRateSnapshot = sellingRateSnapshot;
         line.assumptions = assumptions;
+        line.sharedWorkKey = sharedWorkKey;
         line.estimateStatus = (estimateStatus != null && !estimateStatus.isBlank()) ? estimateStatus : "DRAFT";
         line.createdBy = createdBy;
         line.createdAt = createdAt;

@@ -102,11 +102,15 @@ public class EstimateService {
                     validateMd(md);
 
                     String assumption = lineNode.path("assumption").isNull() ? null : lineNode.path("assumption").asText(null);
+                    String sharedWorkKey = lineNode.path("shared_work_key").isNull() ? null : lineNode.path("shared_work_key").asText(null);
                     JsonNode lineItemIds = lineNode.path("item_ids");
                     if (lineItemIds.isArray() && lineItemIds.size() > 1) {
                         List<String> idStrings = new ArrayList<>();
                         for (JsonNode idNode : lineItemIds) {
                             idStrings.add(idNode.asText());
+                        }
+                        if (sharedWorkKey == null || sharedWorkKey.isBlank()) {
+                            sharedWorkKey = "shared-" + String.join("-", idStrings);
                         }
                         String sharedInfo = "[공유 작업 item_ids=" + String.join(",", idStrings) + "]";
                         assumption = assumption != null ? sharedInfo + " " + assumption : sharedInfo;
@@ -123,6 +127,7 @@ public class EstimateService {
                             roleRate.internalRate(),
                             roleRate.sellingRate(),
                             assumption,
+                            sharedWorkKey,
                             "DRAFT",
                             actorMemberId,
                             now
@@ -398,6 +403,7 @@ public class EstimateService {
     private UUID resolveTargetItemId(JsonNode lineNode, JsonNode estNode, Map<String, UUID> itemIdMap, List<ReviewItemsResponse.Item> items) {
         JsonNode lineItemIds = lineNode.path("item_ids");
         if (lineItemIds.isArray() && !lineItemIds.isEmpty()) {
+            validateAllItemIds(lineItemIds, itemIdMap);
             String firstId = lineItemIds.get(0).asText();
             UUID mapped = matchUuidOrKey(firstId, itemIdMap);
             if (mapped != null) return mapped;
@@ -406,6 +412,7 @@ public class EstimateService {
 
         JsonNode estItemIds = estNode.path("item_ids");
         if (estItemIds.isArray() && !estItemIds.isEmpty()) {
+            validateAllItemIds(estItemIds, itemIdMap);
             String firstId = estItemIds.get(0).asText();
             UUID mapped = matchUuidOrKey(firstId, itemIdMap);
             if (mapped != null) return mapped;
@@ -416,6 +423,16 @@ public class EstimateService {
             return items.get(0).requestItemId();
         }
         throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "여러 변경 항목이 존재할 때는 작업의 대상 item_ids를 반드시 지정해야 합니다.");
+    }
+
+    private void validateAllItemIds(JsonNode itemIdsNode, Map<String, UUID> itemIdMap) {
+        for (JsonNode idNode : itemIdsNode) {
+            String idStr = idNode.asText();
+            if (matchUuidOrKey(idStr, itemIdMap) == null) {
+                throw new BusinessException(GlobalErrorCode.INVALID_INPUT,
+                        "검토 버전에 존재하지 않는 변경 항목 ID가 포함되어 있습니다: " + idStr);
+            }
+        }
     }
 
     private UUID matchUuidOrKey(String idStr, Map<String, UUID> itemIdMap) {
@@ -454,6 +471,7 @@ public class EstimateService {
                 internalAmount,
                 sellingAmount,
                 line.getAssumptions(),
+                line.getSharedWorkKey(),
                 line.getEstimateStatus(),
                 line.getEstimateEditReason(),
                 line.getCreatedAt(),
