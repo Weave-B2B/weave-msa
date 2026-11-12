@@ -11,5 +11,7 @@ public interface EstimateLineRepository extends JpaRepository<EstimateLine, UUID
     List<EstimateLine> findByRequestItemId(UUID requestItemId);
     List<EstimateLine> findByRequestItemIdIn(Collection<UUID> requestItemIds);
     void deleteByRequestItemIdIn(Collection<UUID> requestItemIds);
+    void deleteByRequestItemIdInAndEstimateStatus(Collection<UUID> requestItemIds, String estimateStatus);
+    boolean existsByRequestItemIdInAndEstimateStatus(Collection<UUID> requestItemIds, String estimateStatus);
     boolean existsByRequestItemId(UUID requestItemId);
 }

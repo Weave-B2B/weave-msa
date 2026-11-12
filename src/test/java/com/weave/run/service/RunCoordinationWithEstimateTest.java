@@ -293,4 +293,136 @@ class RunCoordinationWithEstimateTest {
                 .isInstanceOf(com.weave.run.exception.RunStateException.class)
                 .hasMessageContaining("미산정");
     }
+
+    @Test
+    @DisplayName("finalReviewDecision: Agent 3 상태가 NOT_REQUIRED(협의 불필요)이면 협의안/내부결재 생성 없이 COMPLETED 완료된다")
+    void finalReviewDecision_notRequired_completesCleanly() {
+        AnalysisRun run = AnalysisRun.create(projectId, changeRequestId, actorId, now);
+        advanceAgent(run, AgentType.AGENT1, "res-a1");
+        advanceAgent(run, AgentType.AGENT2, "res-a2");
+        advanceAgent(run, AgentType.AGENT3, "res-a3-1");
+        run.requestReview(AgentType.AGENT3, "res-a3-1", "PM 최종 검토 요청", "FINAL_REVIEW", now);
+
+        UUID thisRunId = run.getRunId();
+        given(runs.findForUpdate(thisRunId)).willReturn(Optional.of(run));
+        given(operations.findByRunIdAndOperationId(any(), any())).willReturn(Optional.empty());
+
+        ObjectNode a3Payload = mapper.createObjectNode();
+        a3Payload.put("status", "NOT_REQUIRED");
+        ObjectNode docs = a3Payload.putObject("documents");
+        docs.putObject("scope_reply").put("body", "변경 작업 불필요 확인 회신");
+
+        String fp = coordinationService.payloadFingerprint(docs);
+        ReviewBundleView bundle = new ReviewBundleView(
+                Map.of("agent1", "res-a1", "agent2", "res-a2", "agent3", "res-a3-1"), fp);
+
+        RunCoordination coord = RunCoordination.of(thisRunId, "{}", "{}", mapper.valueToTree(bundle).toString(), now);
+        given(coordinations.findByRunId(thisRunId)).willReturn(Optional.of(coord));
+
+        RunResult a3Result = RunResult.of(thisRunId, AgentType.AGENT3, "res-a3-1", 1,
+                ResultExecutionStatus.COMPLETED, List.of("res-a1", "res-a2"), mapper.valueToTree(a3Payload).toString(), now);
+        given(results.findByRunIdAndResultId(thisRunId, "res-a3-1")).willReturn(Optional.of(a3Result));
+
+        FinalReviewDecisionRequest request = new FinalReviewDecisionRequest(run.getStateRevision(), "op-not-req", bundle, null, "approve");
+        StateChangeReceipt receipt = coordinationService.finalReviewDecision(actorId, thisRunId, request);
+
+        assertThat(receipt.status()).isEqualTo(RunStatus.COMPLETED);
+        org.mockito.Mockito.verifyNoInteractions(agreementFacade);
+    }
+
+    @Test
+    @DisplayName("finalReviewDecision: 범위 확인 회신(scope_reply)인 경우 협의안 생성 없이 COMPLETED 완료된다")
+    void finalReviewDecision_scopeReply_completesCleanly() {
+        AnalysisRun run = AnalysisRun.create(projectId, changeRequestId, actorId, now);
+        advanceAgent(run, AgentType.AGENT1, "res-a1");
+        advanceAgent(run, AgentType.AGENT2, "res-a2");
+        advanceAgent(run, AgentType.AGENT3, "res-a3-1");
+        run.requestReview(AgentType.AGENT3, "res-a3-1", "PM 최종 검토 요청", "FINAL_REVIEW", now);
+
+        UUID thisRunId = run.getRunId();
+        given(runs.findForUpdate(thisRunId)).willReturn(Optional.of(run));
+        given(operations.findByRunIdAndOperationId(any(), any())).willReturn(Optional.empty());
+
+        ObjectNode a3Payload = mapper.createObjectNode();
+        a3Payload.put("status", "IMPACT_DRAFT_READY");
+        ObjectNode docs = a3Payload.putObject("documents");
+        docs.putObject("scope_reply").put("body", "계약 범위 내 작업으로 별도 비용 없이 진행됩니다.");
+
+        String fp = coordinationService.payloadFingerprint(docs);
+        ReviewBundleView bundle = new ReviewBundleView(
+                Map.of("agent1", "res-a1", "agent2", "res-a2", "agent3", "res-a3-1"), fp);
+
+        RunCoordination coord = RunCoordination.of(thisRunId, "{}", "{}", mapper.valueToTree(bundle).toString(), now);
+        given(coordinations.findByRunId(thisRunId)).willReturn(Optional.of(coord));
+
+        RunResult a3Result = RunResult.of(thisRunId, AgentType.AGENT3, "res-a3-1", 1,
+                ResultExecutionStatus.COMPLETED, List.of("res-a1", "res-a2"), mapper.valueToTree(a3Payload).toString(), now);
+        given(results.findByRunIdAndResultId(thisRunId, "res-a3-1")).willReturn(Optional.of(a3Result));
+
+        FinalReviewDecisionRequest request = new FinalReviewDecisionRequest(run.getStateRevision(), "op-scope-rep", bundle, null, "approve");
+        StateChangeReceipt receipt = coordinationService.finalReviewDecision(actorId, thisRunId, request);
+
+        assertThat(receipt.status()).isEqualTo(RunStatus.COMPLETED);
+        org.mockito.Mockito.verifyNoInteractions(agreementFacade);
+    }
+
+    @Test
+    @DisplayName("finalReviewDecision: PM이 수정한 DB 라인의 금액이 AI 원본 페이로드 금액보다 우선하여 협의안에 반영된다")
+    void finalReviewDecision_prefersDbEstimateSummaryAmountOverAiPayload() {
+        AnalysisRun run = AnalysisRun.create(projectId, changeRequestId, actorId, now);
+        advanceAgent(run, AgentType.AGENT1, "res-a1");
+        advanceAgent(run, AgentType.AGENT2, "res-a2");
+        advanceAgent(run, AgentType.AGENT3, "res-a3-1");
+        run.requestReview(AgentType.AGENT3, "res-a3-1", "PM 최종 검토 요청", "FINAL_REVIEW", now);
+
+        UUID thisRunId = run.getRunId();
+        given(runs.findForUpdate(thisRunId)).willReturn(Optional.of(run));
+        given(operations.findByRunIdAndOperationId(any(), any())).willReturn(Optional.empty());
+
+        // AI 원본은 5,000,000원
+        ObjectNode a3Payload = mapper.createObjectNode();
+        a3Payload.put("status", "IMPACT_DRAFT_READY");
+        ObjectNode docs = a3Payload.putObject("documents");
+        docs.putObject("agreement").put("body", "협의안 본문");
+        a3Payload.putArray("estimates").addObject().putObject("totals").put("price", 5000000);
+
+        String fp = coordinationService.payloadFingerprint(docs);
+        ReviewBundleView bundle = new ReviewBundleView(
+                Map.of("agent1", "res-a1", "agent2", "res-a2", "agent3", "res-a3-1"), fp);
+
+        RunCoordination coord = RunCoordination.of(thisRunId, "{}", "{}", mapper.valueToTree(bundle).toString(), now);
+        given(coordinations.findByRunId(thisRunId)).willReturn(Optional.of(coord));
+
+        RunResult a3Result = RunResult.of(thisRunId, AgentType.AGENT3, "res-a3-1", 1,
+                ResultExecutionStatus.COMPLETED, List.of("res-a1", "res-a2"), mapper.valueToTree(a3Payload).toString(), now);
+        given(results.findByRunIdAndResultId(thisRunId, "res-a3-1")).willReturn(Optional.of(a3Result));
+
+        CurrentReviewItems cr = new CurrentReviewItems(changeRequestId, projectId, reviewVersionId, List.of());
+        given(changeRequestFacade.getCurrentReviewItems(changeRequestId)).willReturn(cr);
+
+        // PM이 수정한 DB의 Summary는 7,800,000원
+        com.weave.estimate.dto.EstimateDtos.EstimateSummaryResponse summaryWithPmEdit =
+                new com.weave.estimate.dto.EstimateDtos.EstimateSummaryResponse(
+                        BigDecimal.valueOf(13.0), Map.of("BE", BigDecimal.valueOf(13.0)),
+                        BigDecimal.valueOf(5200000), BigDecimal.valueOf(7800000), BigDecimal.valueOf(0.33),
+                        "KRW", List.of(new com.weave.estimate.dto.EstimateDtos.EstimateLineResponse(
+                                UUID.randomUUID(), UUID.randomUUID(), "BE", "작업", BigDecimal.valueOf(13.0),
+                                BigDecimal.valueOf(5200000), BigDecimal.valueOf(7800000), null, "DRAFT", actorId, now
+                        ))
+                );
+        given(estimateFacade.getEstimateSummary(reviewVersionId, actorId)).willReturn(summaryWithPmEdit);
+
+        ArgumentCaptor<com.weave.agreement.dto.AgreementDtos.ProposalCreateRequest> propCaptor =
+                ArgumentCaptor.forClass(com.weave.agreement.dto.AgreementDtos.ProposalCreateRequest.class);
+        given(agreementFacade.createProposalVersion(propCaptor.capture(), eq(actorId))).willReturn(
+                new ProposalResponse(UUID.randomUUID(), reviewVersionId, 1, "협의안 본문",
+                        BigDecimal.valueOf(7800000), "KRW", "hash", null, null, now, actorId)
+        );
+
+        FinalReviewDecisionRequest request = new FinalReviewDecisionRequest(run.getStateRevision(), "op-pm-edit", bundle, null, "approve");
+        coordinationService.finalReviewDecision(actorId, thisRunId, request);
+
+        // 협의안 생성 금액이 AI 원본(5,000,000)이 아니라 PM 수정분(7,800,000)으로 전달되었는지 검증
+        assertThat(propCaptor.getValue().proposedAmount()).isEqualByComparingTo("7800000");
+    }
 }

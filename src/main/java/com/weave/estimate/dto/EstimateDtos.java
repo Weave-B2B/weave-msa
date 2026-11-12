@@ -32,7 +32,25 @@ public final class EstimateDtos {
             UUID createdBy,
             OffsetDateTime confirmedAt,
             UUID confirmedBy
-    ) {}
+    ) {
+        public EstimateLineResponse(
+                UUID estimateLineId,
+                UUID requestItemId,
+                String jobRoleCode,
+                String task,
+                BigDecimal estimatedMd,
+                BigDecimal internalAmount,
+                BigDecimal sellingAmount,
+                String assumptions,
+                String estimateStatus,
+                UUID createdBy,
+                OffsetDateTime createdAt
+        ) {
+            this(estimateLineId, requestItemId, UUID.randomUUID(), jobRoleCode, task,
+                    estimatedMd, BigDecimal.ZERO, BigDecimal.ZERO, internalAmount, sellingAmount,
+                    assumptions, estimateStatus, null, createdAt, createdBy, null, null);
+        }
+    }
 
     /** PM 작업 라인 수정 요청 */
     public record EstimateLineUpdateRequest(

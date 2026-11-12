@@ -178,7 +178,7 @@ class EstimateServiceTest {
         assertThat(responses.get(0).internalAmount()).isEqualByComparingTo(BigDecimal.valueOf(1400000)); // 3.5 * 400,000
         assertThat(responses.get(0).sellingAmount()).isEqualByComparingTo(BigDecimal.valueOf(2100000));  // 3.5 * 600,000
 
-        verify(estimateLineRepository).deleteByRequestItemIdIn(List.of(requestItemId));
+        verify(estimateLineRepository).deleteByRequestItemIdInAndEstimateStatus(List.of(requestItemId), "DRAFT");
         verify(estimateLineRepository).saveAll(anyCollection());
     }
 

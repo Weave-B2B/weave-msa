@@ -20,6 +20,7 @@ import com.weave.project.entity.DocumentChunk;
 import com.weave.project.entity.DocumentVersion;
 import com.weave.project.entity.FileObject;
 import com.weave.project.entity.Project;
+import com.weave.project.entity.RateCardVersion;
 import com.weave.project.entity.RoleRate;
 import com.weave.project.entity.enums.BaselineStatus;
 import com.weave.project.entity.enums.FilePurpose;
@@ -306,6 +307,16 @@ public class ProjectFacade {
     }
 
     // ===== 단가표 및 직무 =====
+
+    /** 특정 RoleRate ID가 속한 단가표 버전 조회 (스냅샷 보존용) */
+    public Optional<RateCardResponse> findRateCardByRoleRateId(UUID roleRateId) {
+        return roleRateRepository.findById(roleRateId)
+                .map(rr -> {
+                    RateCardVersion version = rr.getRateCardVersion();
+                    List<RoleRate> roleRates = roleRateRepository.findWithJobRoleByRateCardVersion(version);
+                    return RateCardResponse.of(version, roleRates);
+                });
+    }
 
     /** 프로젝트의 특정 단가표 버전 조회 */
     public Optional<RateCardResponse> findRateCardById(UUID projectId, UUID rateCardVersionId) {

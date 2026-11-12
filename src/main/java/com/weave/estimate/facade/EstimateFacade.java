@@ -34,6 +34,13 @@ public class EstimateFacade {
         return estimateService.syncEstimateLinesFromAgent3(reviewVersionId, agent3Output, actorMemberId);
     }
 
+    public com.weave.estimate.dto.EstimateDtos.EstimateSummaryResponse getEstimateSummary(
+            UUID reviewVersionId,
+            UUID actorMemberId
+    ) {
+        return estimateService.getEstimateSummary(reviewVersionId, actorMemberId);
+    }
+
     public InternalApprovalResponse createInternalApproval(
             UUID proposalVersionId,
             UUID pmMemberId,

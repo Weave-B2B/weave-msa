@@ -821,13 +821,9 @@ public class RunCoordinationService {
         if (changeRequestFacade == null || estimateFacade == null) {
             return;
         }
-        try {
-            CurrentReviewItems cr = changeRequestFacade.getCurrentReviewItems(run.getChangeRequestId());
-            if (cr != null && cr.reviewVersionId() != null) {
-                estimateFacade.syncEstimateLines(cr.reviewVersionId(), agent3Output, actorMemberId);
-            }
-        } catch (Exception e) {
-            log.warn("Agent 3 산정 라인 동기화 중 오류 발생 (runId={}): {}", run.getRunId(), e.getMessage());
+        CurrentReviewItems cr = changeRequestFacade.getCurrentReviewItems(run.getChangeRequestId());
+        if (cr != null && cr.reviewVersionId() != null) {
+            estimateFacade.syncEstimateLines(cr.reviewVersionId(), agent3Output, actorMemberId);
         }
     }
 
@@ -843,41 +839,67 @@ public class RunCoordinationService {
                 .orElseThrow(() -> invalid("Agent 3 결과 데이터를 찾을 수 없습니다."));
 
         JsonNode a3Node = parse(a3Result.getResultPayload());
+
+        // 1. 변경 협의 불필요(NOT_REQUIRED) 상태는 협의안/내부승인 없이 승인 완료
+        String a3Status = a3Node.path("status").asText("");
+        if ("NOT_REQUIRED".equalsIgnoreCase(a3Status)) {
+            return;
+        }
+
         String proposalText = a3Node.path("documents").path("agreement").path("body").asText("");
         if (proposalText.isBlank()) {
             proposalText = a3Node.path("draft").path("summary").asText("");
         }
         if (proposalText.isBlank()) {
-            throw invalid("Agent 3의 협의안 초안 내용이 없습니다.");
-        }
-
-        BigDecimal totalProposedAmount = BigDecimal.ZERO;
-        boolean anyEstimable = false;
-        boolean hasNotEstimable = false;
-
-        JsonNode estimatesNode = a3Node.path("estimates");
-        if (estimatesNode.isArray() && !estimatesNode.isEmpty()) {
-            for (JsonNode estNode : estimatesNode) {
-                String estStatus = estNode.path("status").asText("");
-                if ("not_estimable".equalsIgnoreCase(estStatus)) {
-                    hasNotEstimable = true;
-                    continue;
-                }
-                JsonNode totalsNode = estNode.path("totals");
-                if (totalsNode.hasNonNull("price")) {
-                    totalProposedAmount = totalProposedAmount.add(BigDecimal.valueOf(totalsNode.path("price").asDouble()));
-                    anyEstimable = true;
-                }
+            // 2. 단순 질의 답변/범위 확인 회신(scope_reply)인 경우 협의안 없이 승인 완료
+            if (a3Node.path("documents").hasNonNull("scope_reply")) {
+                return;
             }
-        }
-
-        if (!anyEstimable && hasNotEstimable) {
-            throw invalid("영향 산정이 완료되지 않아(미산정) 협의안을 생성할 수 없습니다.");
+            throw invalid("Agent 3의 협의안 초안 내용이 없습니다.");
         }
 
         CurrentReviewItems cr = changeRequestFacade.getCurrentReviewItems(run.getChangeRequestId());
         if (cr == null || cr.reviewVersionId() == null) {
             throw invalid("연결된 검토 버전을 찾을 수 없습니다.");
+        }
+
+        // 3. 실제 DB에 저장된 산정 라인(PM 수동 수정 반영분)의 합산 금액을 최우선 적용
+        BigDecimal totalProposedAmount = BigDecimal.ZERO;
+        boolean hasEstimateLines = false;
+        try {
+            com.weave.estimate.dto.EstimateDtos.EstimateSummaryResponse summary =
+                    estimateFacade.getEstimateSummary(cr.reviewVersionId(), actorMemberId);
+            if (summary != null && summary.totalPrice() != null && summary.lines() != null && !summary.lines().isEmpty()) {
+                totalProposedAmount = summary.totalPrice();
+                hasEstimateLines = true;
+            }
+        } catch (Exception ignored) {
+        }
+
+        // DB에 라인이 없으면 Agent 3 페이로드에서 금액 합산
+        if (!hasEstimateLines) {
+            boolean anyEstimable = false;
+            boolean hasNotEstimable = false;
+
+            JsonNode estimatesNode = a3Node.path("estimates");
+            if (estimatesNode.isArray() && !estimatesNode.isEmpty()) {
+                for (JsonNode estNode : estimatesNode) {
+                    String estStatus = estNode.path("status").asText("");
+                    if ("not_estimable".equalsIgnoreCase(estStatus)) {
+                        hasNotEstimable = true;
+                        continue;
+                    }
+                    JsonNode totalsNode = estNode.path("totals");
+                    if (totalsNode.hasNonNull("price")) {
+                        totalProposedAmount = totalProposedAmount.add(BigDecimal.valueOf(totalsNode.path("price").asDouble()));
+                        anyEstimable = true;
+                    }
+                }
+            }
+
+            if (!anyEstimable && hasNotEstimable) {
+                throw invalid("영향 산정이 완료되지 않아(미산정) 협의안을 생성할 수 없습니다.");
+            }
         }
 
         ProposalResponse proposal = agreementFacade.createProposalVersion(

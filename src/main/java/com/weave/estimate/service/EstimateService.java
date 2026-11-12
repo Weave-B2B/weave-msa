@@ -102,6 +102,15 @@ public class EstimateService {
                     validateMd(md);
 
                     String assumption = lineNode.path("assumption").isNull() ? null : lineNode.path("assumption").asText(null);
+                    JsonNode lineItemIds = lineNode.path("item_ids");
+                    if (lineItemIds.isArray() && lineItemIds.size() > 1) {
+                        List<String> idStrings = new ArrayList<>();
+                        for (JsonNode idNode : lineItemIds) {
+                            idStrings.add(idNode.asText());
+                        }
+                        String sharedInfo = "[공유 작업 item_ids=" + String.join(",", idStrings) + "]";
+                        assumption = assumption != null ? sharedInfo + " " + assumption : sharedInfo;
+                    }
 
                     UUID targetItemId = resolveTargetItemId(lineNode, estNode, itemIdMap, items);
 
@@ -124,7 +133,11 @@ public class EstimateService {
         }
 
         List<UUID> allItemIds = items.stream().map(ReviewItemsResponse.Item::requestItemId).toList();
-        estimateLineRepository.deleteByRequestItemIdIn(allItemIds);
+        if (estimateLineRepository.existsByRequestItemIdInAndEstimateStatus(allItemIds, "CONFIRMED")) {
+            throw new BusinessException(EstimateErrorCode.LINE_ALREADY_CONFIRMED,
+                    "이미 확정된 산정 라인이 존재하여 재동기화할 수 없습니다.");
+        }
+        estimateLineRepository.deleteByRequestItemIdInAndEstimateStatus(allItemIds, "DRAFT");
 
         List<EstimateLine> saved = estimateLineRepository.saveAll(toSave);
 
@@ -209,8 +222,14 @@ public class EstimateService {
 
         validateMd(request.estimatedMd());
 
-        RateCardResponse rateCard = projectFacade.findCurrentRateCard(itemContext.projectId())
-                .orElseThrow(() -> new BusinessException(EstimateErrorCode.RATE_CARD_NOT_FOUND));
+        RateCardResponse rateCard = null;
+        if (line.getRoleRateId() != null) {
+            rateCard = projectFacade.findRateCardByRoleRateId(line.getRoleRateId()).orElse(null);
+        }
+        if (rateCard == null) {
+            rateCard = projectFacade.findCurrentRateCard(itemContext.projectId())
+                    .orElseThrow(() -> new BusinessException(EstimateErrorCode.RATE_CARD_NOT_FOUND));
+        }
 
         RoleRateResponse targetRoleRate = rateCard.roleRates().stream()
                 .filter(rr -> rr.jobRoleId().equals(request.jobRoleId()))
@@ -313,12 +332,12 @@ public class EstimateService {
         }
 
         if (!rateCardIdStr.isBlank()) {
+            final String targetRateCardId = rateCardIdStr;
             try {
-                UUID rateCardVersionId = UUID.fromString(rateCardIdStr);
-                Optional<RateCardResponse> specific = projectFacade.findRateCardById(projectId, rateCardVersionId);
-                if (specific.isPresent()) {
-                    return specific.get();
-                }
+                UUID rateCardVersionId = UUID.fromString(targetRateCardId);
+                return projectFacade.findRateCardById(projectId, rateCardVersionId)
+                        .orElseThrow(() -> new BusinessException(EstimateErrorCode.RATE_CARD_NOT_FOUND,
+                                "지정된 단가표 버전을 찾을 수 없습니다: " + targetRateCardId));
             } catch (IllegalArgumentException ignored) {
                 // 문자열 식별자 (예: RC-SYNTH-2026H2-v2 등 합성 단가 식별자)
             }
