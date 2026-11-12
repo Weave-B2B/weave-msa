@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class ModuleBoundaryTest {
 
-    private static final Set<String> MODULES = Set.of("project", "changerequest", "scope", "estimate", "agreement", "billing", "common");
+    private static final Set<String> MODULES = Set.of("project", "changerequest", "scope", "estimate", "agreement", "billing", "common", "run");
     private static final Set<String> PUBLIC_PACKAGES = Set.of("facade", "dto");
     private static final Pattern IMPORT =
             Pattern.compile("^import\\s+(?:static\\s+)?com\\.weave\\.(\\w+)\\.([\\w.]+)", Pattern.MULTILINE);
