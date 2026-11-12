@@ -462,5 +462,10 @@ class RunCoordinationWithEstimateTest {
 
         // 협의안 생성 금액이 AI 원본(5,000,000)이 아니라 PM 수정분(7,800,000)으로 전달되었는지 검증
         assertThat(propCaptor.getValue().proposedAmount()).isEqualByComparingTo("7800000");
+        // 협의안 문안에 최신 DB 견적 내역과 총액이 반영되었는지 검증
+        assertThat(propCaptor.getValue().proposalText()).contains("협의안 본문");
+        assertThat(propCaptor.getValue().proposalText()).contains("### [최종 반영 견적 내역]");
+        assertThat(propCaptor.getValue().proposalText()).contains("- 총 제안 금액: 7,800,000원");
+        assertThat(propCaptor.getValue().proposalText()).contains("13.0 MD / 7,800,000원");
     }
 }

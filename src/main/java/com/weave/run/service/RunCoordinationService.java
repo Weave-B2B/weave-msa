@@ -871,9 +871,9 @@ public class RunCoordinationService {
         // 3. 실제 DB에 저장된 산정 라인(PM 수동 수정 반영분)의 합산 금액을 최우선 적용
         BigDecimal totalProposedAmount = BigDecimal.ZERO;
         boolean hasEstimateLines = false;
+        com.weave.estimate.dto.EstimateDtos.EstimateSummaryResponse summary = null;
         try {
-            com.weave.estimate.dto.EstimateDtos.EstimateSummaryResponse summary =
-                    estimateFacade.getEstimateSummary(cr.reviewVersionId(), actorMemberId);
+            summary = estimateFacade.getEstimateSummary(cr.reviewVersionId(), actorMemberId);
             if (summary != null && summary.totalPrice() != null && summary.lines() != null && !summary.lines().isEmpty()) {
                 totalProposedAmount = summary.totalPrice();
                 hasEstimateLines = true;
@@ -882,8 +882,10 @@ public class RunCoordinationService {
             throw invalid("견적 라인 집계 조회 실패: " + e.getMessage());
         }
 
-        // DB에 라인이 없으면 Agent 3 페이로드에서 금액 합산
-        if (!hasEstimateLines) {
+        if (hasEstimateLines && summary != null) {
+            proposalText = appendOrUpdateEstimateSummary(proposalText, summary);
+        } else {
+            // DB에 라인이 없으면 Agent 3 페이로드에서 금액 합산
             boolean anyEstimable = false;
             boolean hasNotEstimable = false;
 
@@ -923,6 +925,29 @@ public class RunCoordinationService {
             );
             estimateFacade.confirmEstimateLines(cr.reviewVersionId(), actorMemberId);
         }
+    }
+
+    private String appendOrUpdateEstimateSummary(String baseText, com.weave.estimate.dto.EstimateDtos.EstimateSummaryResponse summary) {
+        StringBuilder sb = new StringBuilder();
+        if (baseText != null && !baseText.isBlank()) {
+            sb.append(baseText.trim()).append("\n\n");
+        }
+        sb.append("### [최종 반영 견적 내역]\n");
+        sb.append("- 총 제안 금액: ").append(String.format("%,d", summary.totalPrice().longValue())).append("원\n");
+        sb.append("- 총 공수: ").append(summary.totalMd()).append(" MD\n");
+        sb.append("- 산정 항목 상세:\n");
+        for (var line : summary.lines()) {
+            sb.append(String.format("  * %s (%s): %s MD / %s원",
+                    line.task(),
+                    line.jobRoleCode() != null ? line.jobRoleCode() : "기타",
+                    line.estimatedMd(),
+                    line.sellingAmount() != null ? String.format("%,d", line.sellingAmount().longValue()) : "0"));
+            if (line.estimateEditReason() != null && !line.estimateEditReason().isBlank()) {
+                sb.append(" (수정사유: ").append(line.estimateEditReason()).append(")");
+            }
+            sb.append("\n");
+        }
+        return sb.toString().trim();
     }
 
     private static RunStateException invalid(String message) {
