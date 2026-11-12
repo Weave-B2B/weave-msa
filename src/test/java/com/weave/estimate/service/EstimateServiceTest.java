@@ -390,6 +390,44 @@ class EstimateServiceTest {
     }
 
     @Test
+    @DisplayName("syncEstimateLinesFromAgent3: PM이 수정한 라인이 존재하면 LINE_ALREADY_EDITED_BY_PM 예외를 던져 덮어쓰기를 방지한다")
+    void syncEstimateLines_whenPmEditedLineExists_throwsConflict() {
+        ReviewContext reviewContext = new ReviewContext(reviewVersionId, projectId, UUID.randomUUID(), null, UUID.randomUUID(), 1, false);
+        given(changeRequestFacade.getReviewContext(reviewVersionId)).willReturn(reviewContext);
+
+        ReviewItemsResponse itemsResponse = new ReviewItemsResponse(
+                reviewVersionId, UUID.randomUUID(), projectId, UUID.randomUUID(), List.of(),
+                List.of(new ReviewItemsResponse.Item(requestItemId, UUID.randomUUID(), "항목 1", "CHANGE", null, null, null, "CUSTOMER"))
+        );
+        given(changeRequestFacade.getReviewItems(reviewVersionId)).willReturn(itemsResponse);
+
+        EstimateLine pmEditedLine = EstimateLine.create(
+                requestItemId, roleRateBeId, jobRoleBeId, "PM 수정 작업", BigDecimal.valueOf(2.0),
+                BigDecimal.valueOf(400000), BigDecimal.valueOf(600000), null, "DRAFT", actorMemberId, fixedNow
+        );
+        pmEditedLine.update("PM 수정 작업", jobRoleBeId, roleRateBeId, BigDecimal.valueOf(2.5),
+                BigDecimal.valueOf(400000), BigDecimal.valueOf(600000), "가정 수정", "고객 요구사항 반영");
+
+        given(estimateLineRepository.findByRequestItemIdInAndEstimateStatus(List.of(requestItemId), "DRAFT"))
+                .willReturn(List.of(pmEditedLine));
+
+        ObjectNode output = objectMapper.createObjectNode();
+        ArrayNode estimates = output.putArray("estimates");
+        ObjectNode est = estimates.addObject();
+        est.putArray("item_ids").add(requestItemId.toString());
+        ArrayNode lines = est.putArray("lines");
+        ObjectNode l1 = lines.addObject();
+        l1.put("task", "AI 원본 덮어쓰기 시도");
+        l1.put("role", "BE");
+        l1.put("md", 1.0);
+
+        assertThatThrownBy(() -> estimateService.syncEstimateLinesFromAgent3(reviewVersionId, output, actorMemberId))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
+                        .isEqualTo(EstimateErrorCode.LINE_ALREADY_EDITED_BY_PM));
+    }
+
+    @Test
     @DisplayName("syncEstimateLinesFromAgent3: 검토 버전에 없는 item_id가 지정되면 INVALID_INPUT 예외를 던진다")
     void syncEstimateLinesFromAgent3_rejectsUnknownItemId() {
         ReviewContext reviewContext = new ReviewContext(reviewVersionId, projectId, UUID.randomUUID(), null, UUID.randomUUID(), 1, false);

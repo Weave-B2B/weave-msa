@@ -15,6 +15,7 @@ public enum EstimateErrorCode implements ErrorCode {
 
     LINE_NOT_FOUND(HttpStatus.NOT_FOUND, "ESTIMATE_LINE_NOT_FOUND", "산정 라인을 찾을 수 없습니다.", false),
     LINE_ALREADY_CONFIRMED(HttpStatus.CONFLICT, "ESTIMATE_LINE_ALREADY_CONFIRMED", "이미 확정된 산정 라인은 수정할 수 없습니다.", false),
+    LINE_ALREADY_EDITED_BY_PM(HttpStatus.CONFLICT, "ESTIMATE_LINE_ALREADY_EDITED_BY_PM", "PM이 수정한 산정 라인이 존재하여 Agent 3 산정 결과로 자동 덮어쓸 수 없습니다.", false),
     INVALID_EFFORT_MD(HttpStatus.BAD_REQUEST, "ESTIMATE_INVALID_EFFORT_MD", "공수(MD)는 0 이상이어야 하며 0.5 단위여야 합니다.", false),
     JOB_ROLE_NOT_FOUND(HttpStatus.NOT_FOUND, "ESTIMATE_JOB_ROLE_NOT_FOUND", "직무를 찾을 수 없습니다.", false),
     ROLE_RATE_NOT_FOUND(HttpStatus.NOT_FOUND, "ESTIMATE_ROLE_RATE_NOT_FOUND", "해당 직무의 적용 단가를 찾을 수 없습니다.", false),

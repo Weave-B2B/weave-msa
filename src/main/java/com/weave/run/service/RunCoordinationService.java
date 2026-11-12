@@ -203,7 +203,12 @@ public class RunCoordinationService {
 
                     if (request.agentType() == AgentType.AGENT3
                             && request.executionStatus() == ResultExecutionStatus.COMPLETED) {
-                        trySyncEstimateLines(run, request.resultPayload(), actorMemberId);
+                        JsonNode payloadNode = request.resultPayload();
+                        if (payloadNode != null && payloadNode.has("estimates")
+                                && payloadNode.path("estimates").isArray()
+                                && !payloadNode.path("estimates").isEmpty()) {
+                            trySyncEstimateLines(run, payloadNode, actorMemberId);
+                        }
                     }
 
                     leases.remove(request.agentType().wire());

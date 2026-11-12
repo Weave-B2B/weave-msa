@@ -37,6 +37,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 @ExtendWith(MockitoExtension.class)
@@ -125,6 +126,8 @@ class RunCoordinationWithEstimateTest {
 
         ObjectNode payload = mapper.createObjectNode();
         payload.put("status", "IMPACT_DRAFT_READY");
+        ArrayNode ests = payload.putArray("estimates");
+        ests.addObject().put("status", "draft");
 
         FencedCommitRequest request = new FencedCommitRequest(
                 AgentType.AGENT3, run.getStateRevision(), "op-1", "res-a3-1", "token-a3",
@@ -134,6 +137,41 @@ class RunCoordinationWithEstimateTest {
         coordinationService.commitExecution(actorId, thisRunId, request);
 
         verify(estimateFacade).syncEstimateLines(eq(reviewVersionId), eq(payload), eq(actorId));
+    }
+
+    @Test
+    @DisplayName("commitExecution: estimates가 없는 후속 문서 커밋 시 syncEstimateLines를 호출하지 않는다")
+    void commitExecution_documentOnlyCommit_doesNotSyncEstimateLines() {
+        AnalysisRun run = AnalysisRun.create(projectId, changeRequestId, actorId, now);
+        advanceAgent(run, AgentType.AGENT1, "res-a1");
+        advanceAgent(run, AgentType.AGENT2, "res-a2");
+        run.startAgent(AgentType.AGENT3, now);
+
+        UUID thisRunId = run.getRunId();
+        given(runs.findForUpdate(thisRunId)).willReturn(Optional.of(run));
+        given(operations.findByRunIdAndOperationId(any(), any())).willReturn(Optional.empty());
+
+        Map<String, Object> leaseMap = Map.of("agent3", Map.of(
+                "token", "token-a3",
+                "expires_at", now.plusHours(1).toString(),
+                "upstream_result_ids", List.of("res-a1", "res-a2")
+        ));
+        RunCoordination coord = RunCoordination.of(thisRunId, "{}", mapper.valueToTree(leaseMap).toString(), null, now);
+        given(coordinations.findByRunId(thisRunId)).willReturn(Optional.of(coord));
+
+        // estimates 없이 문서만 포함된 커밋
+        ObjectNode docPayload = mapper.createObjectNode();
+        docPayload.put("status", "COMPLETED");
+        docPayload.putObject("documents").putObject("agreement").put("body", "문서 초안");
+
+        FencedCommitRequest request = new FencedCommitRequest(
+                AgentType.AGENT3, run.getStateRevision(), "op-doc", "res-a3-doc", "token-a3",
+                ResultExecutionStatus.COMPLETED, List.of("res-a1", "res-a2"), docPayload, RunStatus.RUNNING
+        );
+
+        coordinationService.commitExecution(actorId, thisRunId, request);
+
+        verify(estimateFacade, never()).syncEstimateLines(any(), any(), any());
     }
 
     @Test

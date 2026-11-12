@@ -142,6 +142,13 @@ public class EstimateService {
             throw new BusinessException(EstimateErrorCode.LINE_ALREADY_CONFIRMED,
                     "이미 확정된 산정 라인이 존재하여 재동기화할 수 없습니다.");
         }
+        List<EstimateLine> existingDrafts = estimateLineRepository.findByRequestItemIdInAndEstimateStatus(allItemIds, "DRAFT");
+        boolean hasPmEdited = existingDrafts.stream()
+                .anyMatch(l -> l.getEstimateEditReason() != null && !l.getEstimateEditReason().isBlank());
+        if (hasPmEdited) {
+            throw new BusinessException(EstimateErrorCode.LINE_ALREADY_EDITED_BY_PM,
+                    "PM이 수정한 산정 라인이 존재하여 Agent 3 산정 결과로 자동 덮어쓸 수 없습니다.");
+        }
         estimateLineRepository.deleteByRequestItemIdInAndEstimateStatus(allItemIds, "DRAFT");
 
         List<EstimateLine> saved = estimateLineRepository.saveAll(toSave);

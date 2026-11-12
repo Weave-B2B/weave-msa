@@ -10,6 +10,7 @@ import java.util.UUID;
 public interface EstimateLineRepository extends JpaRepository<EstimateLine, UUID> {
     List<EstimateLine> findByRequestItemId(UUID requestItemId);
     List<EstimateLine> findByRequestItemIdIn(Collection<UUID> requestItemIds);
+    List<EstimateLine> findByRequestItemIdInAndEstimateStatus(Collection<UUID> requestItemIds, String estimateStatus);
     void deleteByRequestItemIdIn(Collection<UUID> requestItemIds);
     void deleteByRequestItemIdInAndEstimateStatus(Collection<UUID> requestItemIds, String estimateStatus);
     boolean existsByRequestItemIdInAndEstimateStatus(Collection<UUID> requestItemIds, String estimateStatus);
