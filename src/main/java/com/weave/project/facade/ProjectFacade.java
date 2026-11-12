@@ -2,6 +2,7 @@ package com.weave.project.facade;
 
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
+import com.weave.global.util.BusinessTime;
 import com.weave.project.dto.AgreementBaselineCommand;
 import com.weave.project.dto.BaselineChangeRequest;
 import com.weave.project.dto.BaselineCreateResponse;
@@ -9,14 +10,17 @@ import com.weave.project.dto.BaselineCreationResult;
 import com.weave.project.dto.BaselineSummary;
 import com.weave.project.dto.ChunkView;
 import com.weave.project.dto.FileSummary;
+import com.weave.project.dto.JobRoleResponse;
 import com.weave.project.dto.ProjectBillingInfo;
 import com.weave.project.dto.ProjectMembershipContext;
+import com.weave.project.dto.RateCardResponse;
 import com.weave.project.entity.Baseline;
 import com.weave.project.entity.Document;
 import com.weave.project.entity.DocumentChunk;
 import com.weave.project.entity.DocumentVersion;
 import com.weave.project.entity.FileObject;
 import com.weave.project.entity.Project;
+import com.weave.project.entity.RoleRate;
 import com.weave.project.entity.enums.BaselineStatus;
 import com.weave.project.entity.enums.FilePurpose;
 import com.weave.project.exception.ProjectErrorCode;
@@ -27,6 +31,8 @@ import com.weave.project.repository.DocumentVersionRepository;
 import com.weave.project.repository.FileObjectRepository;
 import com.weave.project.repository.JobRoleRepository;
 import com.weave.project.repository.ProjectRepository;
+import com.weave.project.repository.RateCardVersionRepository;
+import com.weave.project.repository.RoleRateRepository;
 import com.weave.project.service.BaselineService;
 import com.weave.project.service.FileObjectService;
 import java.util.Collection;
@@ -63,6 +69,8 @@ public class ProjectFacade {
     private final BaselineDocumentRepository baselineDocumentRepository;
     private final JobRoleRepository jobRoleRepository;
     private final BaselineService baselineService;
+    private final RateCardVersionRepository rateCardVersionRepository;
+    private final RoleRateRepository roleRateRepository;
 
     // ===== 프로젝트 =====
 
@@ -295,6 +303,27 @@ public class ProjectFacade {
             chunk = Optional.empty();
         }
         return chunk.map(DocumentChunk::getDocumentChunkId);
+    }
+
+    // ===== 단가표 및 직무 =====
+
+    /** 프로젝트의 현재 적용 단가표 (오늘 기준 유효 버전) */
+    public Optional<RateCardResponse> findCurrentRateCard(UUID projectId) {
+        Project project = getProject(projectId);
+        return rateCardVersionRepository
+                .findFirstByProjectAndRateEffectiveDateLessThanEqualOrderByRateCardVersionNoDesc(project, BusinessTime.today())
+                .map(version -> {
+                    List<RoleRate> roleRates = roleRateRepository.findWithJobRoleByRateCardVersion(version);
+                    return RateCardResponse.of(version, roleRates);
+                });
+    }
+
+    /** 프로젝트의 회사에 등록된 직무 목록 */
+    public List<JobRoleResponse> getJobRolesByProject(UUID projectId) {
+        Project project = getProject(projectId);
+        return jobRoleRepository.findByCompanyId(project.getCompanyId()).stream()
+                .map(JobRoleResponse::from)
+                .toList();
     }
 
     // ===== 내부 =====
