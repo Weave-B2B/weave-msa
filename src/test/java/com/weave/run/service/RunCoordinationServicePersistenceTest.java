@@ -9,9 +9,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.weave.agreement.facade.AgreementFacade;
 import com.weave.changerequest.dto.CurrentReviewItems;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.facade.CommonFacade;
+import com.weave.estimate.facade.EstimateFacade;
 import com.weave.run.config.InternalRunProperties;
 import com.weave.run.dto.RunCoordinationDtos.AcquireExecutionRequest;
 import com.weave.run.dto.RunCoordinationDtos.AnswerQuestionRequest;
@@ -84,6 +86,10 @@ class RunCoordinationServicePersistenceTest {
     private CommonFacade commonFacade;
     @MockitoBean
     private ChangeRequestFacade changeRequestFacade;
+    @MockitoBean
+    private EstimateFacade estimateFacade;
+    @MockitoBean
+    private AgreementFacade agreementFacade;
 
     private final UUID actor = UUID.randomUUID();
     private final UUID projectId = UUID.randomUUID();
@@ -217,6 +223,56 @@ class RunCoordinationServicePersistenceTest {
         JsonNode qSaved = view.coordination().path("questions").get(0);
         assertThat(qSaved.path("status").asText()).isEqualTo("resolved");
         assertThat(qSaved.path("answer").asText()).isEqualTo("가능합니다");
+    }
+
+    @Test
+    @DisplayName("PM이 '모름'으로 답변해도 질문은 resolved되고 RUNNING 전환되며, 이후 null 필드가 포함된 saveCoordination이 정상 동작한다")
+    void questionsAndAnswers_unknown_and_subsequent_saveCoordination() {
+        ObjectNode coordState = mapper.createObjectNode();
+        coordState.put("contract_version", "run-coordination/1");
+        ArrayNode questions = coordState.putArray("questions");
+        ObjectNode q = questions.addObject();
+        q.put("question_id", "q-unknown");
+        q.put("field", "clarification");
+        q.put("text", "상세 확인");
+        q.put("blocking", true);
+        q.put("status", "open");
+        q.putNull("answer");
+        coordState.putObject("quote_links");
+        coordState.putNull("quote_source_result_id");
+        coordState.putObject("research_attempts");
+        coordState.put("llm_calls", 0);
+        coordState.put("segment_llm_calls", 5);
+        coordState.put("segment_steps", 3);
+        coordState.putArray("answers");
+
+        coordinationService.saveCoordination(actor, runId,
+                new SaveCoordinationRequest(0L, "op-save-q-unknown", coordState));
+
+        // '모름' 답변
+        StateChangeReceipt ansReceipt = coordinationService.answerQuestion(actor, runId,
+                new AnswerQuestionRequest(1L, "op-ans-q-unknown", "q-unknown", "모름", "pm", "unknown"));
+
+        assertThat(ansReceipt.status()).isEqualTo(RunStatus.RUNNING);
+
+        CoordinatedRunView view = coordinationService.getCoordinatedRun(actor, runId);
+        assertThat(view.state().status()).isEqualTo(RunStatus.RUNNING);
+        JsonNode qSaved = view.coordination().path("questions").get(0);
+        assertThat(qSaved.path("status").asText()).isEqualTo("resolved");
+        assertThat(qSaved.path("answer").asText()).isEqualTo("모름");
+        assertThat(view.coordination().path("segment_steps").asInt()).isEqualTo(0);
+
+        // 이후 AI Agent가 state에 source_ref: null 등을 포함하여 saveCoordination 호출
+        ObjectNode nextState = (ObjectNode) view.coordination().deepCopy();
+        ArrayNode nextAnswers = (ArrayNode) nextState.path("answers");
+        ObjectNode nextAns = (ObjectNode) nextAnswers.get(0);
+        nextAns.putNull("source_ref");
+        nextState.put("segment_steps", 1);
+
+        StateChangeReceipt nextSave = coordinationService.saveCoordination(actor, runId,
+                new SaveCoordinationRequest(2L, "op-save-after-ans", nextState));
+        assertThat(nextSave.stateRevision()).isEqualTo(3L);
+        assertThat(nextSave.status()).isEqualTo(RunStatus.RUNNING);
     }
 
     @Test

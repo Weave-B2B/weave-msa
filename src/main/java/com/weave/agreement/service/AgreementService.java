@@ -79,6 +79,18 @@ public class AgreementService {
         return toProposal(saved);
     }
 
+    /** Locks the E draft so a concurrent edit/delivery cannot race D reapproval. */
+    @Transactional
+    public ProposalResponse getForApproval(UUID proposalId, UUID actorId) {
+        ProposalVersion proposal = proposalRepository.findWithLockByProposalVersionId(proposalId)
+                .orElseThrow(() -> new BusinessException(AgreementErrorCode.PROPOSAL_NOT_FOUND));
+        assertProposalAccess(proposal, actorId);
+        if (proposal.getFrozenAt() != null) throw new BusinessException(AgreementErrorCode.PROPOSAL_ALREADY_DELIVERED);
+        var review = changeRequestFacade.getReviewContext(proposal.getReviewVersionId());
+        validateProposalSource(review.reviewVersionId(), review.frozen(), review.latestFrozenVersion());
+        return toProposal(proposal);
+    }
+
     public List<ProposalResponse> listVersions(UUID reviewVersionId, UUID actorId) {
         var review = changeRequestFacade.getReviewContext(reviewVersionId);
         commonFacade.assertProjectAccess(actorId, review.projectId());
@@ -100,6 +112,7 @@ public class AgreementService {
         if (proposal.getFrozenAt() != null)
             throw new BusinessException(AgreementErrorCode.PROPOSAL_ALREADY_DELIVERED);
         Map<String, Object> before = proposalAuditValues(proposal);
+        estimateFacade.invalidateProposalApproval(proposalId);
         proposal.updateDraft(request.proposalText(), money(request.proposedAmount()), request.currency(),
                 hash(request.proposalText(), request.proposedAmount(), request.currency()));
         recordAudit(projectId, "PROPOSAL_VERSION", proposalId, "UPDATED", actorId,
@@ -112,7 +125,7 @@ public class AgreementService {
         ProposalVersion proposal = proposalRepository.findWithLockByProposalVersionId(proposalId)
                 .orElseThrow(() -> new BusinessException(AgreementErrorCode.PROPOSAL_NOT_FOUND));
         UUID projectId = assertProposalAccess(proposal, actorId);
-        estimateFacade.requireApproved(request.internalApprovalId(), proposalId);
+        estimateFacade.requireApproved(request.internalApprovalId(), proposalId, proposal.getProposalContentHash());
         proposal.freeze(now());
         DeliveryRecord saved = deliveryRepository.save(DeliveryRecord.create(request.internalApprovalId(),
                 request.recipient(), request.channel(), request.sentAt(), request.note(), actorId));
