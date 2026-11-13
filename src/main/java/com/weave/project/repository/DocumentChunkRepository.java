@@ -38,4 +38,8 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, UU
     /** A-22 문서 버전의 특정 페이지 청크 */
     Page<DocumentChunk> findByDocumentVersionAndPageNumber(DocumentVersion documentVersion, Integer pageNumber,
                                                             Pageable pageable);
+
+    /** Agent2 내부 조회: 기준선 문서 버전들의 AI 색인 청크 */
+    List<DocumentChunk> findByDocumentVersionInAndChunkOriginOrderByPageNumberAscStartOffsetAscDocumentChunkIdAsc(
+            Collection<DocumentVersion> versions, String chunkOrigin);
 }

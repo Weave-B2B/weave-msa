@@ -63,18 +63,27 @@ class InternalDocumentIngestControllerTest {
     }
 
     @Test
-    @DisplayName("READY 결과를 반영하고 처리 상태를 돌려준다 (AI 추가 필드는 무시)")
+    @DisplayName("READY 결과를 반영하고 처리 상태를 돌려준다 (모르는 AI 추가 필드는 무시)")
     void ready_ok() throws Exception {
         when(service.applyIngestResult(eq(versionId), any())).thenReturn(new ProcessingStatusResponse(
                 versionId, ProcessingStatus.READY, null, null, null, null, "pdftotext-layout-v1", 12, null, null));
         String body = "{\"status\":\"READY\",\"requestId\":\"" + UUID.randomUUID() + "\","
                 + "\"extractionVersion\":\"pdftotext-layout-v1\",\"sectionCount\":12,"
-                + "\"embeddingProfileId\":\"titan-v2-1024\",\"manifest\":{\"bucket\":\"b\",\"key\":\"k\",\"sha256\":\"s\"}}";
+                + "\"embeddingProfileId\":\"titan-v2-1024\",\"manifest\":{\"bucket\":\"b\",\"key\":\"k\",\"sha256\":\"" + "a".repeat(64) + "\"}}";
         mvc.perform(post(url).header("X-Internal-Token", TOKEN).contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.processingStatus").value("READY"))
                 .andExpect(jsonPath("$.sectionCount").value(12));
         verify(service).applyIngestResult(eq(versionId), any(IngestResultRequest.class));
+    }
+
+    @Test
+    @DisplayName("manifest sha256 형식이 틀리면 400")
+    void badManifestSha_400() throws Exception {
+        String body = "{\"status\":\"READY\",\"manifest\":{\"bucket\":\"b\",\"key\":\"k\",\"sha256\":\"s\"}}";
+        mvc.perform(post(url).header("X-Internal-Token", TOKEN).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest());
+        verify(service, never()).applyIngestResult(any(), any());
     }
 
     @Test

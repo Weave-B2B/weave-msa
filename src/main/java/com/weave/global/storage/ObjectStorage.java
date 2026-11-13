@@ -15,4 +15,7 @@ public interface ObjectStorage {
 
     /** 저장된 객체 크기. 객체가 없으면 empty */
     OptionalLong findObjectSize(String objectKey);
+
+    /** 서버가 직접 읽는 작은 객체 (AI 색인 manifest 등). 설정한 버킷만 읽는다. 객체가 없으면 empty */
+    java.util.Optional<byte[]> readObject(String bucket, String objectKey);
 }

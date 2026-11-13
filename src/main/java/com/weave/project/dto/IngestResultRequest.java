@@ -1,7 +1,10 @@
 package com.weave.project.dto;
 
 import com.weave.project.entity.enums.ProcessingFailedStage;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
@@ -20,8 +23,17 @@ public record IngestResultRequest(
         String errorMessage,
         Boolean retryable,
         @Size(max = 100) String extractionVersion,
-        @Min(0) Integer sectionCount
+        @Min(0) Integer sectionCount,
+        /** READY일 때 AI가 올린 manifest 위치. 있으면 청크를 document_chunk에 저장한다 */
+        @Valid ManifestRef manifest
 ) {
+    public record ManifestRef(
+            @NotBlank String bucket,
+            @NotBlank String key,
+            @NotBlank @Pattern(regexp = "^[0-9a-f]{64}$") String sha256
+    ) {
+    }
+
     public enum Status {
         READY,
         FAILED
