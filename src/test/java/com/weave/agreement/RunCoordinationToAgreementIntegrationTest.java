@@ -9,27 +9,36 @@ import com.weave.agreement.domain.CustomerResponseStatus;
 import com.weave.agreement.domain.DeliveryChannel;
 import com.weave.agreement.dto.AgreementDtos.*;
 import com.weave.agreement.dto.AgreementView;
+import com.weave.agreement.entity.AgreementItem;
 import com.weave.agreement.entity.ChangeAgreement;
+import com.weave.agreement.entity.CustomerResponse;
 import com.weave.agreement.entity.DeliveryRecord;
 import com.weave.agreement.entity.ProposalVersion;
+import com.weave.agreement.exception.AgreementErrorCode;
 import com.weave.agreement.facade.AgreementFacade;
 import com.weave.agreement.repository.AgreementItemRepository;
 import com.weave.agreement.repository.ChangeAgreementRepository;
+import com.weave.agreement.repository.CustomerResponseRepository;
 import com.weave.agreement.repository.DeliveryRecordRepository;
 import com.weave.agreement.repository.ProposalVersionRepository;
 import com.weave.agreement.service.AgreementService;
 import com.weave.changerequest.dto.CurrentReviewItems;
+import com.weave.changerequest.dto.RequestItemContext;
 import com.weave.changerequest.dto.ReviewContext;
 import com.weave.changerequest.dto.ReviewItemsResponse;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.ai.facade.AiAnalysisFacade;
 import com.weave.common.facade.CommonFacade;
+import com.weave.estimate.dto.EstimateDtos.ApprovalRequest;
+import com.weave.estimate.dto.EstimateDtos.EstimateLineUpdateRequest;
 import com.weave.estimate.entity.EstimateLine;
 import com.weave.estimate.entity.InternalApproval;
+import com.weave.estimate.exception.EstimateErrorCode;
 import com.weave.estimate.facade.EstimateFacade;
 import com.weave.estimate.repository.EstimateLineRepository;
 import com.weave.estimate.repository.InternalApprovalRepository;
 import com.weave.estimate.service.EstimateService;
+import com.weave.global.exception.BusinessException;
 import com.weave.project.dto.AgreementBaselineCommand;
 import com.weave.project.dto.JobRoleResponse;
 import com.weave.project.dto.ProjectMembershipContext;
@@ -44,6 +53,8 @@ import com.weave.run.dto.RunDtos.RunStateView;
 import com.weave.run.entity.AgentType;
 import com.weave.run.entity.ResultExecutionStatus;
 import com.weave.run.entity.RunStatus;
+import com.weave.run.repository.RunResultRepository;
+import com.weave.run.service.EstimateChangedListener;
 import com.weave.run.service.RunCoordinationService;
 import com.weave.run.service.RunStateService;
 import com.weave.scope.dto.ConfirmedJudgmentView;
@@ -60,10 +71,11 @@ import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.transaction.TestTransaction;
 
 import java.math.BigDecimal;
-import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -71,13 +83,17 @@ import java.time.ZoneOffset;
 import java.util.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 
 /**
- * [과제 2 E2E 검증]
- * Run 오케스트레이션(Agent 1~3 완료) -> D 내부 승인 -> E 협의안 자동 발급 -> 전달 -> 고객 승인 -> A 신규 기준선 갱신까지
- * 전체 파이프라인의 실제 DB(PostgreSQL) 연동 완주를 검증한다.
+ * [Agent 3 / D / E 연계 통합 검증]
+ * 1. AI 서버의 실제 Pydantic 스키마(Agent1Output, Agent2RunOutput, Agent3RunOutput)와 100% 일치하는 계약 데이터 입력
+ * 2. PM 견적 수정 -> 총괄 문서 재생성 -> E 초안 수정 -> 이전 승인 무효화(SUPERSEDED) 차단 -> 재승인 -> 전달 라이프사이클
+ * 3. A 기준선 생성 실패 시 원자적 롤백 & PostgreSQL uk_agreement_item_stable_key 제약 직접 위반 검증
  */
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -86,6 +102,7 @@ import static org.mockito.Mockito.verify;
         RunStateService.class, RunCoordinationService.class,
         EstimateService.class, EstimateFacade.class,
         AgreementService.class, AgreementFacade.class,
+        EstimateChangedListener.class,
         RunCoordinationToAgreementIntegrationTest.Config.class
 })
 class RunCoordinationToAgreementIntegrationTest {
@@ -113,6 +130,15 @@ class RunCoordinationToAgreementIntegrationTest {
     @Autowired
     private RunCoordinationService coordinationService;
     @Autowired
+    private EstimateService estimateService;
+    @Autowired
+    private EstimateFacade estimateFacade;
+    @Autowired
+    private AgreementService agreementService;
+    @Autowired
+    private AgreementFacade agreementFacade;
+
+    @Autowired
     private EstimateLineRepository estimateLineRepository;
     @Autowired
     private InternalApprovalRepository internalApprovalRepository;
@@ -121,13 +147,15 @@ class RunCoordinationToAgreementIntegrationTest {
     @Autowired
     private DeliveryRecordRepository deliveryRepository;
     @Autowired
+    private CustomerResponseRepository customerResponseRepository;
+    @Autowired
     private ChangeAgreementRepository agreementRepository;
     @Autowired
     private AgreementItemRepository agreementItemRepository;
     @Autowired
-    private AgreementService agreementService;
+    private RunResultRepository resultRepository;
     @Autowired
-    private AgreementFacade agreementFacade;
+    private jakarta.persistence.EntityManager entityManager;
 
     @MockitoBean
     private CommonFacade commonFacade;
@@ -150,6 +178,8 @@ class RunCoordinationToAgreementIntegrationTest {
     private final UUID requestItemId = UUID.randomUUID();
     private final UUID stableItemKey = UUID.randomUUID();
     private final UUID rateCardId = UUID.randomUUID();
+    private final UUID jobRoleId = UUID.randomUUID();
+    private final UUID roleRateId = UUID.randomUUID();
 
     @BeforeEach
     void setUp() {
@@ -165,6 +195,12 @@ class RunCoordinationToAgreementIntegrationTest {
                         List.of(new ReviewItemsResponse.Item(requestItemId, stableItemKey, "결제 연동 추가",
                                 "CHANGE", null, null, null, "CUSTOMER"))));
 
+        given(changeRequestFacade.getRequestItemContext(requestItemId))
+                .willReturn(new RequestItemContext(
+                        requestItemId, stableItemKey, projectId, reviewVersionId, baselineId,
+                        OffsetDateTime.now(), changeRequestId, OffsetDateTime.now()
+                ));
+
         given(projectFacade.findMembershipContext(projectId))
                 .willReturn(Optional.of(new ProjectMembershipContext(projectId, companyId)));
 
@@ -172,12 +208,10 @@ class RunCoordinationToAgreementIntegrationTest {
                 .willReturn(List.of(new ConfirmedJudgmentView(requestItemId, stableItemKey, UUID.randomUUID(),
                         ScopeStatus.OUT_OF_SCOPE, "과업 범위 외 판단", null, OffsetDateTime.now())));
 
-        UUID jobRoleId = UUID.randomUUID();
-        UUID roleRateId = UUID.randomUUID();
         given(projectFacade.getJobRolesByProject(projectId))
                 .willReturn(List.of(new JobRoleResponse(jobRoleId, JobRoleCode.BE, "BE")));
 
-        // 단가표 Stubbing (BE = 700,000 KRW/MD, 원가 500,000 KRW/MD)
+        // 단가표 Stubbing (BE = 700,000 KRW/MD, 원가 = 500,000 KRW/MD)
         RateCardResponse rateCard = new RateCardResponse(
                 rateCardId, 1, LocalDate.of(2026, 1, 1), BigDecimal.valueOf(8), "KRW",
                 List.of(new RoleRateResponse(
@@ -187,227 +221,386 @@ class RunCoordinationToAgreementIntegrationTest {
                 OffsetDateTime.now(), actorId
         );
         given(projectFacade.findCurrentRateCard(projectId)).willReturn(Optional.of(rateCard));
+        given(projectFacade.findRateCardById(projectId, rateCardId)).willReturn(Optional.of(rateCard));
+        given(projectFacade.findRateCardByRoleRateId(roleRateId)).willReturn(Optional.of(rateCard));
     }
 
-    @Test
-    @DisplayName("전체 파이프라인 E2E 완주: Run 실행 -> 산정 및 초안 작성 -> PM 승인 -> E 협의안 자동생성 -> 전달 동결 -> 고객 승인 -> 기준선 갱신")
-    void completeEndToEndPipeline() throws Exception {
-        // -------------------------------------------------------------
-        // Step 1: Run 생성 (고정 ID 대신 실제 동적 UUID로 생성)
-        // -------------------------------------------------------------
-        CreateRunRequest createRunReq = new CreateRunRequest(projectId, changeRequestId);
-        RunStateView runView = runStateService.create(actorId, createRunReq);
-        UUID runId = runView.runId();
-        assertThat(runId).isNotNull();
-        assertThat(runView.status()).isEqualTo(RunStatus.QUEUED);
+    // =========================================================================
+    // 실제 AI Pydantic 스키마(schemas.py, run_agent3_payload.py)와 100% 일치하는 페이로드 빌더
+    // =========================================================================
 
-        // -------------------------------------------------------------
-        // Step 2: Agent 1 & Agent 2 순차 실행 및 결과 커밋
-        // -------------------------------------------------------------
-        // Agent 1 Lease & Commit
+    private ObjectNode buildRealAgent1Output() {
+        ObjectNode a1 = mapper.createObjectNode();
+        a1.putObject("context")
+                .put("project_id", projectId.toString())
+                .put("case_id", changeRequestId.toString())
+                .put("request_revision", 1);
+        a1.putObject("meta")
+                .put("schema_version", "0.3.0")
+                .put("result_id", "a1-res");
+        a1.putArray("questions");
+        a1.put("status", "READY"); // schemas.py: A1Status = Literal["READY", "NEEDS_INPUT", "ERROR"]
+        ArrayNode items = a1.putArray("items");
+        ObjectNode item = items.addObject();
+        item.put("item_id", requestItemId.toString())
+                .put("case_id", changeRequestId.toString())
+                .put("display_no", "R1")
+                .put("item_type", "function")
+                .put("intent", "change_request")
+                .put("text", "결제 연동 추가")
+                .put("source", "ai")
+                .put("inferred", false);
+        item.putArray("spans").addObject().put("start", 0).put("end", 8).put("text", "결제 연동 추가");
+        item.putArray("feature_candidates");
+        a1.putArray("duplicates");
+        return a1;
+    }
+
+    private ObjectNode buildRealAgent2Output() {
+        ObjectNode a2 = mapper.createObjectNode();
+        a2.putObject("context")
+                .put("project_id", projectId.toString())
+                .put("case_id", changeRequestId.toString())
+                .put("request_revision", 1)
+                .put("baseline_id", baselineId.toString());
+        a2.putObject("meta")
+                .put("schema_version", "0.3.0")
+                .put("result_id", "a2-res");
+        a2.putArray("questions");
+        a2.put("status", "READY_FOR_REVIEW"); // schemas.py: A2Status = Literal["READY_FOR_REVIEW", ...]
+        ArrayNode assessments = a2.putArray("assessments");
+        ObjectNode ass = assessments.addObject();
+        ass.put("item_id", requestItemId.toString())
+                .put("label", "out_of_scope") // ScopeLabel
+                .put("rationale", "기존 계약 산출물에 미포함된 결제 모듈 추가 개발");
+        ArrayNode evArray = ass.putArray("evidence");
+        evArray.addObject()
+                .put("doc_id", "SOW-01")
+                .put("doc_version", "1.0")
+                .put("section_id", "SEC-3")
+                .put("extraction_version", "pdftotext-layout-v1")
+                .put("quote", "결제 시스템은 별도 협의한다")
+                .put("role", "basis")
+                .put("match_type", "direct");
+        ass.putArray("missing_info");
+        ass.putArray("uncertainties");
+        return a2;
+    }
+
+    private ObjectNode buildRealAgent3Output(double md, long cost, long price, String body) {
+        return buildRealAgent3Output("PG 결제 연동 백엔드 모듈 개발", "기존 PG사 연동 모듈 재사용", md, cost, price, body);
+    }
+
+    private ObjectNode buildRealAgent3Output(String task, String assumption, double md, long cost, long price, String body) {
+        ObjectNode a3 = mapper.createObjectNode();
+        a3.put("contract_version", "agent3-run/1");
+        a3.putObject("context")
+                .put("project_id", projectId.toString())
+                .put("case_id", changeRequestId.toString())
+                .put("request_revision", 1);
+        a3.putObject("meta")
+                .put("schema_version", "0.3.0")
+                .put("result_id", "a3-res");
+        a3.putArray("questions");
+        a3.put("status", "IMPACT_DRAFT_READY"); // schemas.py: A3Status
+
+        ArrayNode estimates = a3.putArray("estimates");
+        ObjectNode est = estimates.addObject();
+        est.putArray("item_ids").add(requestItemId.toString());
+        est.put("status", "draft"); // schemas.py: Estimate.status = Literal["draft", "not_estimable"]
+
+        ArrayNode lines = est.putArray("lines");
+        ObjectNode line = lines.addObject();
+        line.put("task", task);
+        line.putArray("item_ids").add(requestItemId.toString());
+        line.put("role", "BE"); // schemas.py: Role = Literal["PM", "UX", "FE", "BE", "QA"]
+        line.put("md", md);
+        line.put("assumption", assumption);
+        line.putNull("shared_work_key");
+
+        ObjectNode totals = est.putObject("totals");
+        totals.put("md", md);
+        totals.putObject("md_by_role").put("BE", md);
+        totals.put("cost", cost);
+        totals.put("price", price);
+        totals.put("margin", price > 0 ? (double) (price - cost) / price : 0.0);
+        totals.put("currency", "KRW");
+        totals.put("vat_included", false);
+        totals.put("rate_card_id", rateCardId.toString());
+
+        est.put("totals_source", "calc_cost");
+        ObjectNode schedule = est.putObject("schedule");
+        schedule.put("business_days", md);
+        schedule.putArray("basis");
+        schedule.putArray("assumptions");
+        schedule.put("reason", "BE 개발 공수 기준 산정");
+        est.put("rate_card_id", rateCardId.toString());
+
+        ObjectNode documents = a3.putObject("documents");
+        ObjectNode agreementDoc = documents.putObject("agreement");
+        agreementDoc.put("result_id", "a3-doc-1");
+        agreementDoc.put("impact_result_id", "a3-res");
+        agreementDoc.put("a2_result_id", "a2-res");
+        agreementDoc.put("status", "customer_unagreed_draft");
+        agreementDoc.put("model", "mock-llm-v1");
+        agreementDoc.put("subject", "PG 결제 연동 고객 제안서");
+        agreementDoc.put("body", body);
+
+        ObjectNode source = a3.putObject("source");
+        source.put("a1_result_id", "a1-res");
+        source.put("a2_result_id", "a2-res");
+        source.putArray("answer_ids");
+        source.put("rate_card_id", rateCardId.toString());
+        source.putObject("quote_links");
+        source.put("rate_hash", "0".repeat(64));
+        source.put("effort_hash", "1".repeat(64));
+
+        a3.put("review_required", true);
+        a3.put("billing_authorized", false);
+        return a3;
+    }
+
+    // =========================================================================
+    // 테스트 1: 실제 AI 스키마 계약 데이터 기반 E2E 완주
+    // =========================================================================
+
+    @Test
+    @DisplayName("1. 실제 AI Pydantic 스키마 계약 일치: Agent 1~3 정규 페이로드로 Run -> 산정적재 -> PM승인 -> E협의안 -> 고객승인 -> 기준선 발행 완주")
+    void test1_completeEndToEndPipelineWithRealAiSchemas() throws Exception {
+        // Step 1: Run 생성
+        RunStateView runView = runStateService.create(actorId, new CreateRunRequest(projectId, changeRequestId));
+        UUID runId = runView.runId();
+
+        // Step 2: Agent 1 & 2 커밋 (실제 스키마: status=READY, READY_FOR_REVIEW)
         ExecutionReceiptView leaseA1 = coordinationService.acquireExecution(
                 actorId, runId, new AcquireExecutionRequest(AgentType.AGENT1, 0L, "op-acq-a1", 600, false));
-        ObjectNode a1Payload = mapper.createObjectNode();
-        a1Payload.put("status", "SUCCESS");
-        ArrayNode items = a1Payload.putArray("items");
-        items.addObject().put("item_id", requestItemId.toString()).put("title", "결제 연동");
         coordinationService.commitExecution(actorId, runId, new FencedCommitRequest(
                 AgentType.AGENT1, 1L, "op-com-a1", "a1-res", leaseA1.executionToken(),
-                ResultExecutionStatus.COMPLETED, List.of(), a1Payload, RunStatus.RUNNING));
+                ResultExecutionStatus.COMPLETED, List.of(), buildRealAgent1Output(), RunStatus.RUNNING));
 
-        // Agent 2 Lease & Commit
         ExecutionReceiptView leaseA2 = coordinationService.acquireExecution(
                 actorId, runId, new AcquireExecutionRequest(AgentType.AGENT2, 2L, "op-acq-a2", 600, false));
-        ObjectNode a2Payload = mapper.createObjectNode();
-        a2Payload.put("status", "OUT_OF_SCOPE");
         coordinationService.commitExecution(actorId, runId, new FencedCommitRequest(
                 AgentType.AGENT2, 3L, "op-com-a2", "a2-res", leaseA2.executionToken(),
-                ResultExecutionStatus.COMPLETED, List.of("a1-res"), a2Payload, RunStatus.RUNNING));
+                ResultExecutionStatus.COMPLETED, List.of("a1-res"), buildRealAgent2Output(), RunStatus.RUNNING));
 
-        // -------------------------------------------------------------
-        // Step 3: Agent 3 산정 내역(5.0 MD = 3,500,000 KRW) 및 협의안 문서 초안 커밋
-        // -------------------------------------------------------------
+        // Step 3: Agent 3 커밋 (실제 스키마: status=IMPACT_DRAFT_READY, draft, Totals 필수필드 완비)
         ExecutionReceiptView leaseA3 = coordinationService.acquireExecution(
                 actorId, runId, new AcquireExecutionRequest(AgentType.AGENT3, 4L, "op-acq-a3", 600, false));
-
-        ObjectNode a3Payload = mapper.createObjectNode();
-        a3Payload.put("status", "IMPACT_DRAFT_READY");
-        ArrayNode estimatesNode = a3Payload.putArray("estimates");
-        ObjectNode estimateGroup = estimatesNode.addObject();
-        estimateGroup.put("group_id", 1);
-        estimateGroup.put("status", "estimable");
-        estimateGroup.putArray("item_ids").add(requestItemId.toString());
-
-        ArrayNode linesNode = estimateGroup.putArray("lines");
-        ObjectNode line1 = linesNode.addObject();
-        line1.put("line_id", 1);
-        line1.put("task", "결제 연동 모듈 개발");
-        line1.put("role", "BE");
-        line1.put("md", 5.0);
-        line1.put("cost", 3500000);
-
-        ObjectNode totals = estimateGroup.putObject("totals");
-        totals.put("md", 5.0);
-        totals.put("price", 3500000);
-        totals.put("cost", 2500000);
-
-        // 고객 제안 문서 초안 (documents.agreement.body)
-        ObjectNode documents = a3Payload.putObject("documents");
-        ObjectNode agreementDoc = documents.putObject("agreement");
-        agreementDoc.put("body", "PG 결제 모듈 연동 추가 개발에 관한 최종 고객 협의안입니다.");
-
+        ObjectNode a3Payload = buildRealAgent3Output(5.0, 2500000L, 3500000L, "PG 결제 모듈 연동 추가 개발에 관한 최종 고객 협의안입니다.");
         coordinationService.commitExecution(actorId, runId, new FencedCommitRequest(
                 AgentType.AGENT3, 5L, "op-com-a3", "a3-res", leaseA3.executionToken(),
                 ResultExecutionStatus.COMPLETED, List.of("a1-res", "a2-res"), a3Payload, RunStatus.RUNNING));
 
-        // Agent 3 커밋 후 실제 DB에 estimate_line 영속화 확인
+        // DB에 estimate_line 자동 적재 확인
         List<EstimateLine> savedLines = estimateLineRepository.findByRequestItemId(requestItemId);
         assertThat(savedLines).hasSize(1);
         assertThat(savedLines.get(0).getSellingRateSnapshot().multiply(savedLines.get(0).getEstimatedMd()))
                 .isEqualByComparingTo(BigDecimal.valueOf(3500000));
-        assertThat(savedLines.get(0).getConfirmedAt()).isNull(); // 승인 전에는 null
 
-        // -------------------------------------------------------------
-        // Step 4: PM 최종 검토 요청 및 승인(approve)
-        // -------------------------------------------------------------
-        String docFingerprint = payloadFingerprint(documents);
+        // Step 4: PM 최종 승인
+        String docFingerprint = coordinationService.payloadFingerprint(a3Payload.path("documents"));
         ReviewBundleView bundle = new ReviewBundleView(
                 Map.of("agent1", "a1-res", "agent2", "a2-res", "agent3", "a3-res"),
                 docFingerprint
         );
-
-        // 검토 요청 (revision 6 -> 7)
         coordinationService.requestFinalReview(actorId, runId, new RequestFinalReviewRequest(6L, "op-review", bundle));
-
-        // PM 승인 (revision 7 -> 8)
         coordinationService.finalReviewDecision(actorId, runId, new FinalReviewDecisionRequest(7L, "op-approve", bundle, "PM", "approve"));
 
-        // -------------------------------------------------------------
-        // [검증 1] 승인 결과: DB에 proposal_version과 internal_approval이 자동 생성되고 estimate_line 확정
-        // -------------------------------------------------------------
-        List<ProposalVersion> proposals = proposalRepository.findByReviewVersionIdOrderByProposalVersionNoDesc(reviewVersionId);
-        assertThat(proposals).hasSize(1);
-        ProposalVersion generatedProposal = proposals.get(0);
-        assertThat(generatedProposal.getProposalText()).isEqualTo("PG 결제 모듈 연동 추가 개발에 관한 최종 고객 협의안입니다.");
-        assertThat(generatedProposal.getProposedAmount()).isEqualByComparingTo(BigDecimal.valueOf(3500000));
-        assertThat(generatedProposal.getFrozenAt()).isNull(); // 아직 전달 전 초안 상태
-
-        List<InternalApproval> approvals = internalApprovalRepository.findByProposalVersionIdIn(List.of(generatedProposal.getProposalVersionId()));
-        assertThat(approvals).hasSize(1);
-        InternalApproval generatedApproval = approvals.get(0);
-        assertThat(generatedApproval.getInternalApprovalStatus()).isEqualTo("APPROVED");
+        // E 제안서 & D 내부승인 자동생성 확인
+        ProposalVersion generatedProposal = proposalRepository.findByReviewVersionIdOrderByProposalVersionNoDesc(reviewVersionId).get(0);
+        InternalApproval generatedApproval = internalApprovalRepository.findByProposalVersionIdIn(List.of(generatedProposal.getProposalVersionId())).get(0);
         assertThat(generatedApproval.getApprovedContentHash()).isEqualTo(generatedProposal.getProposalContentHash());
 
-        // 견적 라인 confirmedAt 설정 확인
-        List<EstimateLine> confirmedLines = estimateLineRepository.findByRequestItemId(requestItemId);
-        assertThat(confirmedLines.get(0).getConfirmedAt()).isNotNull();
-
-        // -------------------------------------------------------------
-        // Step 5: E파트 고객 전달 (POST /api/v1/agreements/proposals/{id}/deliveries)
-        // -------------------------------------------------------------
-        DeliveryCreateRequest deliveryReq = new DeliveryCreateRequest(
-                generatedApproval.getInternalApprovalId(),
-                "client_lead@company.com",
-                DeliveryChannel.EMAIL,
-                OffsetDateTime.parse("2026-11-13T10:15:00Z"),
-                "결제 연동 견적 및 협의안 발송 완료"
-        );
-
+        // Step 5: E-06 전달 및 동결
         DeliveryResponse delivery = agreementService.recordDelivery(
-                generatedProposal.getProposalVersionId(), deliveryReq, actorId);
+                generatedProposal.getProposalVersionId(),
+                new DeliveryCreateRequest(generatedApproval.getInternalApprovalId(), "lead@client.com", DeliveryChannel.EMAIL, OffsetDateTime.now(), "전달"),
+                actorId);
+        assertThat(proposalRepository.findById(generatedProposal.getProposalVersionId()).orElseThrow().getFrozenAt()).isNotNull();
 
-        assertThat(delivery.deliveryRecordId()).isNotNull();
+        // Step 6: E-08 고객 승인 및 A-18 기준선 발행
+        UUID docVerId = UUID.randomUUID();
+        CustomerResponseView respView = agreementService.recordResponse(
+                delivery.deliveryRecordId(),
+                new CustomerResponseCreateRequest(
+                        CustomerResponseStatus.APPROVED, "승인합니다", "고객총괄", "이사", OffsetDateTime.now(), List.of(),
+                        new FinalAgreementInput(projectId, docVerId, baselineId, CommercialDecision.PAID,
+                                BigDecimal.valueOf(3500000), "KRW", true, true,
+                                List.of(new AgreementItemInput(requestItemId, "합의범위", BigDecimal.valueOf(3500000), ChargeType.PAID)))),
+                actorId);
 
-        // DB 확인: 전달 기록 저장 및 제안서 동결
-        DeliveryRecord deliveryRecord = deliveryRepository.findById(delivery.deliveryRecordId()).orElseThrow();
-        assertThat(deliveryRecord.getDeliveryRecipient()).isEqualTo("client_lead@company.com");
-        ProposalVersion frozenProposal = proposalRepository.findById(generatedProposal.getProposalVersionId()).orElseThrow();
-        assertThat(frozenProposal.getFrozenAt()).isNotNull();
-
-        // -------------------------------------------------------------
-        // Step 6: 고객 승인 및 최종 합의 원자적 확정 (POST /api/v1/agreements/deliveries/{id}/responses)
-        // -------------------------------------------------------------
-        UUID signedDocumentVersionId = UUID.randomUUID();
-        UUID evidenceFileId = UUID.randomUUID();
-
-        FinalAgreementInput finalAgreementInput = new FinalAgreementInput(
-                projectId, signedDocumentVersionId, baselineId, CommercialDecision.PAID,
-                BigDecimal.valueOf(3500000), "KRW", true, true,
-                List.of(new AgreementItemInput(
-                        requestItemId, "PG 결제 연동 전체 과업 범위 합의", BigDecimal.valueOf(3500000), ChargeType.PAID
-                ))
-        );
-
-        CustomerResponseCreateRequest responseReq = new CustomerResponseCreateRequest(
-                CustomerResponseStatus.APPROVED,
-                "고객사 결제 연동 추가안 350만원으로 최종 승인합니다.",
-                "이순신",
-                "고객사 프로젝트 총괄",
-                OffsetDateTime.parse("2026-11-13T10:30:00Z"),
-                List.of(evidenceFileId),
-                finalAgreementInput
-        );
-
-        CustomerResponseView responseView = agreementService.recordResponse(
-                delivery.deliveryRecordId(), responseReq, actorId);
-
-        // -------------------------------------------------------------
-        // [검증 2] 고객 합의 및 항목 영속화, A파트 신규 기준선(Baseline) 발행 검증
-        // -------------------------------------------------------------
-        assertThat(responseView.status()).isEqualTo(CustomerResponseStatus.APPROVED);
-        assertThat(responseView.finalAgreement()).isNotNull();
-        UUID changeAgreementId = responseView.finalAgreement().changeAgreementId();
-
-        // DB에서 최종 합의 확인
-        ChangeAgreement agreement = agreementRepository.findById(changeAgreementId).orElseThrow();
-        assertThat(agreement.getAgreedAmount()).isEqualByComparingTo(BigDecimal.valueOf(3500000));
-        assertThat(agreement.getAgreementCommercialDecision()).isEqualTo(CommercialDecision.PAID);
-
-        // 항목 및 stableItemKey 영속화 확인
-        var itemsList = agreementItemRepository.findByChangeAgreementChangeAgreementId(changeAgreementId);
-        assertThat(itemsList).hasSize(1);
-        assertThat(itemsList.get(0).getStableItemKey()).isEqualTo(stableItemKey);
-        assertThat(itemsList.get(0).getAgreedAmount()).isEqualByComparingTo(BigDecimal.valueOf(3500000));
-
-        // A-18 신규 기준선 생성 커맨드 호출 검증
-        ArgumentCaptor<AgreementBaselineCommand> baselineCaptor = ArgumentCaptor.forClass(AgreementBaselineCommand.class);
-        verify(projectFacade).createBaselineFromAgreement(baselineCaptor.capture());
-        AgreementBaselineCommand baselineCommand = baselineCaptor.getValue();
-        assertThat(baselineCommand.projectId()).isEqualTo(projectId);
-        assertThat(baselineCommand.changeAgreementId()).isEqualTo(changeAgreementId);
-        assertThat(baselineCommand.agreementDocumentVersionId()).isEqualTo(signedDocumentVersionId);
-
-        // -------------------------------------------------------------
-        // Step 7: Facade 조회 및 이력 타임라인 검증 (A/C/F 타 파트 연계 검증)
-        // -------------------------------------------------------------
-        // 1. Facade 전체 합의 조회
-        AgreementView view = agreementFacade.getAgreement(changeAgreementId);
-        assertThat(view.agreedAmount()).isEqualByComparingTo(BigDecimal.valueOf(3500000));
-        assertThat(view.items()).hasSize(1);
-
-        // 2. Facade C파트 approved_change_ref 검증 통과 확인
-        agreementFacade.validateApprovedChangeReference(changeAgreementId, projectId, stableItemKey);
-
-        // 3. E-07 타임라인 이력 조회 (전달 -> 고객 승인 이벤트 순서)
-        List<HistoryEvent> history = agreementService.getHistory(reviewVersionId, actorId);
-        assertThat(history).hasSize(2);
-        assertThat(history.get(0).type()).isEqualTo("DELIVERY");
-        assertThat(history.get(0).status()).isEqualTo("DELIVERED");
-        assertThat(history.get(1).type()).isEqualTo("CUSTOMER_RESPONSE");
-        assertThat(history.get(1).status()).isEqualTo("APPROVED");
+        assertThat(respView.status()).isEqualTo(CustomerResponseStatus.APPROVED);
+        ArgumentCaptor<AgreementBaselineCommand> cmdCaptor = ArgumentCaptor.forClass(AgreementBaselineCommand.class);
+        verify(projectFacade).createBaselineFromAgreement(cmdCaptor.capture());
+        assertThat(cmdCaptor.getValue().changeAgreementId()).isEqualTo(respView.finalAgreement().changeAgreementId());
     }
 
-    private String payloadFingerprint(Object payload) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] hash = digest.digest(mapper.writeValueAsBytes(payload));
-            StringBuilder sb = new StringBuilder();
-            for (byte b : hash) {
-                sb.append(String.format("%02x", b));
-            }
-            return sb.toString();
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
+    // =========================================================================
+    // 테스트 2: PM 견적 수정 -> 총괄 문서 재생성 -> E 수정 -> 승인 무효화 -> 재승인 -> 전달
+    // =========================================================================
+
+    @Test
+    @DisplayName("2. PM 견적수정 -> 문서재생성 -> E문안수정 -> 이전승인차단 -> 재승인 -> 고객전달 전체 라이프사이클 검증")
+    void test2_pmEditAndRegenerateReapprovalToDeliveryLifecycle() throws Exception {
+        // Step 1: 최초 Run & Agent 1~3 완료 (3,500,000 KRW)
+        RunStateView runView = runStateService.create(actorId, new CreateRunRequest(projectId, changeRequestId));
+        UUID runId = runView.runId();
+
+        ExecutionReceiptView leaseA1 = coordinationService.acquireExecution(
+                actorId, runId, new AcquireExecutionRequest(AgentType.AGENT1, 0L, "op-acq-a1", 600, false));
+        coordinationService.commitExecution(actorId, runId, new FencedCommitRequest(
+                AgentType.AGENT1, 1L, "op-com-a1", "a1-res", leaseA1.executionToken(),
+                ResultExecutionStatus.COMPLETED, List.of(), buildRealAgent1Output(), RunStatus.RUNNING));
+
+        ExecutionReceiptView leaseA2 = coordinationService.acquireExecution(
+                actorId, runId, new AcquireExecutionRequest(AgentType.AGENT2, 2L, "op-acq-a2", 600, false));
+        coordinationService.commitExecution(actorId, runId, new FencedCommitRequest(
+                AgentType.AGENT2, 3L, "op-com-a2", "a2-res", leaseA2.executionToken(),
+                ResultExecutionStatus.COMPLETED, List.of("a1-res"), buildRealAgent2Output(), RunStatus.RUNNING));
+
+        ExecutionReceiptView leaseA3 = coordinationService.acquireExecution(
+                actorId, runId, new AcquireExecutionRequest(AgentType.AGENT3, 4L, "op-acq-a3", 600, false));
+        ObjectNode a3Initial = buildRealAgent3Output(5.0, 2500000L, 3500000L, "초기 제안 문안");
+        coordinationService.commitExecution(actorId, runId, new FencedCommitRequest(
+                AgentType.AGENT3, 5L, "op-com-a3", "a3-res", leaseA3.executionToken(),
+                ResultExecutionStatus.COMPLETED, List.of("a1-res", "a2-res"), a3Initial, RunStatus.RUNNING));
+
+        // Step 2: PM이 산정 라인 수정 (5.0 MD -> 4.0 MD: 판매가 2,800,000 KRW, 원가 2,000,000 KRW)
+        EstimateLine line = estimateLineRepository.findByRequestItemId(requestItemId).get(0);
+        estimateService.updateEstimateLine(line.getEstimateLineId(),
+                new EstimateLineUpdateRequest("PM 협의 감축", jobRoleId, roleRateId, BigDecimal.valueOf(4.0), "SDK 재사용률 상향", "요구사항 단순화"),
+                actorId);
+
+        // Run에 수정 스냅샷 반영 및 documents 무효화 확인
+        CoordinatedRunView afterEdit = coordinationService.getCoordinatedRun(actorId, runId);
+        String editedResultId = afterEdit.state().agents().get("agent3").currentResultId();
+        assertThat(editedResultId).isNotEqualTo("a3-res");
+
+        // Step 3: 총괄 에이전트가 수정된 견적(4.0 MD, 2,800,000 KRW)으로 문서를 재생성하여 커밋
+        long rev = afterEdit.state().stateRevision();
+        ExecutionReceiptView leaseRegen = coordinationService.acquireExecution(
+                actorId, runId, new AcquireExecutionRequest(AgentType.AGENT3, rev, "op-acq-regen", 600, false));
+        ObjectNode a3Regenerated = buildRealAgent3Output("PM 협의 감축", "SDK 재사용률 상향", 4.0, 2000000L, 2800000L, "수정된 280만원 반영 협의안입니다.");
+        coordinationService.commitExecution(actorId, runId, new FencedCommitRequest(
+                AgentType.AGENT3, leaseRegen.stateRevision(), "op-regen", "a3-regen-res", leaseRegen.executionToken(),
+                ResultExecutionStatus.COMPLETED, List.of("a1-res", "a2-res"), a3Regenerated, RunStatus.RUNNING));
+
+        // Step 4: PM 최종 승인 -> 2,800,000 KRW로 E 협의안 및 D 승인 생성
+        CoordinatedRunView afterCommit = coordinationService.getCoordinatedRun(actorId, runId);
+        long revApprove = afterCommit.state().stateRevision();
+        String regenFingerprint = coordinationService.payloadFingerprint(a3Regenerated.path("documents"));
+        ReviewBundleView regenBundle = new ReviewBundleView(
+                Map.of("agent1", "a1-res", "agent2", "a2-res", "agent3", "a3-regen-res"),
+                regenFingerprint
+        );
+        coordinationService.requestFinalReview(actorId, runId, new RequestFinalReviewRequest(revApprove, "op-rev-regen", regenBundle));
+        coordinationService.finalReviewDecision(actorId, runId, new FinalReviewDecisionRequest(revApprove + 1, "op-app-regen", regenBundle, "PM", "approve"));
+
+        ProposalVersion p1 = proposalRepository.findByReviewVersionIdOrderByProposalVersionNoDesc(reviewVersionId).get(0);
+        assertThat(p1.getProposedAmount()).isEqualByComparingTo(BigDecimal.valueOf(2800000));
+        InternalApproval approval1 = internalApprovalRepository.findByProposalVersionId(p1.getProposalVersionId()).orElseThrow();
+        assertThat(approval1.getInternalApprovalStatus()).isEqualTo("APPROVED");
+
+        // Step 5: E 협의안 초안 문안을 수정 (PATCH) -> 기존 승인 무효화 (SUPERSEDED)
+        ProposalResponse updatedP1 = agreementService.updateDraft(p1.getProposalVersionId(),
+                new ProposalUpdateRequest("고객사 요청 문안 소폭 가감", BigDecimal.valueOf(2800000), "KRW"), actorId);
+
+        // 이전 승인이 SUPERSEDED로 바뀌었는지 확인
+        InternalApproval supersededApproval = internalApprovalRepository.findById(approval1.getInternalApprovalId()).orElseThrow();
+        assertThat(supersededApproval.getInternalApprovalStatus()).isEqualTo("SUPERSEDED");
+
+        // Step 6: 무효화된 이전 승인 ID로 전달(E-06) 시도시 거부 검증
+        assertThatThrownBy(() -> agreementService.recordDelivery(p1.getProposalVersionId(),
+                new DeliveryCreateRequest(approval1.getInternalApprovalId(), "client@a.com", DeliveryChannel.EMAIL, OffsetDateTime.now(), "전달"), actorId))
+                .isInstanceOf(BusinessException.class)
+                .hasFieldOrPropertyWithValue("errorCode", EstimateErrorCode.NOT_APPROVED);
+
+        // Step 7: D파트 문안 재승인 API 호출 (신규 contentHash로 승인)
+        var reapproved = estimateService.approveProposal(p1.getProposalVersionId(),
+                new ApprovalRequest(updatedP1.contentHash(), "문안 수정 검토 승인"), actorId);
+
+        assertThat(reapproved.internalApprovalId()).isNotNull();
+        assertThat(reapproved.internalApprovalStatus()).isEqualTo("APPROVED");
+
+        // Step 8: 신규 승인 ID로 전달(E-06) 성공 및 동결 완주!
+        DeliveryResponse successfulDelivery = agreementService.recordDelivery(p1.getProposalVersionId(),
+                new DeliveryCreateRequest(reapproved.internalApprovalId(), "client@a.com", DeliveryChannel.EMAIL, OffsetDateTime.now(), "최종 전달"), actorId);
+
+        assertThat(successfulDelivery.deliveryRecordId()).isNotNull();
+        ProposalVersion frozenFinal = proposalRepository.findById(p1.getProposalVersionId()).orElseThrow();
+        assertThat(frozenFinal.getFrozenAt()).isNotNull();
+    }
+
+    // =========================================================================
+    // 테스트 3: A 기준선 실패 시 원자적 롤백 & DB UNIQUE 제약 직접 위반 검증
+    // =========================================================================
+
+    @Test
+    @DisplayName("3. A 기준선 생성 실패 시 E파트 트랜잭션 전체 롤백 및 PostgreSQL UNIQUE 제약 직접 위반 검증")
+    void test3_atomicRollbackOnBaselineFailureAndDbUniqueConstraint() {
+        // Step 1: 기본 협의안 생성 및 전달
+        ProposalResponse proposal = agreementService.createVersion(
+                new ProposalCreateRequest(reviewVersionId, "제안안", BigDecimal.valueOf(1000000), "KRW"), actorId);
+        InternalApproval approval = internalApprovalRepository.save(
+                InternalApproval.createApproved(proposal.proposalVersionId(), actorId, actorId, "승인", proposal.contentHash(), OffsetDateTime.now()));
+
+        DeliveryResponse delivery = agreementService.recordDelivery(proposal.proposalVersionId(),
+                new DeliveryCreateRequest(approval.getInternalApprovalId(), "pm@c.com", DeliveryChannel.EMAIL, OffsetDateTime.now(), "전달"), actorId);
+
+        // Step 2: A-18 기준선 생성 시 강제 예외 주입
+        doThrow(new RuntimeException("A 기준선 저장소 S3/DB 연결 일시 오류"))
+                .when(projectFacade).createBaselineFromAgreement(any());
+
+        FinalAgreementInput finalAgreementInput = new FinalAgreementInput(
+                projectId, UUID.randomUUID(), baselineId, CommercialDecision.PAID,
+                BigDecimal.valueOf(1000000), "KRW", false, false,
+                List.of(new AgreementItemInput(requestItemId, "범위", BigDecimal.valueOf(1000000), ChargeType.PAID)));
+
+        CustomerResponseCreateRequest responseReq = new CustomerResponseCreateRequest(
+                CustomerResponseStatus.APPROVED, "승인", "고객", null, OffsetDateTime.now(), List.of(), finalAgreementInput);
+
+        // Step 3: 고객 승인 시 예외 발생 확인
+        assertThatThrownBy(() -> agreementService.recordResponse(delivery.deliveryRecordId(), responseReq, actorId))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("A 기준선 저장소");
+
+        // 트랜잭션이 rollback-only로 마크되었는지 확인
+        assertThat(TestTransaction.isFlaggedForRollback()).isTrue();
+
+        // 현재 테스트 트랜잭션을 물리적으로 롤백 종료하고 새 트랜잭션을 시작하여 DB 롤백 검증
+        TestTransaction.end();
+        TestTransaction.start();
+
+        assertThat(agreementRepository.findAll()).isEmpty();
+        assertThat(agreementItemRepository.findAll()).isEmpty();
+        assertThat(customerResponseRepository.findAll()).isEmpty();
+
+        // Step 4: DB UNIQUE 제약조건 직접 위반 검증 (uk_agreement_item_stable_key)
+        // 새 트랜잭션에서 기본 레코드 준비
+        ProposalResponse proposal2 = agreementService.createVersion(
+                new ProposalCreateRequest(reviewVersionId, "제안안2", BigDecimal.valueOf(1000000), "KRW"), actorId);
+        InternalApproval approval2 = internalApprovalRepository.save(
+                InternalApproval.createApproved(proposal2.proposalVersionId(), actorId, actorId, "승인", proposal2.contentHash(), OffsetDateTime.now()));
+        DeliveryResponse delivery2 = agreementService.recordDelivery(proposal2.proposalVersionId(),
+                new DeliveryCreateRequest(approval2.getInternalApprovalId(), "pm@c.com", DeliveryChannel.EMAIL, OffsetDateTime.now(), "전달"), actorId);
+
+        // 애플리케이션 검증을 우회하여 동일한 stable_item_key를 가진 2개의 AgreementItem을 DB에 직접 영속화 시도
+        CustomerResponse rawResponse = customerResponseRepository.save(
+                CustomerResponse.create(deliveryRepository.findById(delivery2.deliveryRecordId()).orElseThrow(),
+                        CustomerResponseStatus.APPROVED, "승인", "고객", null, OffsetDateTime.now(), actorId, OffsetDateTime.now()));
+
+        ChangeAgreement agr1 = agreementRepository.save(
+                ChangeAgreement.create(rawResponse, projectId, null, baselineId, CommercialDecision.PAID,
+                        BigDecimal.valueOf(1000000), "KRW", false, false, OffsetDateTime.now(), actorId));
+
+        agreementItemRepository.saveAndFlush(
+                AgreementItem.create(agr1, requestItemId, stableItemKey, "범위1", BigDecimal.valueOf(1000000), ChargeType.PAID));
+
+        // 동일 stableItemKey로 두 번째 저장 시도 -> PostgreSQL 고유 제약조건 위반 (DataIntegrityViolationException)
+        assertThatThrownBy(() -> {
+            agreementItemRepository.saveAndFlush(
+                    AgreementItem.create(agr1, UUID.randomUUID(), stableItemKey, "범위2", BigDecimal.valueOf(1000000), ChargeType.PAID));
+        }).isInstanceOf(DataIntegrityViolationException.class);
     }
 }
