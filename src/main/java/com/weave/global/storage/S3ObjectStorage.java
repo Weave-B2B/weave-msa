@@ -74,6 +74,26 @@ public class S3ObjectStorage implements ObjectStorage {
         }
     }
 
+    @Override
+    public java.util.Optional<byte[]> readObject(String bucket, String objectKey) {
+        if (!properties.bucket().equals(bucket)) {
+            throw new IllegalArgumentException("설정된 버킷만 읽을 수 있습니다: " + bucket);
+        }
+        try {
+            return java.util.Optional.of(s3Client.getObjectAsBytes(GetObjectRequest.builder()
+                    .bucket(bucket)
+                    .key(objectKey)
+                    .build()).asByteArray());
+        } catch (NoSuchKeyException e) {
+            return java.util.Optional.empty();
+        } catch (S3Exception e) {
+            if (e.statusCode() == 404) {
+                return java.util.Optional.empty();
+            }
+            throw e;
+        }
+    }
+
     private static String encode(String filename) {
         return URLEncoder.encode(filename, StandardCharsets.UTF_8).replace("+", "%20");
     }
