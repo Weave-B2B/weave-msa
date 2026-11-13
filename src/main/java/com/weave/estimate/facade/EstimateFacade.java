@@ -41,6 +41,10 @@ public class EstimateFacade {
         return estimateService.getEstimateSummary(reviewVersionId, actorMemberId);
     }
 
+    public void assertMatchesAgent3(UUID reviewVersionId, JsonNode output, UUID actorMemberId) {
+        estimateService.assertMatchesAgent3(reviewVersionId, output, actorMemberId);
+    }
+
     public InternalApprovalResponse createInternalApproval(
             UUID proposalVersionId,
             UUID pmMemberId,
@@ -54,6 +58,10 @@ public class EstimateFacade {
 
     public void confirmEstimateLines(UUID reviewVersionId, UUID actorMemberId) {
         estimateService.confirmEstimateLines(reviewVersionId, actorMemberId);
+    }
+
+    public void invalidateProposalApproval(UUID proposalId) {
+        estimateService.invalidateProposalApproval(proposalId);
     }
 
     public InternalApprovalView requireApproved(UUID internalApprovalId, UUID proposalVersionId, String expectedContentHash) {

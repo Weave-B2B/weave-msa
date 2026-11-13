@@ -8,6 +8,7 @@ import com.weave.changerequest.dto.ReviewItemsResponse;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.facade.CommonFacade;
 import com.weave.estimate.dto.EstimateDtos.*;
+import com.weave.estimate.dto.EstimateChanged;
 import com.weave.estimate.entity.EstimateLine;
 import com.weave.estimate.entity.InternalApproval;
 import com.weave.estimate.exception.EstimateErrorCode;
@@ -48,6 +49,7 @@ public class EstimateService {
     private final CommonFacade commonFacade;
     private final ObjectProvider<AgreementFacade> agreementFacadeProvider;
     private final Clock clock;
+    private final org.springframework.context.ApplicationEventPublisher events;
 
     /**
      * Agent 3 산정 결과(Agent3RunOutput JSON)를 파싱하여 estimate_line 테이블에 일괄 영속화
@@ -63,6 +65,13 @@ public class EstimateService {
             commonFacade.assertProjectAccess(actorMemberId, review.projectId());
         }
 
+        if (agent3Output.path("estimates").isArray() && agent3Output.path("estimates").isEmpty()) {
+            List<UUID> ids = changeRequestFacade.getReviewItems(reviewVersionId).items().stream()
+                    .map(ReviewItemsResponse.Item::requestItemId).toList();
+            protectManualLines(ids);
+            estimateLineRepository.deleteByRequestItemIdInAndEstimateStatus(ids, "DRAFT");
+            return List.of();
+        }
         RateCardResponse rateCard = resolveRateCard(review.projectId(), agent3Output);
 
         Map<String, RoleRateResponse> roleRateByCode = new HashMap<>();
@@ -104,18 +113,6 @@ public class EstimateService {
                     String assumption = lineNode.path("assumption").isNull() ? null : lineNode.path("assumption").asText(null);
                     String sharedWorkKey = lineNode.path("shared_work_key").isNull() ? null : lineNode.path("shared_work_key").asText(null);
                     JsonNode lineItemIds = lineNode.path("item_ids");
-                    if (lineItemIds.isArray() && lineItemIds.size() > 1) {
-                        List<String> idStrings = new ArrayList<>();
-                        for (JsonNode idNode : lineItemIds) {
-                            idStrings.add(idNode.asText());
-                        }
-                        if (sharedWorkKey == null || sharedWorkKey.isBlank()) {
-                            sharedWorkKey = "shared-" + String.join("-", idStrings);
-                        }
-                        String sharedInfo = "[공유 작업 item_ids=" + String.join(",", idStrings) + "]";
-                        assumption = assumption != null ? sharedInfo + " " + assumption : sharedInfo;
-                    }
-
                     UUID targetItemId = resolveTargetItemId(lineNode, estNode, itemIdMap, items);
 
                     EstimateLine line = EstimateLine.create(
@@ -132,23 +129,28 @@ public class EstimateService {
                             actorMemberId,
                             now
                     );
+                    JsonNode ids = lineItemIds.isArray() && !lineItemIds.isEmpty()
+                            ? lineItemIds : estNode.path("item_ids");
+                    List<UUID> linked = new ArrayList<>();
+                    if (ids.isArray()) {
+                        for (JsonNode id : ids) linked.add(matchUuidOrKey(id.asText(), itemIdMap));
+                    }
+                    line.linkItems(linked.isEmpty() ? List.of(targetItemId) : linked);
                     toSave.add(line);
                 }
             }
         }
 
         List<UUID> allItemIds = items.stream().map(ReviewItemsResponse.Item::requestItemId).toList();
-        if (estimateLineRepository.existsByRequestItemIdInAndEstimateStatus(allItemIds, "CONFIRMED")) {
-            throw new BusinessException(EstimateErrorCode.LINE_ALREADY_CONFIRMED,
-                    "이미 확정된 산정 라인이 존재하여 재동기화할 수 없습니다.");
-        }
         List<EstimateLine> existingDrafts = estimateLineRepository.findByRequestItemIdInAndEstimateStatus(allItemIds, "DRAFT");
         boolean hasPmEdited = existingDrafts.stream()
                 .anyMatch(l -> l.getEstimateEditReason() != null && !l.getEstimateEditReason().isBlank());
-        if (hasPmEdited) {
-            throw new BusinessException(EstimateErrorCode.LINE_ALREADY_EDITED_BY_PM,
-                    "PM이 수정한 산정 라인이 존재하여 Agent 3 산정 결과로 자동 덮어쓸 수 없습니다.");
+        if (hasPmEdited && sameLines(existingDrafts, toSave)) {
+            Map<UUID, JobRoleResponse> roles = projectFacade.getJobRolesByProject(review.projectId()).stream()
+                    .collect(Collectors.toMap(JobRoleResponse::jobRoleId, r -> r));
+            return existingDrafts.stream().map(l -> toResponse(l, roles)).toList();
         }
+        protectManualLines(allItemIds);
         estimateLineRepository.deleteByRequestItemIdInAndEstimateStatus(allItemIds, "DRAFT");
 
         List<EstimateLine> saved = estimateLineRepository.saveAll(toSave);
@@ -239,8 +241,8 @@ public class EstimateService {
             rateCard = projectFacade.findRateCardByRoleRateId(line.getRoleRateId()).orElse(null);
         }
         if (rateCard == null) {
-            rateCard = projectFacade.findCurrentRateCard(itemContext.projectId())
-                    .orElseThrow(() -> new BusinessException(EstimateErrorCode.RATE_CARD_NOT_FOUND));
+            throw new BusinessException(EstimateErrorCode.RATE_CARD_NOT_FOUND,
+                    "원래 산정에 사용한 단가표를 찾을 수 없습니다. 현재 단가표로 대체할 수 없습니다.");
         }
 
         RoleRateResponse targetRoleRate = rateCard.roleRates().stream()
@@ -248,6 +250,14 @@ public class EstimateService {
                 .findFirst()
                 .orElseThrow(() -> new BusinessException(EstimateErrorCode.ROLE_RATE_NOT_FOUND));
 
+        if (request.roleRateId() != null && !request.roleRateId().equals(targetRoleRate.roleRateId())) {
+            throw new BusinessException(EstimateErrorCode.ROLE_RATE_NOT_FOUND,
+                    "roleRateId는 최초 단가표에서 선택한 직군의 단가와 일치해야 합니다.");
+        }
+        boolean changed = !Objects.equals(line.getTask(), request.task())
+                || !Objects.equals(line.getJobRoleId(), targetRoleRate.jobRoleId())
+                || line.getEstimatedMd().compareTo(request.estimatedMd()) != 0
+                || !Objects.equals(line.getAssumptions(), request.assumptions());
         line.update(
                 request.task(),
                 targetRoleRate.jobRoleId(),
@@ -262,6 +272,8 @@ public class EstimateService {
         Map<UUID, JobRoleResponse> jobRolesById = projectFacade.getJobRolesByProject(itemContext.projectId()).stream()
                 .collect(Collectors.toMap(JobRoleResponse::jobRoleId, r -> r, (a, b) -> a));
 
+        if (changed && events != null) events.publishEvent(new EstimateChanged(itemContext.reviewVersionId(), actorMemberId,
+                request.estimateEditReason()));
         return toResponse(line, jobRolesById);
     }
 
@@ -313,6 +325,37 @@ public class EstimateService {
         estimateLineRepository.saveAll(lines);
     }
 
+    @Transactional
+    public InternalApprovalResponse approveProposal(UUID proposalVersionId, ApprovalRequest request, UUID actorMemberId) {
+        var proposal = agreementFacadeProvider.getObject().getProposalForApproval(proposalVersionId, actorMemberId);
+        var review = changeRequestFacade.getReviewContext(proposal.reviewVersionId());
+        commonFacade.assertCanApprove(actorMemberId, review.projectId());
+        if (!request.expectedContentHash().equals(proposal.contentHash())) {
+            throw new BusinessException(EstimateErrorCode.APPROVAL_CONTENT_MISMATCH);
+        }
+        var summary = getEstimateSummary(proposal.reviewVersionId(), actorMemberId);
+        if (summary.totalPrice().compareTo(proposal.proposedAmount()) != 0 || !"KRW".equals(proposal.currency())) {
+            throw staleEstimate(); // an E text edit may be reapproved; a new price requires re-estimation
+        }
+        var history = internalApprovalRepository.findByProposalVersionIdIn(List.of(proposalVersionId));
+        for (var approval : history) {
+            if ("APPROVED".equals(approval.getInternalApprovalStatus())
+                    && request.expectedContentHash().equals(approval.getApprovedContentHash())) return toApprovalResponse(approval);
+        }
+        history.stream().filter(a -> "APPROVED".equals(a.getInternalApprovalStatus())).forEach(InternalApproval::supersede);
+        var now = OffsetDateTime.now(clock);
+        var saved = internalApprovalRepository.save(InternalApproval.createApproved(proposalVersionId, actorMemberId,
+                actorMemberId, request.reason(), request.expectedContentHash(), now));
+        confirmEstimateLines(proposal.reviewVersionId(), actorMemberId);
+        return toApprovalResponse(saved);
+    }
+
+    @Transactional
+    public void invalidateProposalApproval(UUID proposalId) {
+        internalApprovalRepository.findByProposalVersionIdIn(List.of(proposalId)).stream()
+                .filter(a -> "APPROVED".equals(a.getInternalApprovalStatus())).forEach(InternalApproval::supersede);
+    }
+
     /**
      * 특정 협의안 버전의 내부 결재 상태 조회 (요청자 프로젝트 접근 권한 검증 포함)
      */
@@ -332,10 +375,87 @@ public class EstimateService {
         return getInternalApproval(proposalVersionId, null);
     }
 
+    /** Validate the exact snapshot before asking for review and again before approving.
+     * PM edits must be reflected in a newly generated Agent 3 result, never appended at approval time.
+     */
+    public void assertMatchesAgent3(UUID reviewVersionId, JsonNode output, UUID actorMemberId) {
+        ReviewContext review = changeRequestFacade.getReviewContext(reviewVersionId);
+        commonFacade.assertProjectAccess(actorMemberId, review.projectId());
+        var items = changeRequestFacade.getReviewItems(reviewVersionId).items();
+        var map = resolveItemMap(items);
+        var actual = estimateLineRepository.findByRequestItemIdIn(items.stream()
+                .map(ReviewItemsResponse.Item::requestItemId).toList());
+        Map<UUID, String> roles = projectFacade.getJobRolesByProject(review.projectId()).stream()
+                .collect(Collectors.toMap(JobRoleResponse::jobRoleId, r -> r.jobRoleCode().name()));
+        List<String> expectedKeys = new ArrayList<>();
+        BigDecimal price = BigDecimal.ZERO, cost = BigDecimal.ZERO;
+        for (JsonNode estimate : output.path("estimates")) {
+            if ("not_estimable".equals(estimate.path("status").asText())) {
+                throw staleEstimate();
+            }
+            for (JsonNode line : estimate.path("lines")) {
+                UUID primary = resolveTargetItemId(line, estimate, map, items);
+                JsonNode ids = line.path("item_ids").isArray() && !line.path("item_ids").isEmpty()
+                        ? line.path("item_ids") : estimate.path("item_ids");
+                List<UUID> linked = new ArrayList<>();
+                if (ids.isArray()) {
+                    validateAllItemIds(ids, map);
+                    for (JsonNode id : ids) linked.add(matchUuidOrKey(id.asText(), map));
+                }
+                if (linked.isEmpty()) linked.add(primary);
+                expectedKeys.add(snapshotKey(line.path("task").asText(), line.path("role").asText(),
+                        line.path("md").decimalValue(), line.path("assumption").asText(""),
+                        line.path("shared_work_key").asText(""), linked));
+            }
+            if (!estimate.path("totals").path("price").isNumber()
+                    || !estimate.path("totals").path("cost").isNumber()) throw staleEstimate();
+            price = price.add(estimate.path("totals").path("price").decimalValue());
+            cost = cost.add(estimate.path("totals").path("cost").decimalValue());
+        }
+        List<String> actualKeys = actual.stream().map(l -> snapshotKey(l.getTask(), roles.get(l.getJobRoleId()),
+                l.getEstimatedMd(), l.getAssumptions(), l.getSharedWorkKey(), l.getLinkedItemIds())).sorted().toList();
+        BigDecimal actualPrice = actual.stream().map(l -> l.getEstimatedMd().multiply(l.getSellingRateSnapshot()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add).setScale(0, RoundingMode.HALF_UP);
+        BigDecimal actualCost = actual.stream().map(l -> l.getEstimatedMd().multiply(l.getInternalRateSnapshot()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add).setScale(0, RoundingMode.HALF_UP);
+        if (!expectedKeys.stream().sorted().toList().equals(actualKeys)
+                || price.compareTo(actualPrice) != 0 || cost.compareTo(actualCost) != 0) throw staleEstimate();
+    }
+
+    private BusinessException staleEstimate() {
+        return new BusinessException(EstimateErrorCode.REVIEW_SNAPSHOT_STALE,
+                "산정 수정 이후 Agent 3 결과와 문서를 갱신하고 최종 검토를 다시 요청해주세요.");
+    }
+
+    private String snapshotKey(String task, String role, BigDecimal md, String assumption, String shared, List<UUID> ids) {
+        return java.util.Arrays.asList(task, role, md.stripTrailingZeros().toPlainString(),
+                assumption == null ? "" : assumption, shared == null ? "" : shared,
+                new TreeSet<>(ids).toString()).toString();
+    }
+
+    private boolean sameLines(List<EstimateLine> left, List<EstimateLine> right) {
+        java.util.function.Function<EstimateLine, String> key = l -> snapshotKey(l.getTask(),
+                l.getJobRoleId().toString(), l.getEstimatedMd(), l.getAssumptions(), l.getSharedWorkKey(),
+                l.getLinkedItemIds()) + ":" + l.getRoleRateId() + ":" + l.getInternalRateSnapshot().stripTrailingZeros()
+                + ":" + l.getSellingRateSnapshot().stripTrailingZeros();
+        return left.stream().map(key).sorted().toList().equals(right.stream().map(key).sorted().toList());
+    }
+
+    private void protectManualLines(List<UUID> ids) {
+        if (estimateLineRepository.existsByRequestItemIdInAndEstimateStatus(ids, "CONFIRMED")) {
+            throw new BusinessException(EstimateErrorCode.LINE_ALREADY_CONFIRMED);
+        }
+        if (estimateLineRepository.findByRequestItemIdInAndEstimateStatus(ids, "DRAFT").stream()
+                .anyMatch(l -> l.getEstimateEditReason() != null && !l.getEstimateEditReason().isBlank())) {
+            throw new BusinessException(EstimateErrorCode.LINE_ALREADY_EDITED_BY_PM);
+        }
+    }
+
     // ===== 내부 헬퍼 메서드 =====
 
     private RateCardResponse resolveRateCard(UUID projectId, JsonNode agent3Output) {
-        String rateCardIdStr = agent3Output.path("rate_card_id").asText("");
+        String rateCardIdStr = agent3Output.path("source").path("rate_card_id").asText("");
+        if (rateCardIdStr.isBlank()) rateCardIdStr = agent3Output.path("rate_card_id").asText("");
         if (rateCardIdStr.isBlank()) {
             JsonNode estNode = agent3Output.path("estimates");
             if (estNode.isArray() && !estNode.isEmpty()) {
@@ -343,6 +463,12 @@ public class EstimateService {
             }
         }
 
+        for (JsonNode estimate : agent3Output.path("estimates")) {
+            String id = estimate.path("rate_card_id").asText("");
+            if (!id.isBlank() && !id.equals(rateCardIdStr)) {
+                throw new BusinessException(EstimateErrorCode.RATE_CARD_NOT_FOUND, "산정 결과의 단가표 버전이 서로 다릅니다.");
+            }
+        }
         if (!rateCardIdStr.isBlank()) {
             final String targetRateCardId = rateCardIdStr;
             // 1. UUID 매칭 시도
@@ -352,39 +478,14 @@ public class EstimateService {
                         .orElseThrow(() -> new BusinessException(EstimateErrorCode.RATE_CARD_NOT_FOUND,
                                 "지정된 단가표 버전을 찾을 수 없습니다: " + targetRateCardId));
             } catch (IllegalArgumentException e) {
-                // 2. 비-UUID 식별자 (예: RC-SYNTH-2026H2-v1, v1 등) -> 버전 번호 추출 매칭 시도
-                Integer versionNo = extractVersionNo(targetRateCardId);
-                if (versionNo != null) {
-                    Optional<RateCardResponse> matched = projectFacade.findRateCardByVersionNo(projectId, versionNo);
-                    if (matched.isPresent()) {
-                        return matched.get();
-                    }
-                }
-                // 지정된 rate_card_id를 찾지 못한 경우 조용히 현재 단가표로 대체하지 않고 즉시 실패
                 throw new BusinessException(EstimateErrorCode.RATE_CARD_NOT_FOUND,
-                        "지정된 단가표 버전을 찾을 수 없습니다: " + targetRateCardId);
+                        "단가표는 실제 프로젝트 단가표 UUID로 전달해야 합니다: " + targetRateCardId);
             }
         }
 
         return projectFacade.findCurrentRateCard(projectId)
                 .orElseThrow(() -> new BusinessException(EstimateErrorCode.RATE_CARD_NOT_FOUND,
                         "프로젝트에 유효한 현재 단가표가 존재하지 않습니다."));
-    }
-
-    private Integer extractVersionNo(String str) {
-        if (str == null || str.isBlank()) return null;
-        try {
-            return Integer.parseInt(str);
-        } catch (NumberFormatException ignored) {
-        }
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile(".*[vV]([0-9]+)$").matcher(str);
-        if (m.find()) {
-            try {
-                return Integer.parseInt(m.group(1));
-            } catch (NumberFormatException ignored) {
-            }
-        }
-        return null;
     }
 
     private void validateMd(BigDecimal md) {
@@ -484,7 +585,8 @@ public class EstimateService {
                 line.getCreatedAt(),
                 line.getCreatedBy(),
                 line.getConfirmedAt(),
-                line.getConfirmedBy()
+                line.getConfirmedBy(),
+                List.copyOf(line.getLinkedItemIds())
         );
     }
 

@@ -48,6 +48,8 @@ public class InternalApproval {
     @Column(name = "approval_decided_at")
     private OffsetDateTime approvalDecidedAt;
 
+    public void supersede() { this.internalApprovalStatus = "SUPERSEDED"; }
+
     public static InternalApproval create(
             UUID proposalVersionId,
             UUID companyMemberId,

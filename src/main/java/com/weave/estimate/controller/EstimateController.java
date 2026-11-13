@@ -62,4 +62,11 @@ public class EstimateController {
                 estimateService.getInternalApproval(proposalVersionId, member != null ? member.companyMemberId() : null)
         );
     }
+    @PostMapping("/proposals/{proposalVersionId}/approval")
+    public ResponseEntity<InternalApprovalResponse> approveProposal(CurrentMember member,
+            @PathVariable UUID proposalVersionId,
+            @Valid @RequestBody com.weave.estimate.dto.EstimateDtos.ApprovalRequest request) {
+        return ResponseEntity.ok(estimateService.approveProposal(proposalVersionId, request, member.companyMemberId()));
+    }
+
 }

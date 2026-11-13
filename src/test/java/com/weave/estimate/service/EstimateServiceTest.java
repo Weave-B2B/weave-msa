@@ -118,6 +118,7 @@ class EstimateServiceTest {
         given(clock.getZone()).willReturn(ZoneOffset.UTC);
         given(agreementFacadeProvider.getIfAvailable()).willReturn(agreementFacade);
         given(projectFacade.findCurrentRateCard(projectId)).willReturn(Optional.of(testRateCard));
+        given(projectFacade.findRateCardByRoleRateId(roleRateBeId)).willReturn(Optional.of(testRateCard));
     }
 
     @Test
@@ -546,7 +547,7 @@ class EstimateServiceTest {
 
         ObjectNode output = objectMapper.createObjectNode();
         output.put("rate_card_id", "RC-UNKNOWN-9999");
-        output.putArray("estimates");
+        output.putArray("estimates").addObject();
 
         assertThatThrownBy(() -> estimateService.syncEstimateLinesFromAgent3(reviewVersionId, output, actorMemberId))
                 .isInstanceOf(BusinessException.class)
@@ -555,48 +556,132 @@ class EstimateServiceTest {
     }
 
     @Test
-    @DisplayName("syncEstimateLinesFromAgent3: 합성 식별자 RC-SYNTH-2026H2-v2가 전달되면 버전 2 단가표를 정상 조회하여 적용한다")
-    void syncEstimateLines_matchesRateCardByVersionNo() {
-        ReviewContext reviewContext = new ReviewContext(reviewVersionId, projectId, UUID.randomUUID(), null, UUID.randomUUID(), 1, false);
-        given(changeRequestFacade.getReviewContext(reviewVersionId)).willReturn(reviewContext);
-
-        ReviewItemsResponse.Item item = new ReviewItemsResponse.Item(
-                requestItemId, UUID.randomUUID(), "항목 1", "CHANGE", null, null, null, "CUSTOMER"
-        );
-        given(changeRequestFacade.getReviewItems(reviewVersionId)).willReturn(new ReviewItemsResponse(
-                reviewVersionId, reviewContext.changeRequestId(), projectId, reviewContext.baselineId(),
-                List.of(), List.of(item)
-        ));
-        given(projectFacade.getJobRolesByProject(projectId)).willReturn(testJobRoles);
-
-        RateCardResponse rateCardV2 = new RateCardResponse(
-                UUID.randomUUID(), 2, LocalDate.of(2026, 7, 1), BigDecimal.valueOf(8),
-                "KRW", List.of(new RoleRateResponse(roleRateBeId, jobRoleBeId, JobRoleCode.BE, "BE",
-                        BigDecimal.valueOf(500000), BigDecimal.valueOf(700000))),
-                fixedNow, actorMemberId
-        );
-        given(projectFacade.findRateCardByVersionNo(projectId, 2)).willReturn(Optional.of(rateCardV2));
-
+    void syntheticSuffixMustNotMatchAnUnrelatedProjectVersion() {
+        given(changeRequestFacade.getReviewContext(reviewVersionId)).willReturn(
+                new ReviewContext(reviewVersionId, projectId, UUID.randomUUID(), null, UUID.randomUUID(), 1, false));
         ObjectNode output = objectMapper.createObjectNode();
-        output.put("rate_card_id", "RC-SYNTH-2026H2-v2");
-        ArrayNode estimates = output.putArray("estimates");
-        ObjectNode est = estimates.addObject();
-        est.putArray("item_ids").add(requestItemId.toString());
-        ArrayNode lines = est.putArray("lines");
-        ObjectNode l1 = lines.addObject();
-        l1.put("task", "v2 단가 적용 작업");
-        l1.put("role", "BE");
-        l1.put("md", 1.0);
-
-        EstimateLine savedLine = EstimateLine.create(
-                requestItemId, roleRateBeId, jobRoleBeId, "v2 단가 적용 작업",
-                BigDecimal.valueOf(1.0), BigDecimal.valueOf(500000), BigDecimal.valueOf(700000),
-                null, "DRAFT", actorMemberId, fixedNow
-        );
-        given(estimateLineRepository.saveAll(anyCollection())).willReturn(List.of(savedLine));
-
-        List<EstimateLineResponse> result = estimateService.syncEstimateLinesFromAgent3(reviewVersionId, output, actorMemberId);
-        assertThat(result).hasSize(1);
-        verify(projectFacade).findRateCardByVersionNo(projectId, 2);
+        output.put("rate_card_id", "RC-SYNTH-2026H2-v1");
+        output.putArray("estimates").addObject();
+        assertThatThrownBy(() -> estimateService.syncEstimateLinesFromAgent3(reviewVersionId, output, actorMemberId))
+                .isInstanceOf(BusinessException.class);
+        verify(projectFacade, never()).findRateCardByVersionNo(any(), any());
+        verify(estimateLineRepository, never()).deleteByRequestItemIdInAndEstimateStatus(any(), any());
     }
+
+    private ObjectNode snapshotInput(List<UUID> ids, double md) {
+        given(changeRequestFacade.getReviewContext(reviewVersionId)).willReturn(
+                new ReviewContext(reviewVersionId, projectId, UUID.randomUUID(), null, UUID.randomUUID(), 1, false));
+        var items = ids.stream().map(id -> new ReviewItemsResponse.Item(id, UUID.randomUUID(), "항목", "function",
+                null, null, null, "CUSTOMER")).toList();
+        given(changeRequestFacade.getReviewItems(reviewVersionId)).willReturn(new ReviewItemsResponse(
+                reviewVersionId, UUID.randomUUID(), projectId, UUID.randomUUID(), List.of(), items));
+        given(projectFacade.getJobRolesByProject(projectId)).willReturn(testJobRoles);
+        given(projectFacade.findRateCardById(projectId, testRateCard.rateCardVersionId())).willReturn(Optional.of(testRateCard));
+        ObjectNode output = objectMapper.createObjectNode();
+        output.putObject("source").put("rate_card_id", testRateCard.rateCardVersionId().toString());
+        ObjectNode est = output.putArray("estimates").addObject();
+        est.put("status", "draft");
+        est.put("rate_card_id", testRateCard.rateCardVersionId().toString());
+        ObjectNode line = est.putArray("lines").addObject();
+        line.put("task", "작업"); line.put("role", "BE"); line.put("md", md);
+        line.put("assumption", "조건"); line.put("shared_work_key", "shared-auth");
+        for (UUID id : ids) line.withArray("item_ids").add(id.toString());
+        est.putObject("totals").put("price", (long)(600000 * md)).put("cost", (long)(400000 * md));
+        return output;
+    }
+
+    private EstimateLine snapshotLine(double md) {
+        return EstimateLine.create(requestItemId, roleRateBeId, jobRoleBeId, "작업", BigDecimal.valueOf(md),
+                BigDecimal.valueOf(400000), BigDecimal.valueOf(600000), "조건", "shared-auth", "DRAFT", actorMemberId, fixedNow);
+    }
+
+    @Test
+    void fullSharedItemIdsAreStoredAndReturnedStructurally() {
+        UUID second = UUID.randomUUID();
+        ObjectNode output = snapshotInput(List.of(requestItemId, second), 2);
+        given(estimateLineRepository.saveAll(anyCollection())).willAnswer(i -> i.getArgument(0));
+        var lines = estimateService.syncEstimateLinesFromAgent3(reviewVersionId, output, actorMemberId);
+        assertThat(lines.get(0).itemIds()).containsExactlyInAnyOrder(requestItemId, second);
+        assertThat(lines.get(0).assumptions()).isEqualTo("조건");
+        assertThat(lines.get(0).sharedWorkKey()).isEqualTo("shared-auth");
+    }
+
+    @Test
+    void stalePmEditedMdCannotBeReviewed() {
+        ObjectNode output = snapshotInput(List.of(requestItemId), 2);
+        given(estimateLineRepository.findByRequestItemIdIn(anyCollection())).willReturn(List.of(snapshotLine(3)));
+        assertThatThrownBy(() -> estimateService.assertMatchesAgent3(reviewVersionId, output, actorMemberId))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("갱신");
+    }
+
+    @Test
+    void sameTotalButChangedAssumptionCannotBeReviewed() {
+        ObjectNode output = snapshotInput(List.of(requestItemId), 2);
+        EstimateLine actual = snapshotLine(2);
+        actual.update(null, null, null, null, null, null, "추가 조건", "PM 수정");
+        given(estimateLineRepository.findByRequestItemIdIn(anyCollection())).willReturn(List.of(actual));
+        assertThatThrownBy(() -> estimateService.assertMatchesAgent3(reviewVersionId, output, actorMemberId))
+                .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void regeneratedExactPmSnapshotPreservesManualRows() {
+        ObjectNode output = snapshotInput(List.of(requestItemId), 3);
+        EstimateLine actual = snapshotLine(3);
+        actual.update(null, null, null, null, null, null, "조건", "PM 수정");
+        given(estimateLineRepository.findByRequestItemIdInAndEstimateStatus(anyCollection(), any())).willReturn(List.of(actual));
+        given(estimateLineRepository.findByRequestItemIdIn(anyCollection())).willReturn(List.of(actual));
+        estimateService.assertMatchesAgent3(reviewVersionId, output, actorMemberId);
+        var rows = estimateService.syncEstimateLinesFromAgent3(reviewVersionId, output, actorMemberId);
+        assertThat(rows.get(0).estimateEditReason()).isEqualTo("PM 수정");
+        verify(estimateLineRepository, never()).deleteByRequestItemIdInAndEstimateStatus(any(), any());
+    }
+    private UUID approvalSetup(String hash, long proposedAmount) {
+        snapshotInput(List.of(requestItemId), 2);
+        given(estimateLineRepository.findByRequestItemIdIn(anyCollection())).willReturn(List.of(snapshotLine(2)));
+        given(agreementFacadeProvider.getObject()).willReturn(agreementFacade);
+        UUID id = UUID.randomUUID();
+        given(agreementFacade.getProposalForApproval(id, actorMemberId)).willReturn(new com.weave.agreement.dto.AgreementDtos.ProposalResponse(
+                id, reviewVersionId, 1, "고객 문안", BigDecimal.valueOf(proposedAmount), "KRW", hash, null, null, fixedNow, actorMemberId));
+        return id;
+    }
+
+    @Test
+    void reapprovalRejectsAnOutdatedDisplayedHash() {
+        UUID id = approvalSetup("b".repeat(64), 1200000);
+        assertThatThrownBy(() -> estimateService.approveProposal(id,
+                new ApprovalRequest("a".repeat(64), "검토"), actorMemberId)).isInstanceOf(BusinessException.class);
+        verify(internalApprovalRepository, never()).save(any());
+    }
+
+    @Test
+    void reapprovalRequiresApprovalPermission() {
+        UUID id = approvalSetup("b".repeat(64), 1200000);
+        org.mockito.Mockito.doThrow(new BusinessException(com.weave.global.exception.GlobalErrorCode.FORBIDDEN))
+                .when(commonFacade).assertCanApprove(actorMemberId, projectId);
+        assertThatThrownBy(() -> estimateService.approveProposal(id,
+                new ApprovalRequest("b".repeat(64), "검토"), actorMemberId)).isInstanceOf(BusinessException.class);
+        verify(internalApprovalRepository, never()).save(any());
+    }
+
+    @Test
+    void changingTheEAmountRequiresNewEstimationRatherThanTextReapproval() {
+        UUID id = approvalSetup("b".repeat(64), 9900000);
+        assertThatThrownBy(() -> estimateService.approveProposal(id,
+                new ApprovalRequest("b".repeat(64), "가격 변경"), actorMemberId)).isInstanceOf(BusinessException.class);
+        verify(internalApprovalRepository, never()).save(any());
+    }
+
+    @Test
+    void aDifferentRoleRateCannotSilentlyOverrideTheFixedRateCard() {
+        UUID id = UUID.randomUUID();
+        given(estimateLineRepository.findById(id)).willReturn(Optional.of(snapshotLine(2)));
+        given(changeRequestFacade.getRequestItemContext(requestItemId)).willReturn(new RequestItemContext(
+                requestItemId, UUID.randomUUID(), projectId, reviewVersionId, UUID.randomUUID(), null, UUID.randomUUID(), null));
+        assertThatThrownBy(() -> estimateService.updateEstimateLine(id,
+                new EstimateLineUpdateRequest("작업", jobRoleBeId, UUID.randomUUID(), BigDecimal.valueOf(2), "조건", "수정"), actorMemberId))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(e -> assertThat(((BusinessException)e).getErrorCode()).isEqualTo(EstimateErrorCode.ROLE_RATE_NOT_FOUND));
+    }
+
 }

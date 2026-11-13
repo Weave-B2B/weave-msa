@@ -42,6 +42,11 @@ public class AgreementFacade {
         return agreementServiceProvider.getObject().getProposal(proposalId, actorId);
     }
 
+    @Transactional
+    public ProposalResponse getProposalForApproval(UUID id, UUID actorId) {
+        return agreementServiceProvider.getObject().getForApproval(id, actorId);
+    }
+
     /** F: 실행·청구 판단에 필요한 확정 합의 항목을 조회한다. */
     public AgreementItemView getAgreementItem(UUID agreementItemId) {
         AgreementItem item = agreementItemRepository.findById(agreementItemId)

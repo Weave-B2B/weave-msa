@@ -140,4 +140,23 @@ class EstimateControllerTest {
 
         verify(service).getInternalApproval(proposalVersionId, memberId);
     }
+    @Test
+    void postApprovalRejectsMalformedHash() throws Exception {
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(
+                        "/api/v1/estimates/proposals/" + UUID.randomUUID() + "/approval")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"expectedContentHash\":\"bad\",\"reason\":\"재승인\"}"))
+                .andExpect(status().isBadRequest());
+        org.mockito.Mockito.verify(service, org.mockito.Mockito.never()).approveProposal(any(), any(), any());
+    }
+
+    @Test
+    void postApprovalUsesTheAuthenticatedMember() throws Exception {
+        UUID proposal = UUID.randomUUID();
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(
+                        "/api/v1/estimates/proposals/" + proposal + "/approval")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"expectedContentHash\":\"" + "a".repeat(64) + "\",\"reason\":\"재검토\"}"))
+                .andExpect(status().isOk());
+        verify(service).approveProposal(eq(proposal), any(), eq(memberId));
+    }
+
 }

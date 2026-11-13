@@ -55,7 +55,10 @@ import static org.mockito.BDDMockito.given;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
-@Import({EstimateService.class, EstimateFacade.class, EstimatePersistenceIntegrationTest.Config.class})
+@Import({EstimateService.class, EstimateFacade.class,
+        com.weave.run.service.RunStateService.class, com.weave.run.service.RunCoordinationService.class,
+        com.weave.run.service.EstimateChangedListener.class,
+        EstimatePersistenceIntegrationTest.Config.class})
 class EstimatePersistenceIntegrationTest {
 
     @TestConfiguration
@@ -67,7 +70,10 @@ class EstimatePersistenceIntegrationTest {
 
         @Bean
         ObjectMapper objectMapper() {
-            return new ObjectMapper();
+            return new ObjectMapper().findAndRegisterModules();
+        }
+        @Bean com.weave.run.config.InternalRunProperties runProperties() {
+            return new com.weave.run.config.InternalRunProperties("test", 1048576);
         }
     }
 
@@ -112,6 +118,7 @@ class EstimatePersistenceIntegrationTest {
         ReviewContext review = new ReviewContext(reviewVersionId, projectId, UUID.randomUUID(), null, UUID.randomUUID(), 1, false);
         given(changeRequestFacade.getReviewContext(reviewVersionId)).willReturn(review);
         given(projectFacade.findCurrentRateCard(projectId)).willReturn(Optional.of(rateCard));
+        given(projectFacade.findRateCardByRoleRateId(roleRateBeId)).willReturn(Optional.of(rateCard));
         given(projectFacade.getJobRolesByProject(projectId)).willReturn(List.of(
                 new JobRoleResponse(jobRoleBeId, JobRoleCode.BE, "백엔드 개발자")
         ));
@@ -195,4 +202,229 @@ class EstimatePersistenceIntegrationTest {
                 .satisfies(e -> assertThat(((BusinessException) e).getErrorCode())
                         .isEqualTo(EstimateErrorCode.APPROVAL_CONTENT_MISMATCH));
     }
+    @Autowired private javax.sql.DataSource dataSource;
+    @Autowired private jakarta.persistence.EntityManager entityManager;
+
+    @Test
+    void sharedLinksSurviveAnActualDatabaseReload() {
+        UUID second = UUID.randomUUID();
+        EstimateLine line = EstimateLine.create(requestItemId, roleRateBeId, jobRoleBeId, "공유", BigDecimal.ONE,
+                BigDecimal.TEN, BigDecimal.TEN, "조건", "s".repeat(120), "DRAFT", actorId, OffsetDateTime.now());
+        line.linkItems(List.of(requestItemId, second));
+        UUID id = estimateLineRepository.saveAndFlush(line).getEstimateLineId();
+        entityManager.clear();
+        EstimateLine loaded = estimateLineRepository.findById(id).orElseThrow();
+        assertThat(loaded.getLinkedItemIds()).containsExactlyInAnyOrder(requestItemId, second);
+        assertThat(loaded.getSharedWorkKey()).hasSize(120);
+    }
+
+    private String migration(String name) throws Exception {
+        try (var stream = getClass().getResourceAsStream("/db/manual/" + name)) {
+            return new String(java.util.Objects.requireNonNull(stream).readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+    }
+
+    @Test
+    void freshAndExistingSqlSchemasUseTheEntityColumnNamesAndPreserveRows() throws Exception {
+        for (boolean legacy : List.of(false, true)) {
+            try (var connection = dataSource.getConnection()) {
+                connection.setAutoCommit(false);
+                try (var statement = connection.createStatement()) {
+                    String schema = "d_verify_" + UUID.randomUUID().toString().replace("-", "");
+                    statement.execute("CREATE SCHEMA " + schema);
+                    statement.execute("SET LOCAL search_path TO " + schema);
+                    String ddl = migration("V20261112__d_estimate_tables.sql");
+                    if (legacy) ddl = ddl.replace("proposal_version_id      UUID        NOT NULL,", "proposal_version_id      UUID        NOT NULL UNIQUE,")
+                            .replace("requester_member_id", "approval_requester_id")
+                            .replace("company_member_id", "approval_decided_by")
+                            .replace("    linked_item_ids        JSONB NOT NULL DEFAULT '[]'::jsonb,", "");
+                    statement.execute(ddl);
+                    statement.execute("INSERT INTO estimate_line (estimate_line_id,request_item_id,job_role_id,task,estimated_md,"
+                            + "internal_rate_snapshot,selling_rate_snapshot,estimate_status,created_at) VALUES ('"
+                            + UUID.randomUUID() + "','" + requestItemId + "','" + jobRoleBeId
+                            + "','preserved',1,10,20,'DRAFT',now())");
+                    String upgrade = migration("V20261112__d_estimate_snapshot_upgrade.sql");
+                    statement.execute(upgrade);
+                    statement.execute(upgrade); // retry must be safe
+                    try (var rs = statement.executeQuery("SELECT linked_item_ids->>0 FROM estimate_line WHERE task='preserved'")) {
+                        assertThat(rs.next()).isTrue();
+                        assertThat(rs.getString(1)).isEqualTo(requestItemId.toString());
+                    }
+                    try (var rs = statement.executeQuery("SELECT company_member_id, requester_member_id FROM internal_approval")) {
+                        assertThat(rs.next()).isFalse();
+                    }
+                    UUID proposalId = UUID.randomUUID();
+                    String insert = "INSERT INTO internal_approval (internal_approval_id, proposal_version_id, company_member_id,"
+                            + "requester_member_id, internal_approval_status, requested_at) VALUES ('%s','" + proposalId
+                            + "','" + actorId + "','" + actorId + "','APPROVED',now())";
+                    statement.execute(insert.formatted(UUID.randomUUID()));
+                    var point = connection.setSavepoint();
+                    try {
+                        statement.execute(insert.formatted(UUID.randomUUID()));
+                        org.junit.jupiter.api.Assertions.fail("two active approvals must be rejected");
+                    } catch (java.sql.SQLException expected) {
+                        assertThat(expected.getSQLState()).isEqualTo("23505");
+                        connection.rollback(point);
+                    }
+                    statement.execute("UPDATE internal_approval SET internal_approval_status='SUPERSEDED'");
+                    statement.execute(insert.formatted(UUID.randomUUID()));
+                    try (var rs = statement.executeQuery("SELECT count(*) FROM internal_approval")) {
+                        rs.next(); assertThat(rs.getInt(1)).isEqualTo(2);
+                    }
+                } finally {
+                    connection.rollback(); // only the isolated test schema is touched
+                }
+            }
+        }
+    }
+
+    @Autowired private com.weave.run.service.RunStateService runState;
+    @Autowired private com.weave.run.service.RunCoordinationService coordination;
+    private UUID testRunId;
+    private UUID testChangeRequestId;
+
+    private void commitAgent(com.weave.run.entity.AgentType type, String resultId, ObjectNode payload) {
+        var view = coordination.getCoordinatedRun(actorId, testRunId);
+        var lease = coordination.acquireExecution(actorId, testRunId,
+                new com.weave.run.dto.RunCoordinationDtos.AcquireExecutionRequest(type, view.state().stateRevision(),
+                        "acquire-" + resultId, 600, false));
+        List<String> upstream = type.prerequisites().stream().map(t -> view.state().agents().get(t.wire()).currentResultId()).toList();
+        coordination.commitExecution(actorId, testRunId,
+                new com.weave.run.dto.RunCoordinationDtos.FencedCommitRequest(type, lease.stateRevision(),
+                        "commit-" + resultId, resultId, lease.executionToken(), com.weave.run.entity.ResultExecutionStatus.COMPLETED,
+                        upstream, payload, com.weave.run.entity.RunStatus.RUNNING));
+    }
+
+    private ObjectNode prepareRealRunAndEdit() { return prepareRealRunAndEdit(false); }
+
+    private ObjectNode prepareRealRunAndEdit(boolean reviewFirst) {
+        testChangeRequestId = UUID.randomUUID();
+        given(changeRequestFacade.getReviewContext(reviewVersionId)).willReturn(new ReviewContext(
+                reviewVersionId, projectId, UUID.randomUUID(), null, testChangeRequestId, 1, false));
+        given(changeRequestFacade.getCurrentReviewItems(testChangeRequestId)).willReturn(
+                new com.weave.changerequest.dto.CurrentReviewItems(testChangeRequestId, projectId, reviewVersionId, List.of(requestItemId)));
+        given(changeRequestFacade.getReviewItems(reviewVersionId)).willReturn(new ReviewItemsResponse(
+                reviewVersionId, testChangeRequestId, projectId, UUID.randomUUID(), List.of(),
+                List.of(new ReviewItemsResponse.Item(requestItemId, UUID.randomUUID(), "작업", "function", null, null, null, "CUSTOMER"))));
+        given(changeRequestFacade.getRequestItemContext(requestItemId)).willReturn(new RequestItemContext(
+                requestItemId, testChangeRequestId, projectId, reviewVersionId, UUID.randomUUID(), null, UUID.randomUUID(), null));
+        given(projectFacade.findRateCardById(projectId, rateCard.rateCardVersionId())).willReturn(Optional.of(rateCard));
+        testRunId = runState.create(actorId, new com.weave.run.dto.RunDtos.CreateRunRequest(projectId, testChangeRequestId)).runId();
+        commitAgent(com.weave.run.entity.AgentType.AGENT1, "a1", mapper.createObjectNode());
+        commitAgent(com.weave.run.entity.AgentType.AGENT2, "a2", mapper.createObjectNode());
+        ObjectNode output = mapper.createObjectNode();
+        output.put("contract_version", "agent3-run/1"); output.put("status", "IMPACT_DRAFT_READY");
+        output.putObject("source").put("rate_card_id", rateCard.rateCardVersionId().toString())
+                .put("a1_result_id", "a1").put("a2_result_id", "a2").put("rate_hash", "fixed");
+        ObjectNode estimate = output.putArray("estimates").addObject();
+        estimate.put("status", "draft"); estimate.put("rate_card_id", rateCard.rateCardVersionId().toString());
+        estimate.putArray("item_ids").add(requestItemId.toString());
+        ObjectNode line = estimate.putArray("lines").addObject();
+        line.put("task", "작업"); line.put("role", "BE"); line.put("md", 2.0); line.put("assumption", "조건");
+        line.putArray("item_ids").add(requestItemId.toString());
+        estimate.putObject("totals").put("price", 1200000).put("cost", 800000);
+        if (reviewFirst) output.putObject("documents").putObject("agreement").put("body", "이전 검토 문서 2MD");
+        commitAgent(com.weave.run.entity.AgentType.AGENT3, "impact", output);
+        if (reviewFirst) {
+            long revision = coordination.getCoordinatedRun(actorId, testRunId).state().stateRevision();
+            coordination.requestFinalReview(actorId, testRunId, new com.weave.run.dto.RunCoordinationDtos.RequestFinalReviewRequest(
+                    revision, "initial-review", bundle(output, "impact")));
+        }
+        UUID id = estimateLineRepository.findByRequestItemId(requestItemId).get(0).getEstimateLineId();
+        estimateService.updateEstimateLine(id, new EstimateLineUpdateRequest("작업", jobRoleBeId, roleRateBeId,
+                BigDecimal.valueOf(3), "조건", "PM 수정"), actorId);
+        return output;
+    }
+
+    private com.weave.run.dto.RunCoordinationDtos.ReviewBundleView bundle(ObjectNode output, String result) {
+        return new com.weave.run.dto.RunCoordinationDtos.ReviewBundleView(
+                java.util.Map.of("agent1", "a1", "agent2", "a2", "agent3", result),
+                coordination.payloadFingerprint(output.path("documents")));
+    }
+
+    @Test
+    void pmPatchAutomaticallyRevisesRunAndInvalidatesOldDocuments() throws Exception {
+        prepareRealRunAndEdit(true);
+        var view = coordination.getCoordinatedRun(actorId, testRunId);
+        assertThat(view.state().status()).isEqualTo(com.weave.run.entity.RunStatus.RUNNING);
+        String editedId = view.state().agents().get("agent3").currentResultId();
+        assertThat(editedId).startsWith("agent3-pm-");
+        var edited = runResultRepository.findByRunIdAndResultId(testRunId, editedId).orElseThrow();
+        var raw = mapper.readTree(edited.getResultPayload());
+        assertThat(raw.path("estimates").path(0).path("lines").path(0).path("md").decimalValue()).isEqualByComparingTo("3");
+        assertThat(raw.path("source").path("pm_edit_id").asText()).isEqualTo(editedId);
+        assertThat(raw.path("documents").isEmpty()).isTrue();
+        assertThat(view.reviewBundle()).isNull();
+        assertThat(edited.getEditedBy()).isEqualTo(actorId);
+        UUID lineId = estimateLineRepository.findByRequestItemId(requestItemId).get(0).getEstimateLineId();
+        estimateService.updateEstimateLine(lineId, new EstimateLineUpdateRequest("작업", jobRoleBeId, roleRateBeId,
+                BigDecimal.valueOf(3), "조건", "PM 수정"), actorId);
+        var replay = coordination.getCoordinatedRun(actorId, testRunId);
+        assertThat(replay.state().stateRevision()).isEqualTo(view.state().stateRevision());
+        assertThat(replay.state().agents().get("agent3").currentResultId()).isEqualTo(editedId);
+    }
+
+    @Test
+    void regeneratedExactPmSnapshotReachesFinalApprovalWithoutChangingTheReviewedText() throws Exception {
+        prepareRealRunAndEdit();
+        String editedId = coordination.getCoordinatedRun(actorId, testRunId).state().agents().get("agent3").currentResultId();
+        ObjectNode updated = (ObjectNode) mapper.readTree(runResultRepository.findByRunIdAndResultId(testRunId, editedId)
+                .orElseThrow().getResultPayload());
+        UUID id = estimateLineRepository.findByRequestItemId(requestItemId).get(0).getEstimateLineId();
+        ((ObjectNode) updated.path("estimates").path(0).path("lines").path(0)).put("md", 3.0);
+        ((ObjectNode) updated.path("estimates").path(0).path("totals")).put("price", 1800000).put("cost", 1200000);
+        String body = "최신 견적: 3 MD, 1,800,000원. 고객 협의 전 초안";
+        updated.putObject("documents").putObject("agreement").put("body", body);
+        commitAgent(com.weave.run.entity.AgentType.AGENT3, "regenerated", updated);
+        var reviewBundle = bundle(updated, "regenerated");
+        long revision = coordination.getCoordinatedRun(actorId, testRunId).state().stateRevision();
+        coordination.requestFinalReview(actorId, testRunId,
+                new com.weave.run.dto.RunCoordinationDtos.RequestFinalReviewRequest(revision, "review", reviewBundle));
+        UUID proposalId = UUID.randomUUID();
+        given(agreementFacade.createProposalVersion(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(actorId)))
+                .willAnswer(i -> {
+                    com.weave.agreement.dto.AgreementDtos.ProposalCreateRequest req = i.getArgument(0);
+                    assertThat(req.proposalText()).isEqualTo(body);
+                    assertThat(req.proposedAmount()).isEqualByComparingTo("1800000");
+                    return new com.weave.agreement.dto.AgreementDtos.ProposalResponse(proposalId, reviewVersionId, 1,
+                            req.proposalText(), req.proposedAmount(), "KRW", "a".repeat(64), null, null, OffsetDateTime.now(), actorId);
+                });
+        revision = coordination.getCoordinatedRun(actorId, testRunId).state().stateRevision();
+        var receipt = coordination.finalReviewDecision(actorId, testRunId,
+                new com.weave.run.dto.RunCoordinationDtos.FinalReviewDecisionRequest(revision, "approve", reviewBundle, null, "approve"));
+        assertThat(receipt.status()).isEqualTo(com.weave.run.entity.RunStatus.COMPLETED);
+        entityManager.flush(); entityManager.clear();
+        var line = estimateLineRepository.findById(id).orElseThrow();
+        assertThat(line.getEstimateStatus()).isEqualTo("CONFIRMED");
+        assertThat(line.getEstimateEditReason()).isEqualTo("PM 수정");
+        assertThat(internalApprovalRepository.findByProposalVersionId(proposalId)).isPresent();
+    }
+
+    @Autowired private com.weave.run.repository.RunResultRepository runResultRepository;
+
+    @Test
+    void reapprovalKeepsOldApprovalHistoryAndOnlyOneActiveApproval() {
+        UUID proposalId = UUID.randomUUID();
+        EstimateLine line = EstimateLine.create(requestItemId, roleRateBeId, jobRoleBeId, "작업", BigDecimal.ONE,
+                BigDecimal.valueOf(400000), BigDecimal.valueOf(600000), "조건", "DRAFT", actorId, OffsetDateTime.now());
+        estimateLineRepository.saveAndFlush(line);
+        given(changeRequestFacade.getReviewItems(reviewVersionId)).willReturn(new ReviewItemsResponse(
+                reviewVersionId, UUID.randomUUID(), projectId, UUID.randomUUID(), List.of(),
+                List.of(new ReviewItemsResponse.Item(requestItemId, UUID.randomUUID(), "작업", "function", null, null, null, "CUSTOMER"))));
+        var old = estimateFacade.createInternalApproval(proposalId, actorId, actorId, "최초 승인", "a".repeat(64));
+        given(agreementFacade.getProposalForApproval(proposalId, actorId)).willReturn(new com.weave.agreement.dto.AgreementDtos.ProposalResponse(
+                proposalId, reviewVersionId, 1, "새 문안", BigDecimal.valueOf(600000), "KRW", "b".repeat(64), null, null, OffsetDateTime.now(), actorId));
+        estimateFacade.invalidateProposalApproval(proposalId);
+        var approved = estimateService.approveProposal(proposalId,
+                new com.weave.estimate.dto.EstimateDtos.ApprovalRequest("b".repeat(64), "문안 재승인"), actorId);
+        entityManager.flush(); entityManager.clear();
+        assertThat(internalApprovalRepository.findById(old.internalApprovalId()).orElseThrow().getInternalApprovalStatus()).isEqualTo("SUPERSEDED");
+        assertThat(internalApprovalRepository.findByProposalVersionIdIn(List.of(proposalId))).hasSize(2);
+        assertThat(internalApprovalRepository.findByProposalVersionId(proposalId).orElseThrow().getInternalApprovalId()).isEqualTo(approved.internalApprovalId());
+        assertThat(estimateService.approveProposal(proposalId,
+                new com.weave.estimate.dto.EstimateDtos.ApprovalRequest("b".repeat(64), "응답 재시도"), actorId).internalApprovalId())
+                .isEqualTo(approved.internalApprovalId());
+        assertThat(internalApprovalRepository.findByProposalVersionIdIn(List.of(proposalId))).hasSize(2);
+    }
+
 }

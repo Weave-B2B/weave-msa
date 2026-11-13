@@ -317,4 +317,23 @@ class AgreementServiceTest {
         }
         return proposal;
     }
+    @Test
+    void 협의안_문안을_수정하면_기존_내부승인을_무효화한다() {
+        ProposalVersion proposal = proposal();
+        when(proposals.findWithLockByProposalVersionId(proposalId)).thenReturn(Optional.of(proposal));
+        var changed = service.updateDraft(proposalId,
+                new ProposalUpdateRequest("새 고객 문안", proposal.getProposedAmount(), proposal.getProposalCurrency()), actorId);
+        verify(estimates).invalidateProposalApproval(proposalId);
+        assertEquals("새 고객 문안", changed.proposalText());
+    }
+
+    @Test
+    void 전달된_협의안은_재승인용으로_잠글_수_없다() {
+        ProposalVersion proposal = proposal();
+        proposal.freeze(OffsetDateTime.now());
+        when(proposals.findWithLockByProposalVersionId(proposalId)).thenReturn(Optional.of(proposal));
+        BusinessException error = assertThrows(BusinessException.class, () -> service.getForApproval(proposalId, actorId));
+        assertEquals(AgreementErrorCode.PROPOSAL_ALREADY_DELIVERED, error.getErrorCode());
+    }
+
 }
