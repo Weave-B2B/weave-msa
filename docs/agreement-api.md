@@ -27,7 +27,9 @@ E 업무 오류는 합의된 정책에 따라 HTTP 400으로 통일하고 응답
 - `CommercialDecision`: `PAID`, `FREE`, `REJECTED`. 고객 승인으로 확정되는 합의에는 `REJECTED`를 허용하지 않는다.
 - `ChargeType`: `PAID`, `FREE`. 무상 합의 총액은 0이어야 하고 유상 합의에는 0보다 큰 유상 항목이 필요하다.
 
-전달 시 내부 승인 ID가 협의안 버전과 일치하고 상태가 `APPROVED`인지 검사한다. 최종 합의의 금액·통화가
+전달 시 내부 승인 ID가 협의안 버전과 일치하고 상태가 `APPROVED`이며 현재 문안 해시와 승인 해시가 같은지 검사한다.
+E-05 수정은 기존 승인을 SUPERSEDED로 바꾼다. 전달 전 문안 재승인은 D의 `POST /api/v1/estimates/proposals/{proposalVersionId}/approval`을 사용한다.
+요청은 E-04에서 읽은 `expectedContentHash`와 `reason`이며, 금액이 D 산정과 다르면 재승인을 거절한다. 최종 합의의 금액·통화가
 승인된 협의안과 달라지면 E 업무 오류 400과 전용 오류 코드로 거절하여 D의 재산정·재승인을 요구한다. 합의 총액은 `BigDecimal`로만 계산하며
 항목 합계와 정확히 일치해야 한다.
 
@@ -43,7 +45,7 @@ G의 공통 감사 Facade에 기록한다.
 
 - E-01은 `ai_analysis` 작업을 등록한다. 실제 모델 실행과 완료 결과를 협의안 초안으로 반영하는 연동은 AI 파트의
   결과 계약이 제공된 후 연결한다.
-- D의 산정 금액·공수 조회, 승인 콘텐츠 해시, 재산정·재승인 요청은 D 공개 Facade가 제공된 후 연결한다.
+- D 산정 조회·승인 해시·문안 재승인은 [D API와 Run 연동](estimate-run-integration.md)을 따른다. PM 수정 후 총괄 재생성은 기존 Run execute 경로를 사용한다.
 - C의 `approved_change_ref`는 AI 결과 수신·저장 연동이 완료되면 E의
   `AgreementFacade.validateApprovedChangeReference`로 검증한다.
 
