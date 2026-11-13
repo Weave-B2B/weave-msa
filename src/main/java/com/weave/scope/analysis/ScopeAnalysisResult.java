@@ -47,7 +47,22 @@ public record ScopeAnalysisResult(
             // direct / indirect / not_mentioned
             String matchType,
             // AI 인용 검증 결과. 모르면 null
-            Boolean verified
+            Boolean verified,
+            // 안정적인 위치. AI 색인 청크면 "chunk:<document_chunk_id>"
+            String locator
     ) {
+        static final String CHUNK_PREFIX = "chunk:";
+
+        /** locator가 "chunk:<uuid>"면 그 청크 ID */
+        public java.util.Optional<UUID> chunkId() {
+            if (locator == null || !locator.startsWith(CHUNK_PREFIX)) {
+                return java.util.Optional.empty();
+            }
+            try {
+                return java.util.Optional.of(UUID.fromString(locator.substring(CHUNK_PREFIX.length())));
+            } catch (IllegalArgumentException e) {
+                return java.util.Optional.empty();
+            }
+        }
     }
 }

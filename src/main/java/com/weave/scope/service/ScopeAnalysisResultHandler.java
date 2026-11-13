@@ -43,7 +43,7 @@ import java.util.UUID;
  * 맞으면 AI 근거를 item_evidence(출처 AI, 분석 ID)에 저장한다. 이전 분석의 근거는 지우지 않는다.
  *
  * AI 팀 확인 전이라 지금 기준(스키마 0.3.0)으로 정한 것:
- * - 근거 → 청크: doc_version(문서 버전 ID)·section_id(조항)·page로 A findChunk. 못 찾거나 검토 버전의 기준선 밖이면 그 근거만 저장하지 않는다 (결과 JSON에는 남음)
+ * - 근거 → 청크: locator(chunk:<청크 ID>)가 있으면 그 청크, 없으면 doc_version(문서 버전 ID)·section_id(조항)·page로 A findChunk. 못 찾거나 검토 버전의 기준선 밖이면 그 근거만 저장하지 않는다 (결과 JSON에는 남음)
  * - 같은 항목에 같은 청크 근거가 여러 개면 첫 번째만 저장
  * - conflict_type은 비움 (AI 출력에 대응 필드 없음)
  * - location_verified는 C가 직접 확인 (인용문이 청크 본문에 있는지, 공백 무시. C-07과 같은 기준)
@@ -187,8 +187,13 @@ public class ScopeAnalysisResultHandler implements AiResultHandler {
         }
     }
 
-    // doc_version = BE 문서 버전 ID(UUID 문자열). 아니면 찾지 못한 것으로 본다
+    // locator가 "chunk:<uuid>"(AI 색인 청크)면 그 청크를 바로 쓴다. 기준선 소속·인용문은 saveEvidences가 확인한다.
+    // 아니면 doc_version = BE 문서 버전 ID(UUID 문자열)와 조항·페이지로 찾는다. 둘 다 아니면 찾지 못한 것으로 본다
     private Optional<UUID> findChunk(ScopeAnalysisResult.Evidence evidence) {
+        Optional<UUID> direct = evidence.chunkId();
+        if (direct.isPresent()) {
+            return direct;
+        }
         UUID documentVersionId;
         try {
             documentVersionId = UUID.fromString(evidence.docVersion());
