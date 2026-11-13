@@ -30,6 +30,7 @@ public class DocumentProcessingService {
     private final DocumentService documentService;
     private final DocumentIngestRequester ingestRequester;
     private final ProjectAccessChecker accessChecker;
+    private final IngestManifestImporter manifestImporter;
 
     /** A-20 색인 상태 조회 (프로젝트 멤버) */
     public ProcessingStatusResponse getStatus(UUID projectId, UUID documentId, UUID documentVersionId,
@@ -52,7 +53,7 @@ public class DocumentProcessingService {
     }
 
     /**
-     * 색인 결과 반영 (A-MQ-02). requestId가 최신 요청과 다르면 상태를 바꾸지 않고 현재 상태를 돌려준다.
+     * 색인 결과 반영 (A-MQ-02). READY에 manifest가 있으면 청크를 document_chunk에 저장한다. requestId가 최신 요청과 다르면 상태를 바꾸지 않고 현재 상태를 돌려준다.
      * requestId를 비우면 최신 요청으로 본다.
      */
     @Transactional
@@ -71,7 +72,13 @@ public class DocumentProcessingService {
             return ProcessingStatusResponse.from(version);
         }
         switch (result.status()) {
-            case READY -> version.markProcessingReady(result.extractionVersion(), result.sectionCount());
+            case READY -> {
+                // 청크를 먼저 저장한다. manifest를 못 읽으면 예외로 트랜잭션이 롤백되어 상태도 그대로 남는다 (AI가 재전송)
+                if (result.manifest() != null) {
+                    manifestImporter.importChunks(version, result.requestId(), result.manifest());
+                }
+                version.markProcessingReady(result.extractionVersion(), result.sectionCount());
+            }
             case FAILED -> version.markProcessingFailed(result.failedStage(), result.errorCode(), result.errorMessage(),
                     result.retryable(), result.extractionVersion());
         }
