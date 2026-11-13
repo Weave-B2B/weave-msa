@@ -66,7 +66,8 @@ public class ScopeAnalysisResultReader {
                     text(e.path("quote")),
                     text(e.path("role")),
                     text(e.path("match_type")),
-                    e.path("verified").isBoolean() ? e.path("verified").asBoolean() : null
+                    e.path("verified").isBoolean() ? e.path("verified").asBoolean() : null,
+                    text(e.path("locator"))
             ));
         }
         return new ScopeAnalysisResult.Assessment(

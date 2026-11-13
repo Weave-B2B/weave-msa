@@ -103,6 +103,29 @@ class ScopeAnalysisResultHandlerTest {
     }
 
     @Test
+    @DisplayName("locator가 chunk:<청크 ID>면 조항·페이지 대신 그 청크로 저장한다 (기준선 밖·없는 청크는 저장 안 함)")
+    void savesEvidenceByChunkLocator() {
+        ObjectNode output = output();
+        ObjectNode a = assessment(output, ITEM_A, "out_of_scope");
+        // 조항·페이지가 틀려도 locator의 청크를 쓴다
+        evidence(a, "WRONG", 99, "간편결제는 제외한다.").put("locator", "chunk:" + CHUNK_1);
+        evidence(a, "WRONG", 99, "없는 청크").put("locator", "chunk:" + UUID.randomUUID());
+        // 형식이 틀린 locator는 기존 방식(문서 버전·조항·페이지)으로 찾는다 — 여기선 못 찾아 저장 안 함
+        evidence(a, "X-98", 98, "형식이 틀린 locator").put("locator", "chunk:not-a-uuid");
+        ObjectNode b = assessment(output, ITEM_B, "unclear");
+        b.putArray("missing_info").add("download_scope");
+        givenChunk("F-07", 3, CHUNK_1, "결제 수단은 신용카드만. 간편결제는 제외한다.", Set.of(BASELINE_ID));
+
+        handler.onCompleted(ANALYSIS_ID, REVIEW_VERSION_ID, output);
+
+        List<ItemEvidence> saved = savedEvidences();
+        assertThat(saved).extracting(ItemEvidence::getDocumentChunkId).containsExactly(CHUNK_1);
+        assertThat(saved).extracting(ItemEvidence::getLocationVerified).containsExactly(true);
+        verify(projectFacade, never()).findChunk(DOC_VERSION_ID, "WRONG", 99);
+        verify(projectFacade).findChunk(DOC_VERSION_ID, "X-98", 98);
+    }
+
+    @Test
     @DisplayName("근거마다 청크를 찾아 AI 근거로 저장한다 (출처 AI, 분석 ID, 인용 위치 확인, 작성자 없음)")
     void savesEvidences() {
         ObjectNode output = output();
