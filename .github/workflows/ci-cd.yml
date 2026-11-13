@@ -1,6 +1,7 @@
 # 백엔드 CI/CD
 #   CI : [시크릿 스캔] + [빌드·테스트] 동시 실행 → 둘 다 통과하면 → [Docker 이미지 빌드]
 #   CD : dev/main에 머지된 경우에만 이미지를 ECR에 푸시 (태그: dev-<SHA>, main-<SHA>)
+#   문서(docs/**, *.md)만 바뀐 경우: 시크릿 스캔만 실행하고 빌드·테스트와 이미지는 건너뜀
 name: Backend CI/CD
 
 on:
@@ -19,6 +20,35 @@ permissions:
   contents: read
 
 jobs:
+  # ── 변경 경로 확인 ──────────────────────────────────────────────────────────
+  # 문서 외 파일이 하나라도 바뀌었으면 code=true. 수동 실행은 항상 true
+  changes:
+    name: 변경 경로 확인
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read    # PR 변경 파일 목록 조회
+    outputs:
+      code: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.code == 'true' }}
+    steps:
+      - name: 코드 받기
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/checkout@v4
+
+      - name: 문서 외 변경 여부 확인
+        id: filter
+        if: github.event_name != 'workflow_dispatch'
+        uses: dorny/paths-filter@v3
+        with:
+          # 아래 조건을 모두 만족하는 파일(= 문서가 아닌 파일)이 있으면 code=true
+          predicate-quantifier: every
+          filters: |
+            code:
+              - '**'
+              - '!docs/**'
+              - '!**/*.md'
+
   # ── CI 1) 시크릿 스캔 (빌드·테스트와 동시 실행) ─────────────────────────────
   # 비밀번호·API 키·토큰이 커밋에 들어갔는지 전체 기록 검사
   secret-scan:
@@ -46,8 +76,11 @@ jobs:
           gitleaks git --redact --verbose .
 
   # ── CI 2) Gradle 빌드 + 테스트 (시크릿 스캔과 동시 실행) ────────────────────
+  # 문서만 바뀌면 건너뜀 → 이를 needs로 둔 이미지 작업도 자동으로 건너뜀
   build-and-test:
     name: 빌드·테스트
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
