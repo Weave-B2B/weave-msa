@@ -464,8 +464,58 @@ class RunCoordinationWithEstimateTest {
         assertThat(propCaptor.getValue().proposedAmount()).isEqualByComparingTo("7800000");
         // 협의안 문안에 최신 DB 견적 내역과 총액이 반영되었는지 검증
         assertThat(propCaptor.getValue().proposalText()).contains("협의안 본문");
-        assertThat(propCaptor.getValue().proposalText()).contains("### [최종 반영 견적 내역]");
-        assertThat(propCaptor.getValue().proposalText()).contains("- 총 제안 금액: 7,800,000원");
-        assertThat(propCaptor.getValue().proposalText()).contains("13.0 MD / 7,800,000원");
+        assertThat(propCaptor.getValue().proposalText()).isEqualTo("협의안 본문");
+        verify(estimateFacade, org.mockito.Mockito.atLeastOnce()).assertMatchesAgent3(eq(reviewVersionId), eq(a3Payload), eq(actorId));
     }
+    private void commitFullSnapshot(boolean changed, boolean empty) {
+        AnalysisRun run = AnalysisRun.create(projectId, changeRequestId, actorId, now);
+        advanceAgent(run, AgentType.AGENT1, "res-a1");
+        advanceAgent(run, AgentType.AGENT2, "res-a2");
+        advanceAgent(run, AgentType.AGENT3, "impact-original");
+        ObjectNode old = mapper.createObjectNode();
+        old.put("contract_version", "agent3-run/1");
+        old.putObject("source").put("rate_card_id", UUID.randomUUID().toString()).put("rate_hash", "same-rate");
+        ObjectNode est = old.putArray("estimates").addObject();
+        est.put("status", "draft");
+        ObjectNode line = est.putArray("lines").addObject();
+        line.put("task", "작업"); line.put("role", "BE"); line.put("md", 2.0);
+        line.putArray("item_ids").add(UUID.randomUUID().toString());
+        ObjectNode next = old.deepCopy();
+        next.putObject("documents").putObject("agreement").put("body", "새 문서");
+        if (changed) ((ObjectNode) next.path("estimates").path(0).path("lines").path(0)).put("md", 3.0);
+        if (empty) next.putArray("estimates");
+        run.startAgent(AgentType.AGENT3, now);
+        UUID id = run.getRunId();
+        given(runs.findForUpdate(id)).willReturn(Optional.of(run));
+        given(operations.findByRunIdAndOperationId(any(), any())).willReturn(Optional.empty());
+        given(results.findByRunIdAndResultId(id, "impact-original")).willReturn(Optional.of(
+                RunResult.of(id, AgentType.AGENT3, "impact-original", 1, ResultExecutionStatus.COMPLETED,
+                        List.of("res-a1", "res-a2"), old.toString(), now)));
+        var lease = mapper.valueToTree(Map.of("agent3", Map.of("token", "lease", "expires_at", now.plusHours(1),
+                "upstream_result_ids", List.of("res-a1", "res-a2"))));
+        given(coordinations.findByRunId(id)).willReturn(Optional.of(RunCoordination.of(id, "{}", lease.toString(), null, now)));
+        given(changeRequestFacade.getCurrentReviewItems(changeRequestId)).willReturn(
+                new CurrentReviewItems(changeRequestId, projectId, reviewVersionId, List.of()));
+        coordinationService.commitExecution(actorId, id, new FencedCommitRequest(AgentType.AGENT3,
+                run.getStateRevision(), "doc-commit", "new-doc-result", "lease", ResultExecutionStatus.COMPLETED,
+                List.of("res-a1", "res-a2"), next, RunStatus.RUNNING));
+        if (changed || empty) verify(estimateFacade).syncEstimateLines(reviewVersionId, next, actorId);
+        else verify(estimateFacade, org.mockito.Mockito.never()).syncEstimateLines(any(), any(), any());
+    }
+
+    @Test
+    void actualSupervisorDocumentsKeepFullUnchangedEstimatesWithoutResync() {
+        commitFullSnapshot(false, false);
+    }
+
+    @Test
+    void changedImpactStillSynchronizes() {
+        commitFullSnapshot(true, false);
+    }
+
+    @Test
+    void removedEstimatesClearTheOldDraftProjection() {
+        commitFullSnapshot(false, true);
+    }
+
 }
