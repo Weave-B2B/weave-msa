@@ -4,6 +4,10 @@ import jakarta.persistence.*;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.UUID;
+import java.util.List;
+import java.util.ArrayList;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -49,8 +53,19 @@ public class EstimateLine {
     @Column(name = "assumptions", columnDefinition = "text")
     private String assumptions;
 
-    @Column(name = "shared_work_key", length = 100)
+    @Column(name = "shared_work_key", length = 120)
     private String sharedWorkKey;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "linked_item_ids", columnDefinition = "jsonb", nullable = false)
+    private List<UUID> linkedItemIds = new ArrayList<>();
+
+    public void linkItems(List<UUID> ids) {
+        if (ids == null || ids.isEmpty() || !ids.contains(requestItemId)) {
+            throw new IllegalArgumentException("산정 라인의 주 항목을 포함한 연결 항목이 필요합니다.");
+        }
+        this.linkedItemIds = new ArrayList<>(new java.util.TreeSet<>(ids));
+    }
 
     @Column(name = "estimate_status", nullable = false, length = 30)
     private String estimateStatus;
@@ -105,6 +120,7 @@ public class EstimateLine {
     ) {
         EstimateLine line = new EstimateLine();
         line.requestItemId = requestItemId;
+        line.linkedItemIds = new ArrayList<>(List.of(requestItemId));
         line.roleRateId = roleRateId;
         line.jobRoleId = jobRoleId;
         line.task = task;

@@ -11,11 +11,12 @@ CREATE TABLE IF NOT EXISTS estimate_line (
     internal_rate_snapshot NUMERIC(18, 2) NOT NULL,
     selling_rate_snapshot  NUMERIC(18, 2) NOT NULL,
     assumptions            TEXT,
-    shared_work_key        VARCHAR(100),
+    shared_work_key        VARCHAR(120),
+    linked_item_ids        JSONB NOT NULL DEFAULT '[]'::jsonb,
     estimate_status        VARCHAR(30)    NOT NULL,
     estimate_edit_reason   TEXT,
     created_at             TIMESTAMPTZ    NOT NULL,
-    created_by             UUID           NOT NULL,
+    created_by             UUID,
     confirmed_at           TIMESTAMPTZ,
     confirmed_by           UUID
 );
@@ -25,14 +26,17 @@ CREATE INDEX IF NOT EXISTS idx_estimate_line_status ON estimate_line (estimate_s
 
 CREATE TABLE IF NOT EXISTS internal_approval (
     internal_approval_id     UUID PRIMARY KEY,
-    proposal_version_id      UUID        NOT NULL UNIQUE,
-    approval_requester_id    UUID        NOT NULL,
-    approval_decided_by      UUID        NOT NULL,
+    proposal_version_id      UUID        NOT NULL,
+    requester_member_id    UUID        NOT NULL,
+    company_member_id      UUID        NOT NULL,
     internal_approval_status VARCHAR(30) NOT NULL,
     approval_reason          TEXT,
-    approved_content_hash    VARCHAR(64) NOT NULL,
+    approved_content_hash    CHAR(64),
     requested_at             TIMESTAMPTZ NOT NULL,
-    approval_decided_at      TIMESTAMPTZ NOT NULL
+    approval_decided_at      TIMESTAMPTZ
 );
 
 CREATE INDEX IF NOT EXISTS idx_internal_approval_proposal ON internal_approval (proposal_version_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_internal_approval_active ON internal_approval(proposal_version_id)
+ WHERE internal_approval_status = 'APPROVED';

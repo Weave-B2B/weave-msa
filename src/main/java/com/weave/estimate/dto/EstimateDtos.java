@@ -32,8 +32,22 @@ public final class EstimateDtos {
             OffsetDateTime createdAt,
             UUID createdBy,
             OffsetDateTime confirmedAt,
-            UUID confirmedBy
+            UUID confirmedBy,
+            List<UUID> itemIds
     ) {
+        public EstimateLineResponse(
+                UUID estimateLineId, UUID requestItemId, UUID jobRoleId, String jobRoleCode,
+                String task, BigDecimal estimatedMd, BigDecimal internalRateSnapshot,
+                BigDecimal sellingRateSnapshot, BigDecimal internalAmount, BigDecimal sellingAmount,
+                String assumptions, String sharedWorkKey, String estimateStatus, String estimateEditReason,
+                OffsetDateTime createdAt, UUID createdBy, OffsetDateTime confirmedAt, UUID confirmedBy
+        ) {
+            this(estimateLineId, requestItemId, jobRoleId, jobRoleCode, task, estimatedMd,
+                    internalRateSnapshot, sellingRateSnapshot, internalAmount, sellingAmount, assumptions,
+                    sharedWorkKey, estimateStatus, estimateEditReason, createdAt, createdBy, confirmedAt,
+                    confirmedBy, List.of(requestItemId));
+        }
+
         public EstimateLineResponse(
                 UUID estimateLineId,
                 UUID requestItemId,
@@ -120,6 +134,12 @@ public final class EstimateDtos {
                     null, null, null, null, null, null, null, null);
         }
     }
+
+    /** Approve exactly the currently displayed, undelivered E draft. */
+    public record ApprovalRequest(
+            @NotBlank @jakarta.validation.constraints.Pattern(regexp = "[a-f0-9]{64}") String expectedContentHash,
+            @NotBlank String reason
+    ) {}
 
     /** 내부 결재 승인 응답 */
     public record InternalApprovalResponse(
