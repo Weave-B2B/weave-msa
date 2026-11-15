@@ -2,12 +2,12 @@ package com.weave.common.ai.controller;
 
 import com.weave.changerequest.dto.ReviewDetailResponse;
 import com.weave.common.ai.service.Agent1DecompositionService;
+import com.weave.global.auth.CurrentMember;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -29,10 +29,10 @@ public class Agent1Controller {
             @PathVariable("projectId") UUID projectId,
             @PathVariable("changeRequestId") UUID changeRequestId,
             @PathVariable("reviewVersionId") UUID reviewVersionId,
-            @RequestAttribute(value = "authenticatedCompanyMemberId", required = false) UUID actorMemberId
+            CurrentMember member
     ) {
         ReviewDetailResponse response = agent1DecompositionService.decomposeAndSave(
-                projectId, changeRequestId, reviewVersionId, actorMemberId
+                projectId, changeRequestId, reviewVersionId, member.companyMemberId()
         );
         return ResponseEntity.ok(response);
     }
