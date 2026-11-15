@@ -105,8 +105,9 @@ class Agent1DecompositionServiceTest {
         when(agent1Client.itemize(any(Agent1Request.class))).thenReturn(agentResponse);
 
         ReviewDetailResponse expectedDetail = new ReviewDetailResponse(
-                changeRequestId, reviewVersionId, 1, 0, 0, UUID.randomUUID(),
-                "DRAFT", null, null, null, List.of(), List.of()
+                reviewVersionId, changeRequestId, projectId, null, 1,
+                "DRAFT", null, null, actorMemberId,
+                List.of(), List.of(), 1L, List.of(), 0L, List.of()
         );
         when(requestItemService.save(eq(projectId), eq(changeRequestId), eq(reviewVersionId), eq(actorMemberId), any()))
                 .thenReturn(expectedDetail);

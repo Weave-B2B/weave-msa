@@ -7,6 +7,7 @@ import com.weave.global.exception.GlobalErrorCode;
 import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -25,20 +26,29 @@ public class Agent1Client {
     private final RestClient restClient;
     private final String baseUrl;
 
+    @Autowired
     public Agent1Client(
             @Value("${app.ai.base-url:http://localhost:8000}") String baseUrl,
             @Value("${app.ai.timeout-seconds:30}") int timeoutSeconds,
             RestClient.Builder builder
     ) {
+        this(baseUrl, builder
+                .baseUrl(baseUrl)
+                .requestFactory(timeoutFactory(timeoutSeconds))
+                .build());
+    }
+
+    /** 테스트용: 미리 구성된 RestClient(MockRestServiceServer 연결 등)를 주입한다. */
+    Agent1Client(String baseUrl, RestClient restClient) {
         this.baseUrl = baseUrl;
+        this.restClient = restClient;
+    }
+
+    private static SimpleClientHttpRequestFactory timeoutFactory(int timeoutSeconds) {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofSeconds(5));
         factory.setReadTimeout(Duration.ofSeconds(timeoutSeconds));
-
-        this.restClient = builder
-                .baseUrl(baseUrl)
-                .requestFactory(factory)
-                .build();
+        return factory;
     }
 
     public Agent1Response itemize(Agent1Request request) {

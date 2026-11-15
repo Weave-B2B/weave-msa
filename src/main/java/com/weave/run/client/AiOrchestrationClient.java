@@ -10,6 +10,7 @@ import java.time.Duration;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -29,20 +30,29 @@ public class AiOrchestrationClient {
     private final RestClient restClient;
     private final String baseUrl;
 
+    @Autowired
     public AiOrchestrationClient(
             @Value("${app.ai.base-url:http://localhost:8000}") String baseUrl,
             @Value("${app.ai.timeout-seconds:60}") int timeoutSeconds,
             RestClient.Builder builder
     ) {
+        this(baseUrl, builder
+                .baseUrl(baseUrl)
+                .requestFactory(timeoutFactory(timeoutSeconds))
+                .build());
+    }
+
+    /** 테스트용: 미리 구성된 RestClient(MockRestServiceServer 연결 등)를 주입한다. */
+    AiOrchestrationClient(String baseUrl, RestClient restClient) {
         this.baseUrl = baseUrl;
+        this.restClient = restClient;
+    }
+
+    private static SimpleClientHttpRequestFactory timeoutFactory(int timeoutSeconds) {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofSeconds(5));
         factory.setReadTimeout(Duration.ofSeconds(timeoutSeconds));
-
-        this.restClient = builder
-                .baseUrl(baseUrl)
-                .requestFactory(factory)
-                .build();
+        return factory;
     }
 
     /** Run 생성 (POST /api/v2/runs) */

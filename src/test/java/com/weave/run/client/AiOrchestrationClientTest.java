@@ -31,7 +31,7 @@ class AiOrchestrationClientTest {
     void setUp() {
         RestClient.Builder builder = RestClient.builder();
         mockServer = MockRestServiceServer.bindTo(builder).build();
-        client = new AiOrchestrationClient("http://localhost:8000", 10, builder);
+        client = new AiOrchestrationClient("http://localhost:8000", builder.baseUrl("http://localhost:8000").build());
     }
 
     @Test
