@@ -37,7 +37,8 @@ public record ReviewDetailResponse(
             OffsetDateTime retiredAt,
             UUID retiredBy,
             String retirementReason,
-            List<UUID> predecessorItemIds
+            List<UUID> predecessorItemIds,
+            String changeKind
     ) {
     }
 

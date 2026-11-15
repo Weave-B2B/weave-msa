@@ -96,7 +96,7 @@ class Agent1DecompositionServiceTest {
 
         Agent1Response.ItemDto item1 = new Agent1Response.ItemDto(
                 "item-1", "function", "change_request", "상품 리뷰 기능 추가",
-                List.of(new Agent1Response.SpanDto(0, 10, "상품 리뷰 기능")), null, false
+                List.of(new Agent1Response.SpanDto(0, 10, "상품 리뷰 기능")), null, false, "feature_add"
         );
         Agent1Response agentResponse = new Agent1Response(
                 null, "READY_FOR_REVIEW", List.of(item1), List.of(),
@@ -124,6 +124,7 @@ class Agent1DecompositionServiceTest {
         SaveRequestItemsRequest captured = saveCaptor.getValue();
         assertThat(captured.items()).hasSize(1);
         assertThat(captured.items().get(0).content()).isEqualTo("상품 리뷰 기능 추가");
+        assertThat(captured.items().get(0).changeKind()).isEqualTo("feature_add");
         assertThat(captured.items().get(0).itemType()).isEqualTo("function");
         assertThat(captured.items().get(0).sourceStart()).isEqualTo(0);
         assertThat(captured.items().get(0).sourceEnd()).isEqualTo(10);

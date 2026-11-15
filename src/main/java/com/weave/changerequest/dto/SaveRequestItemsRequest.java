@@ -17,7 +17,9 @@ public record SaveRequestItemsRequest(
             UUID requestSourceId,
             @Min(0) Integer sourceStart,
             @Min(0) Integer sourceEnd,
-            List<@NotNull UUID> predecessorItemIds
+            List<@NotNull UUID> predecessorItemIds,
+            // function 항목 하위 분류(feature_add·feature_change·ui_content·non_functional). 그 외 유형은 null
+            @Pattern(regexp = "feature_add|feature_change|ui_content|non_functional") String changeKind
     ) {
     }
 }

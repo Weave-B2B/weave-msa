@@ -150,7 +150,8 @@ public class Agent1DecompositionService {
                         latestSource.getRequestSourceId(),
                         start,
                         end,
-                        List.of()
+                        List.of(),
+                        "function".equals(itemType) ? item.changeKind() : null
                 ));
             }
         }

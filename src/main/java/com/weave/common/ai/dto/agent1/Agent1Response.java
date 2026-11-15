@@ -31,7 +31,8 @@ public record Agent1Response(
             String text,
             List<SpanDto> spans,
             @JsonProperty("conditional_followup") String conditionalFollowup,
-            Boolean inferred
+            Boolean inferred,
+            @JsonProperty("change_kind") String changeKind
     ) {}
 
     @JsonIgnoreProperties(ignoreUnknown = true)
