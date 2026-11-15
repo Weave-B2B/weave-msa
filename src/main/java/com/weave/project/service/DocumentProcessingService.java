@@ -15,6 +15,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.weave.project.entity.enums.ProcessingStatus;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -37,6 +39,31 @@ public class DocumentProcessingService {
                                               CurrentMember member) {
         Project project = accessChecker.getProjectAsMember(projectId, member);
         return ProcessingStatusResponse.from(documentService.getVersionInProject(project, documentId, documentVersionId));
+    }
+
+    /**
+     * DEV-02 처리 중(PENDING)인 문서 버전의 색인 요청을 같은 요청 ID로 다시 보낸다 (local 전용).
+     * AI 서버 연결 전에 등록되어 요청이 전달되지 않은 문서를 살리는 용도. 보낸 문서 버전 ID 목록을 돌려준다
+     */
+    @Transactional
+    public List<UUID> resendPendingIngests() {
+        List<DocumentVersion> pending = documentVersionRepository.findAllByExtractionStatus(ProcessingStatus.PENDING);
+        pending.forEach(ingestRequester::request);
+        return pending.stream().map(DocumentVersion::getDocumentVersionId).toList();
+    }
+
+    /**
+     * DEV-03 실패(FAILED)한 문서 버전을 재시도 가능 여부와 관계없이 새 요청 ID로 다시 색인 요청한다 (local 전용).
+     * 서버 환경 문제(도구 미설치 등)로 실패한 문서를 환경을 고친 뒤 살리는 용도
+     */
+    @Transactional
+    public List<UUID> retryFailedIngests() {
+        List<DocumentVersion> failed = documentVersionRepository.findAllByExtractionStatus(ProcessingStatus.FAILED);
+        failed.forEach(version -> {
+            version.requestProcessing();
+            ingestRequester.request(version);
+        });
+        return failed.stream().map(DocumentVersion::getDocumentVersionId).toList();
     }
 
     /** A-21 색인 재시도 (이 프로젝트의 PM) — FAILED이면서 retryable=true일 때만 */
