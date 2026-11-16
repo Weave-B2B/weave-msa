@@ -32,6 +32,10 @@ public class AppUser {
     @Column(name = "email", length = 320)
     private String email;
 
+    /** 이메일/비밀번호 계정에서만 사용한다. 평문 비밀번호는 저장하지 않는다. */
+    @Column(name = "password_hash", length = 100)
+    private String passwordHash;
+
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
 
@@ -42,6 +46,21 @@ public class AppUser {
         user.email = email;
         user.createdAt = OffsetDateTime.now(ZoneOffset.UTC);
         return user;
+    }
+
+    public static AppUser newPasswordUser(String userName, String email, String passwordHash) {
+        AppUser user = new AppUser();
+        user.authSubject = "password:" + UUID.randomUUID();
+        user.userName = userName;
+        user.email = email;
+        user.passwordHash = passwordHash;
+        user.createdAt = OffsetDateTime.now(ZoneOffset.UTC);
+        return user;
+    }
+
+    public boolean hasPasswordCredential() {
+        return passwordHash != null && !passwordHash.isBlank() && authSubject != null
+                && authSubject.startsWith("password:");
     }
 
     public void updateGoogleProfile(String userName, String email) {
