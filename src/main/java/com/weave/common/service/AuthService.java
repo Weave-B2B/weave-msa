@@ -11,6 +11,7 @@ import com.weave.common.repository.ProjectMemberRepository;
 import com.weave.common.security.GoogleIdTokenVerifierService;
 import com.weave.common.security.VerifiedGoogleIdentity;
 import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -18,7 +19,9 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
+import java.nio.charset.StandardCharsets;
 
 /** G-04: Google ID Token 검증, Weave 사용자 확인, 서비스 access token 발급. */
 @Service
@@ -29,18 +32,21 @@ public class AuthService {
     private final AppUserRepository appUserRepository;
     private final CompanyMemberRepository companyMemberRepository;
     private final ProjectMemberRepository projectMemberRepository;
+    private final PasswordEncoder passwordEncoder;
 
     public AuthService(
             GoogleIdTokenVerifierService googleVerifier,
             AuthSessionService authSessionService,
             AppUserRepository appUserRepository,
             CompanyMemberRepository companyMemberRepository,
-            ProjectMemberRepository projectMemberRepository) {
+            ProjectMemberRepository projectMemberRepository,
+            PasswordEncoder passwordEncoder) {
         this.googleVerifier = googleVerifier;
         this.authSessionService = authSessionService;
         this.appUserRepository = appUserRepository;
         this.companyMemberRepository = companyMemberRepository;
         this.projectMemberRepository = projectMemberRepository;
+        this.passwordEncoder = passwordEncoder;
     }
 
     @Transactional
@@ -77,6 +83,35 @@ public class AuthService {
             companyMemberRepository.saveAll(unlinkedInvitations);
         }
 
+        return startSession(user);
+    }
+
+    /** MVP 이메일 가입: 가입 직후 바로 로그인한다. 메일 검증은 별도 기능으로 추가한다. */
+    @Transactional
+    public LoginResult registerWithPassword(String name, String email, String password) {
+        String normalizedEmail = normalizeEmail(email);
+        validatePassword(password);
+        if (!appUserRepository.findAllByEmailIgnoreCase(normalizedEmail).isEmpty()) {
+            throw new BusinessException(CommonErrorCode.AUTH_EMAIL_ALREADY_REGISTERED);
+        }
+        AppUser user = appUserRepository.save(AppUser.newPasswordUser(name.trim(), normalizedEmail,
+                passwordEncoder.encode(password)));
+        linkPendingInvitations(user, normalizedEmail);
+        return startSession(user);
+    }
+
+    /** 이메일/비밀번호 로그인. 이메일 존재 여부와 비밀번호 오류를 같은 응답으로 감춘다. */
+    @Transactional
+    public LoginResult loginWithPassword(String email, String password) {
+        String normalizedEmail = normalizeEmail(email);
+        AppUser user = appUserRepository.findByEmailIgnoreCase(normalizedEmail).orElse(null);
+        if (user == null || !user.hasPasswordCredential() || !passwordEncoder.matches(password, user.getPasswordHash())) {
+            throw new BusinessException(CommonErrorCode.AUTH_INVALID_CREDENTIALS);
+        }
+        return startSession(user);
+    }
+
+    private LoginResult startSession(AppUser user) {
         List<CompanyMember> memberships = companyMemberRepository.findAllByUser_UserId(user.getUserId());
         List<UUID> membershipIds = memberships.stream()
                 .map(CompanyMember::getCompanyMemberId)
@@ -122,6 +157,31 @@ public class AuthService {
                 new GoogleLoginResponse.UserInfo(user.getUserId(), user.getUserName(), user.getEmail()),
                 List.copyOf(companyInfos));
         return new LoginResult(response, tokens.refreshToken(), tokens.refreshTokenExpiresInSeconds());
+    }
+
+    private void linkPendingInvitations(AppUser user, String email) {
+        List<CompanyMember> unlinkedInvitations = companyMemberRepository
+                .findAllByUserIsNullAndMemberEmailIgnoreCase(email);
+        for (CompanyMember companyMember : unlinkedInvitations) {
+            companyMember.linkUser(user);
+        }
+        if (!unlinkedInvitations.isEmpty()) {
+            companyMemberRepository.saveAll(unlinkedInvitations);
+        }
+    }
+
+    private String normalizeEmail(String email) {
+        return email.trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private void validatePassword(String password) {
+        if (password.getBytes(StandardCharsets.UTF_8).length > 72
+                || !password.matches(".*[A-Za-z].*")
+                || !password.matches(".*\\d.*")
+                || !password.matches(".*[^A-Za-z0-9].*")) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT,
+                    "비밀번호는 영문·숫자·특수문자를 각각 포함해야 하며 UTF-8 기준 72바이트 이하여야 합니다.");
+        }
     }
 
     public record LoginResult(GoogleLoginResponse response, String refreshToken, long refreshTokenExpiresInSeconds) { }

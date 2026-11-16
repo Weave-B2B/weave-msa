@@ -10,6 +10,8 @@ import com.weave.common.dto.GoogleLoginResponse;
 import com.weave.common.dto.MyProfileResponse;
 import com.weave.common.dto.ProjectMemberCreateRequest;
 import com.weave.common.dto.ProjectMemberResponse;
+import com.weave.common.dto.PasswordLoginRequest;
+import com.weave.common.dto.PasswordRegistrationRequest;
 import com.weave.common.dto.RolePermissionsResponse;
 import com.weave.common.service.AuditHistoryService;
 import com.weave.common.service.AuthService;
@@ -79,6 +81,28 @@ public class CommonController {
     @PostMapping("/auth/google")
     public ResponseEntity<GoogleLoginResponse> loginWithGoogle(@Valid @RequestBody GoogleLoginRequest request) {
         AuthService.LoginResult result = authService.loginWithGoogle(request.idToken());
+        return ResponseEntity.ok()
+                .header(HttpHeaders.SET_COOKIE,
+                        refreshCookie(result.refreshToken(), result.refreshTokenExpiresInSeconds()).toString())
+                .body(result.response());
+    }
+
+    /** G-04 확장: 이메일/비밀번호 가입 후 동일한 Weave 세션을 발급한다. */
+    @PostMapping("/auth/register")
+    public ResponseEntity<GoogleLoginResponse> registerWithPassword(
+            @Valid @RequestBody PasswordRegistrationRequest request) {
+        AuthService.LoginResult result = authService.registerWithPassword(request.name(), request.email(), request.password());
+        return ResponseEntity.status(201)
+                .header(HttpHeaders.SET_COOKIE,
+                        refreshCookie(result.refreshToken(), result.refreshTokenExpiresInSeconds()).toString())
+                .body(result.response());
+    }
+
+    /** G-04 확장: 이메일/비밀번호를 검증하고 동일한 Weave 세션을 발급한다. */
+    @PostMapping("/auth/login")
+    public ResponseEntity<GoogleLoginResponse> loginWithPassword(
+            @Valid @RequestBody PasswordLoginRequest request) {
+        AuthService.LoginResult result = authService.loginWithPassword(request.email(), request.password());
         return ResponseEntity.ok()
                 .header(HttpHeaders.SET_COOKIE,
                         refreshCookie(result.refreshToken(), result.refreshTokenExpiresInSeconds()).toString())

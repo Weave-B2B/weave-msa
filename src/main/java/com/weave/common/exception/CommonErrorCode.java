@@ -17,6 +17,8 @@ public enum CommonErrorCode implements ErrorCode {
     JWT_SIGNING_KEY_NOT_CONFIGURED(HttpStatus.SERVICE_UNAVAILABLE, "COMMON_JWT_SIGNING_KEY_NOT_CONFIGURED", "서비스 인증 토큰 설정이 완료되지 않았습니다.", false),
     JWT_CONFIGURATION_INVALID(HttpStatus.SERVICE_UNAVAILABLE, "COMMON_JWT_CONFIGURATION_INVALID", "서비스 인증 토큰 설정이 올바르지 않습니다.", false),
     AUTH_ACCOUNT_LINK_REQUIRED(HttpStatus.CONFLICT, "COMMON_AUTH_ACCOUNT_LINK_REQUIRED", "동일한 이메일의 기존 계정이 있습니다. 기존 계정과 Google 계정 연결이 필요합니다.", false),
+    AUTH_EMAIL_ALREADY_REGISTERED(HttpStatus.CONFLICT, "COMMON_AUTH_EMAIL_ALREADY_REGISTERED", "이미 가입된 이메일입니다. 로그인하거나 기존 계정을 연결해 주세요.", false),
+    AUTH_INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "COMMON_AUTH_INVALID_CREDENTIALS", "이메일 또는 비밀번호가 올바르지 않습니다.", false),
     AUTH_REFRESH_TOKEN_INVALID(HttpStatus.UNAUTHORIZED, "COMMON_AUTH_REFRESH_TOKEN_INVALID", "토큰이 만료되었거나 유효하지 않습니다. 다시 로그인해 주세요.", false),
     AUTH_USER_NOT_FOUND(HttpStatus.NOT_FOUND, "COMMON_AUTH_USER_NOT_FOUND", "로그인 사용자를 찾을 수 없습니다.", false),
     INVITATION_NOT_FOUND(HttpStatus.NOT_FOUND, "COMMON_INVITATION_NOT_FOUND", "수락할 수 있는 초대를 찾을 수 없습니다.", false),
