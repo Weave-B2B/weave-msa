@@ -40,7 +40,12 @@ class ContractServerLauncherTest {
         Files.deleteIfExists(STOP_FILE);
         when(changeRequestFacade.getCurrentReviewItems(any())).thenAnswer(inv ->
                 new CurrentReviewItems(inv.getArgument(0), PROJECT_ID, UUID.randomUUID(), List.of()));
-        long deadline = System.currentTimeMillis() + 30 * 60 * 1000L;
+        long hours = 24L;
+        String envHours = System.getenv("WEAVE_CONTRACT_SERVER_HOURS");
+        if (envHours != null && !envHours.isBlank()) {
+            try { hours = Long.parseLong(envHours.trim()); } catch (NumberFormatException ignored) {}
+        }
+        long deadline = System.currentTimeMillis() + hours * 60 * 60 * 1000L;
         while (System.currentTimeMillis() < deadline && !Files.exists(STOP_FILE)) {
             Thread.sleep(500);
         }

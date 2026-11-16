@@ -95,6 +95,10 @@ public class AnalysisRunAgent {
         return this.resultCount;
     }
 
+    void completeUnchanged() {
+        this.status = AgentStatus.COMPLETED;
+    }
+
     void markStale() {
         this.stale = true;
     }

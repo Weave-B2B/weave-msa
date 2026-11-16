@@ -35,6 +35,7 @@ public class AiAnalysisService {
     private final Clock clock;
     private final ObjectMapper objectMapper;
     private final List<AiResultHandler> resultHandlers;
+    private final org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     /** Retained for E's current proposal-draft flow. */
     @Transactional
@@ -51,6 +52,9 @@ public class AiAnalysisService {
         String snapshot = write(input);
         AiAnalysis saved = aiAnalysisRepository.save(AiAnalysis.queued(reviewVersionId, analysisType.trim().toUpperCase(), snapshot,
                 sha256(snapshot), requestedBy, OffsetDateTime.now(clock)));
+        // 커밋 후 AI 서버로 보낸다 (AiAnalysisDispatchListener)
+        eventPublisher.publishEvent(new com.weave.common.ai.dispatch.AiAnalysisRequestedEvent(
+                saved.getAiAnalysisId(), saved.getAnalysisType(), input));
         return new AiJobView(saved.getAiAnalysisId(), saved.getAnalysisStatus());
     }
 

@@ -37,6 +37,11 @@ public class AiAnalysisFacade {
         return aiAnalysisService.request(reviewVersionId, requestedBy, "SCOPE", input == null ? null : input.payload());
     }
 
+    /** D 영향 산정(Agent 3). input = Agent3Input JSON */
+    public AiJobView requestImpactAnalysis(UUID reviewVersionId, UUID requestedBy, JsonNode input) {
+        return aiAnalysisService.request(reviewVersionId, requestedBy, "IMPACT", input);
+    }
+
     public AiAnalysisView getAnalysis(UUID aiAnalysisId) { return aiAnalysisService.get(aiAnalysisId); }
 
     public Map<UUID, LatestAnalysisView> getLatestAnalyses(Collection<UUID> reviewVersionIds, String analysisType) {

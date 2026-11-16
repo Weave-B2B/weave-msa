@@ -23,6 +23,8 @@ public interface DocumentVersionRepository extends JpaRepository<DocumentVersion
 
     Page<DocumentVersion> findByDocument(Document document, Pageable pageable);
 
+    List<DocumentVersion> findAllByExtractionStatus(com.weave.project.entity.enums.ProcessingStatus extractionStatus);
+
     /** 프로젝트 안의 문서 버전만 (문서 함께 조회) */
     @Query("select v from DocumentVersion v join fetch v.document d "
             + "where v.documentVersionId in :ids and d.project = :project")

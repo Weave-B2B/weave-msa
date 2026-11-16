@@ -12,6 +12,7 @@ import com.weave.agreement.entity.ChangeAgreement;
 import com.weave.agreement.facade.AgreementFacade;
 import com.weave.agreement.repository.AgreementItemRepository;
 import com.weave.agreement.repository.ChangeAgreementRepository;
+import com.weave.agreement.service.AgreementService;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import java.math.BigDecimal;
@@ -20,12 +21,15 @@ import java.util.Optional;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
 
 class AgreementFacadeTest {
 
     private final ChangeAgreementRepository agreements = mock(ChangeAgreementRepository.class);
     private final AgreementItemRepository items = mock(AgreementItemRepository.class);
-    private final AgreementFacade facade = new AgreementFacade(agreements, items);
+    @SuppressWarnings("unchecked")
+    private final ObjectProvider<AgreementService> agreementServiceProvider = mock(ObjectProvider.class);
+    private final AgreementFacade facade = new AgreementFacade(agreements, items, agreementServiceProvider);
 
     @Test
     void F에_확정_합의_항목을_엔티티가_아닌_뷰로_제공한다() {

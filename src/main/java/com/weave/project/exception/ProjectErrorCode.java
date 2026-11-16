@@ -52,7 +52,9 @@ public enum ProjectErrorCode implements ErrorCode {
     CHUNK_POSITION_INVALID(HttpStatus.BAD_REQUEST, "PROJECT_CHUNK_POSITION_INVALID", "끝 위치는 시작 위치와 같거나 뒤여야 합니다.", false),
 
     // 색인
-    PROCESSING_NOT_RETRYABLE(HttpStatus.BAD_REQUEST, "PROJECT_PROCESSING_NOT_RETRYABLE", "재시도할 수 없는 색인 상태입니다.", false);
+    PROCESSING_NOT_RETRYABLE(HttpStatus.BAD_REQUEST, "PROJECT_PROCESSING_NOT_RETRYABLE", "재시도할 수 없는 색인 상태입니다.", false),
+    INGEST_MANIFEST_INVALID(HttpStatus.BAD_REQUEST, "PROJECT_INGEST_MANIFEST_INVALID", "색인 결과 파일(manifest)이 올바르지 않습니다.", false),
+    INGEST_MANIFEST_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "PROJECT_INGEST_MANIFEST_UNAVAILABLE", "색인 결과 파일(manifest)을 읽지 못했습니다. 잠시 후 다시 보내 주세요.", true);
 
     private final HttpStatus status;
     private final String code;

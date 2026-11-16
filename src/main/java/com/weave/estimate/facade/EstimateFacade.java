@@ -1,9 +1,13 @@
 package com.weave.estimate.facade;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.weave.estimate.dto.EstimateDtos.EstimateLineResponse;
+import com.weave.estimate.dto.EstimateDtos.InternalApprovalResponse;
 import com.weave.estimate.dto.InternalApprovalView;
+import com.weave.estimate.exception.EstimateErrorCode;
 import com.weave.estimate.repository.InternalApprovalRepository;
+import com.weave.estimate.service.EstimateService;
 import com.weave.global.exception.BusinessException;
-import com.weave.global.exception.GlobalErrorCode;
 import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
@@ -20,22 +24,69 @@ import org.springframework.stereotype.Component;
 public class EstimateFacade {
 
     private final InternalApprovalRepository internalApprovalRepository;
+    private final EstimateService estimateService;
 
-    public InternalApprovalView requireApproved(UUID internalApprovalId, UUID proposalVersionId) {
+    public List<EstimateLineResponse> syncEstimateLines(
+            UUID reviewVersionId,
+            JsonNode agent3Output,
+            UUID actorMemberId
+    ) {
+        return estimateService.syncEstimateLinesFromAgent3(reviewVersionId, agent3Output, actorMemberId);
+    }
+
+    public com.weave.estimate.dto.EstimateDtos.EstimateSummaryResponse getEstimateSummary(
+            UUID reviewVersionId,
+            UUID actorMemberId
+    ) {
+        return estimateService.getEstimateSummary(reviewVersionId, actorMemberId);
+    }
+
+    public void assertMatchesAgent3(UUID reviewVersionId, JsonNode output, UUID actorMemberId) {
+        estimateService.assertMatchesAgent3(reviewVersionId, output, actorMemberId);
+    }
+
+    public InternalApprovalResponse createInternalApproval(
+            UUID proposalVersionId,
+            UUID pmMemberId,
+            UUID requesterMemberId,
+            String approvalReason,
+            String approvedContentHash
+    ) {
+        return estimateService.createInternalApproval(
+                proposalVersionId, pmMemberId, requesterMemberId, approvalReason, approvedContentHash);
+    }
+
+    public void confirmEstimateLines(UUID reviewVersionId, UUID actorMemberId) {
+        estimateService.confirmEstimateLines(reviewVersionId, actorMemberId);
+    }
+
+    public void invalidateProposalApproval(UUID proposalId) {
+        estimateService.invalidateProposalApproval(proposalId);
+    }
+
+    public InternalApprovalView requireApproved(UUID internalApprovalId, UUID proposalVersionId, String expectedContentHash) {
         var approval = internalApprovalRepository.findById(internalApprovalId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "내부 승인을 찾을 수 없습니다."));
+                .orElseThrow(() -> new BusinessException(EstimateErrorCode.INTERNAL_APPROVAL_NOT_FOUND));
         if (!approval.getProposalVersionId().equals(proposalVersionId)) {
-            throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "내부 승인과 협의안 버전이 일치하지 않습니다.");
+            throw new BusinessException(EstimateErrorCode.PROPOSAL_NOT_MATCHED);
         }
         if (!"APPROVED".equals(approval.getInternalApprovalStatus())) {
-            throw new BusinessException(GlobalErrorCode.CONFLICT, "내부 승인 완료 후 고객에게 전달할 수 있습니다.");
+            throw new BusinessException(EstimateErrorCode.NOT_APPROVED);
+        }
+        if (expectedContentHash != null && approval.getApprovedContentHash() != null
+                && !approval.getApprovedContentHash().equals(expectedContentHash)) {
+            throw new BusinessException(EstimateErrorCode.APPROVAL_CONTENT_MISMATCH);
         }
         return toView(approval);
     }
 
+    public InternalApprovalView requireApproved(UUID internalApprovalId, UUID proposalVersionId) {
+        return requireApproved(internalApprovalId, proposalVersionId, null);
+    }
+
     public InternalApprovalView get(UUID internalApprovalId) {
         return internalApprovalRepository.findById(internalApprovalId).map(this::toView)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "내부 승인을 찾을 수 없습니다."));
+                .orElseThrow(() -> new BusinessException(EstimateErrorCode.INTERNAL_APPROVAL_NOT_FOUND));
     }
 
     public List<InternalApprovalView> findByProposalVersionIds(Collection<UUID> proposalVersionIds) {

@@ -2,14 +2,21 @@ package com.weave.agreement.service;
 
 import static com.weave.agreement.dto.AgreementDtos.*;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.weave.agreement.client.AiProposalDraftClient;
+import com.weave.agreement.client.AiProposalDraftClient.ProposalDraftAiRequest;
+import com.weave.agreement.client.AiProposalDraftClient.ProposalDraftAiResponse;
 import com.weave.agreement.domain.*;
 import com.weave.agreement.entity.*;
 import com.weave.agreement.exception.AgreementErrorCode;
 import com.weave.agreement.repository.*;
+import com.weave.changerequest.dto.ReviewItemsResponse;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.ai.facade.AiAnalysisFacade;
 import com.weave.common.dto.AuditRecord;
 import com.weave.common.facade.CommonFacade;
+import com.weave.estimate.dto.EstimateDtos.EstimateLineResponse;
 import com.weave.estimate.facade.EstimateFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
@@ -50,12 +57,52 @@ public class AgreementService {
     private final ScopeFacade scopeFacade;
     private final Clock clock;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AiProposalDraftClient aiProposalDraftClient;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ObjectMapper objectMapper = new ObjectMapper();
+
     @Transactional
     public AiDraftResponse requestAiDraft(AiDraftRequest request, UUID actorId) {
         var review = changeRequestFacade.getReviewContext(request.reviewVersionId());
         commonFacade.assertProjectAccess(actorId, review.projectId());
         validateProposalSource(review.reviewVersionId(), review.frozen(), review.latestFrozenVersion());
         var job = aiAnalysisFacade.requestProposalDraft(request.reviewVersionId(), actorId, request.inputHash());
+
+        if (aiProposalDraftClient != null) {
+            try {
+                var reviewItems = changeRequestFacade.getReviewItems(request.reviewVersionId());
+                List<String> itemTitles = reviewItems.items() == null ? List.of()
+                        : reviewItems.items().stream().map(ReviewItemsResponse.Item::content).toList();
+                var summary = estimateFacade.getEstimateSummary(request.reviewVersionId(), actorId);
+                List<String> tasks = summary.lines() == null ? List.of()
+                        : summary.lines().stream().map(EstimateLineResponse::task).toList();
+                long totalPrice = summary.totalPrice() == null ? 0L : summary.totalPrice().longValue();
+
+                ProposalDraftAiResponse aiResp = aiProposalDraftClient.generateDraft(new ProposalDraftAiRequest(
+                        review.changeRequestId().toString(),
+                        review.projectId().toString(),
+                        request.reviewVersionId().toString(),
+                        itemTitles,
+                        tasks,
+                        totalPrice,
+                        summary.currency() == null ? "KRW" : summary.currency(),
+                        "mock-llm-v1"
+                ));
+
+                if (aiResp != null) {
+                    ObjectNode resultNode = objectMapper.createObjectNode();
+                    resultNode.put("subject", aiResp.subject());
+                    resultNode.put("body", aiResp.body());
+                    resultNode.put("model", aiResp.model());
+                    aiAnalysisFacade.complete(job.aiAnalysisId(), resultNode);
+                }
+            } catch (Exception e) {
+                aiAnalysisFacade.fail(job.aiAnalysisId(), "AI_DRAFT_CALL_FAILED", true);
+            }
+        }
+
         recordAudit(review.projectId(), "AI_ANALYSIS", job.aiAnalysisId(), "PROPOSAL_AI_REQUESTED",
                 actorId, Map.of(), Map.of("reviewVersionId", request.reviewVersionId(),
                         "status", job.status()), null, now());
@@ -79,6 +126,18 @@ public class AgreementService {
         return toProposal(saved);
     }
 
+    /** Locks the E draft so a concurrent edit/delivery cannot race D reapproval. */
+    @Transactional
+    public ProposalResponse getForApproval(UUID proposalId, UUID actorId) {
+        ProposalVersion proposal = proposalRepository.findWithLockByProposalVersionId(proposalId)
+                .orElseThrow(() -> new BusinessException(AgreementErrorCode.PROPOSAL_NOT_FOUND));
+        assertProposalAccess(proposal, actorId);
+        if (proposal.getFrozenAt() != null) throw new BusinessException(AgreementErrorCode.PROPOSAL_ALREADY_DELIVERED);
+        var review = changeRequestFacade.getReviewContext(proposal.getReviewVersionId());
+        validateProposalSource(review.reviewVersionId(), review.frozen(), review.latestFrozenVersion());
+        return toProposal(proposal);
+    }
+
     public List<ProposalResponse> listVersions(UUID reviewVersionId, UUID actorId) {
         var review = changeRequestFacade.getReviewContext(reviewVersionId);
         commonFacade.assertProjectAccess(actorId, review.projectId());
@@ -100,6 +159,7 @@ public class AgreementService {
         if (proposal.getFrozenAt() != null)
             throw new BusinessException(AgreementErrorCode.PROPOSAL_ALREADY_DELIVERED);
         Map<String, Object> before = proposalAuditValues(proposal);
+        estimateFacade.invalidateProposalApproval(proposalId);
         proposal.updateDraft(request.proposalText(), money(request.proposedAmount()), request.currency(),
                 hash(request.proposalText(), request.proposedAmount(), request.currency()));
         recordAudit(projectId, "PROPOSAL_VERSION", proposalId, "UPDATED", actorId,
@@ -112,7 +172,7 @@ public class AgreementService {
         ProposalVersion proposal = proposalRepository.findWithLockByProposalVersionId(proposalId)
                 .orElseThrow(() -> new BusinessException(AgreementErrorCode.PROPOSAL_NOT_FOUND));
         UUID projectId = assertProposalAccess(proposal, actorId);
-        estimateFacade.requireApproved(request.internalApprovalId(), proposalId);
+        estimateFacade.requireApproved(request.internalApprovalId(), proposalId, proposal.getProposalContentHash());
         proposal.freeze(now());
         DeliveryRecord saved = deliveryRepository.save(DeliveryRecord.create(request.internalApprovalId(),
                 request.recipient(), request.channel(), request.sentAt(), request.note(), actorId));

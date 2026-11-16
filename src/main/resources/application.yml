@@ -27,10 +27,17 @@ spring:
       write-bigdecimal-as-plain: true
 
 app:
+  ai:
+    base-url: ${AI_SERVER_BASE_URL:http://localhost:8000}
+    timeout-seconds: ${AI_SERVER_TIMEOUT_SECONDS:30}
   internal:
     # AI Server → Backend 내부 API(/internal/**) 서비스 토큰. 비어 있으면 모든 요청 거부
     service-token: ${INTERNAL_SERVICE_TOKEN:}
     max-payload-bytes: 1048576
+  ai-server:
+    # Backend → AI Server 분석 요청 주소 (같은 서비스 토큰 사용). 비우면 요청을 보내지 않고 QUEUED로 남긴다
+    base-url: ${AI_SERVER_BASE_URL:}
+    timeout: ${AI_SERVER_TIMEOUT:5s}
   security:
     google:
       client-id: ${GOOGLE_CLIENT_ID}

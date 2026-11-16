@@ -15,6 +15,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.weave.project.entity.enums.ProcessingStatus;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -30,12 +32,38 @@ public class DocumentProcessingService {
     private final DocumentService documentService;
     private final DocumentIngestRequester ingestRequester;
     private final ProjectAccessChecker accessChecker;
+    private final IngestManifestImporter manifestImporter;
 
     /** A-20 색인 상태 조회 (프로젝트 멤버) */
     public ProcessingStatusResponse getStatus(UUID projectId, UUID documentId, UUID documentVersionId,
                                               CurrentMember member) {
         Project project = accessChecker.getProjectAsMember(projectId, member);
         return ProcessingStatusResponse.from(documentService.getVersionInProject(project, documentId, documentVersionId));
+    }
+
+    /**
+     * DEV-02 처리 중(PENDING)인 문서 버전의 색인 요청을 같은 요청 ID로 다시 보낸다 (local 전용).
+     * AI 서버 연결 전에 등록되어 요청이 전달되지 않은 문서를 살리는 용도. 보낸 문서 버전 ID 목록을 돌려준다
+     */
+    @Transactional
+    public List<UUID> resendPendingIngests() {
+        List<DocumentVersion> pending = documentVersionRepository.findAllByExtractionStatus(ProcessingStatus.PENDING);
+        pending.forEach(ingestRequester::request);
+        return pending.stream().map(DocumentVersion::getDocumentVersionId).toList();
+    }
+
+    /**
+     * DEV-03 실패(FAILED)한 문서 버전을 재시도 가능 여부와 관계없이 새 요청 ID로 다시 색인 요청한다 (local 전용).
+     * 서버 환경 문제(도구 미설치 등)로 실패한 문서를 환경을 고친 뒤 살리는 용도
+     */
+    @Transactional
+    public List<UUID> retryFailedIngests() {
+        List<DocumentVersion> failed = documentVersionRepository.findAllByExtractionStatus(ProcessingStatus.FAILED);
+        failed.forEach(version -> {
+            version.requestProcessing();
+            ingestRequester.request(version);
+        });
+        return failed.stream().map(DocumentVersion::getDocumentVersionId).toList();
     }
 
     /** A-21 색인 재시도 (이 프로젝트의 PM) — FAILED이면서 retryable=true일 때만 */
@@ -52,7 +80,7 @@ public class DocumentProcessingService {
     }
 
     /**
-     * 색인 결과 반영 (A-MQ-02). requestId가 최신 요청과 다르면 상태를 바꾸지 않고 현재 상태를 돌려준다.
+     * 색인 결과 반영 (A-MQ-02). READY에 manifest가 있으면 청크를 document_chunk에 저장한다. requestId가 최신 요청과 다르면 상태를 바꾸지 않고 현재 상태를 돌려준다.
      * requestId를 비우면 최신 요청으로 본다.
      */
     @Transactional
@@ -71,7 +99,13 @@ public class DocumentProcessingService {
             return ProcessingStatusResponse.from(version);
         }
         switch (result.status()) {
-            case READY -> version.markProcessingReady(result.extractionVersion(), result.sectionCount());
+            case READY -> {
+                // 청크를 먼저 저장한다. manifest를 못 읽으면 예외로 트랜잭션이 롤백되어 상태도 그대로 남는다 (AI가 재전송)
+                if (result.manifest() != null) {
+                    manifestImporter.importChunks(version, result.requestId(), result.manifest());
+                }
+                version.markProcessingReady(result.extractionVersion(), result.sectionCount());
+            }
             case FAILED -> version.markProcessingFailed(result.failedStage(), result.errorCode(), result.errorMessage(),
                     result.retryable(), result.extractionVersion());
         }
