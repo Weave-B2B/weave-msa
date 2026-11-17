@@ -103,7 +103,7 @@ public class ReviewQueryService {
                 item.getItemType(), item.getContent(), item.getSourceStart(), item.getSourceEnd(),
                 item.getItemOrigin(), item.getItemEditReason(), item.getCreatedAt(), item.getCreatedBy(),
                 item.getRetiredAt(), item.getRetiredBy(), item.getRetirementReason(),
-                item.getPredecessorItemIds()
+                item.getPredecessorItemIds(), item.getChangeKind()
         );
     }
 

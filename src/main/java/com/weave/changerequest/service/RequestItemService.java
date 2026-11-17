@@ -128,7 +128,7 @@ public class RequestItemService {
             newItems.add(RequestItem.createManual(
                     review, input.requestSourceId() == null ? null : sources.get(input.requestSourceId()),
                     old == null ? UUID.randomUUID() : old.getStableItemKey(),
-                    input.itemType(), input.content(), input.sourceStart(), input.sourceEnd(),
+                    input.itemType(), input.changeKind(), input.content(), input.sourceStart(), input.sourceEnd(),
                     request.reason(), parents, now, actorMemberId
             ));
         }
@@ -174,6 +174,7 @@ public class RequestItemService {
     private boolean unchanged(RequestItem old, SaveRequestItemsRequest.Item input) {
         UUID oldSourceId = old.getRequestSource() == null ? null : old.getRequestSource().getRequestSourceId();
         return Objects.equals(old.getItemType(), input.itemType())
+                && Objects.equals(old.getChangeKind(), input.changeKind())
                 && Objects.equals(old.getContent(), input.content())
                 && Objects.equals(oldSourceId, input.requestSourceId())
                 && Objects.equals(old.getSourceStart(), input.sourceStart())

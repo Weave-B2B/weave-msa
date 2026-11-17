@@ -41,6 +41,9 @@ public class RequestItem {
     @Column(name = "item_type", nullable = false, length = 30)
     private String itemType;
 
+    @Column(name = "change_kind", length = 30)
+    private String changeKind;
+
     @Column(name = "content", nullable = false, columnDefinition = "text")
     private String content;
 
@@ -95,7 +98,7 @@ public class RequestItem {
 
     public static RequestItem createManual(
             ReviewVersion review, RequestSource source, UUID stableItemKey,
-            String type, String content, Integer start, Integer end,
+            String type, String changeKind, String content, Integer start, Integer end,
             String reason, List<UUID> predecessors, OffsetDateTime at, UUID actorId
     ) {
         RequestItem item = new RequestItem();
@@ -103,6 +106,7 @@ public class RequestItem {
         item.requestSource = source;
         item.stableItemKey = stableItemKey;
         item.itemType = type;
+        item.changeKind = changeKind;
         item.content = content;
         item.sourceStart = start;
         item.sourceEnd = end;
@@ -125,6 +129,7 @@ public class RequestItem {
         copy.requestSource = requestSource;
         copy.stableItemKey = stableItemKey;
         copy.itemType = itemType;
+        copy.changeKind = changeKind;
         copy.content = content;
         copy.sourceStart = sourceStart;
         copy.sourceEnd = sourceEnd;

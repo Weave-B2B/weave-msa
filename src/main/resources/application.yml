@@ -42,6 +42,9 @@ spring:
       write-bigdecimal-as-plain: true
 
 app:
+  ai:
+    base-url: ${AI_SERVER_BASE_URL:http://localhost:8000}
+    timeout-seconds: ${AI_SERVER_TIMEOUT_SECONDS:30}
   internal:
     # AI Server → Backend 내부 API(/internal/**) 서비스 토큰. 비어 있으면 모든 요청 거부
     service-token: ${INTERNAL_SERVICE_TOKEN:}
