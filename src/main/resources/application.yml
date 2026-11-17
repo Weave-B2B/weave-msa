@@ -20,13 +20,19 @@ spring:
       hibernate:
         jdbc:
           time_zone: UTC
+  # 이미 적용된 마이그레이션 파일을 고치면 체크섬 검증에서 걸린다 (이미 적용된 V<n> 파일은 수정하지 않는다)
   flyway:
     enabled: true
     locations: classpath:db/migration
-    # 이미 테이블이 있는 DB(개발 RDS)는 baseline만 기록하고 V1(원본 테이블 생성)은 건너뛴다.
-    # 빈 DB는 baseline을 하지 않고 V1부터 전부 실행한다.
+    # 기존 DB(개발 RDS)도 데이터를 그대로 유지한 채 적용한다.
+    # - baseline 대상은 빈 V0__noop.sql(baseline-version: 0)이다.
+    # - 테이블이 있는 DB: baseline-on-migrate가 V0만 기록하고, V1은 건너뛰지 않고 실행된다.
+    #   V1은 "없으면 만들기" DDL이라 이미 있는 객체는 건너뛰고 빠진 객체만 만든다 (기존 데이터 변경 없음).
+    # - 빈 DB: baseline이 필요 없어 V0, V1을 그대로 실행한다 (V0는 아무 것도 하지 않는다).
+    # - 그래서 V1은 재실행해도 안전해야 한다. 제약은 pg_constraint 확인 후 ADD CONSTRAINT 형태로 쓴다.
+    # - 배포 전 V1과 실제 스키마 차이는 docs/migrations/2026-11-17-rds-baseline-audit.sql로 점검한다.
     baseline-on-migrate: true
-    baseline-version: 1
+    baseline-version: 0
     validate-on-migrate: true
   jackson:
     # 응답 시각은 UTC(…Z)로 통일
