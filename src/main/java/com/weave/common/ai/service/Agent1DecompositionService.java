@@ -1,16 +1,11 @@
 package com.weave.common.ai.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.weave.changerequest.dto.ChangeRequestSourceContext;
+import com.weave.changerequest.dto.DraftReviewContext;
 import com.weave.changerequest.dto.ReviewDetailResponse;
 import com.weave.changerequest.dto.SaveRequestItemsRequest;
-import com.weave.changerequest.entity.ChangeRequest;
-import com.weave.changerequest.entity.RequestSource;
-import com.weave.changerequest.entity.ReviewVersion;
-import com.weave.changerequest.exception.ChangeRequestErrorCode;
-import com.weave.changerequest.repository.ChangeRequestRepository;
-import com.weave.changerequest.repository.RequestSourceRepository;
-import com.weave.changerequest.repository.ReviewVersionRepository;
-import com.weave.changerequest.service.RequestItemService;
+import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.ai.client.Agent1Client;
 import com.weave.common.ai.dto.DecompositionInput;
 import com.weave.common.ai.dto.agent1.Agent1Request;
@@ -39,10 +34,7 @@ public class Agent1DecompositionService {
 
     private static final Logger log = LoggerFactory.getLogger(Agent1DecompositionService.class);
 
-    private final ChangeRequestRepository changeRequestRepository;
-    private final RequestSourceRepository requestSourceRepository;
-    private final ReviewVersionRepository reviewVersionRepository;
-    private final RequestItemService requestItemService;
+    private final ChangeRequestFacade changeRequestFacade;
     private final Agent1Client agent1Client;
     private final CommonFacade commonFacade;
     private final AiAnalysisFacade aiAnalysisFacade;
@@ -67,38 +59,27 @@ public class Agent1DecompositionService {
 
         commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.UPDATE);
 
-        ChangeRequest cr = changeRequestRepository.findById(changeRequestId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "변경 요청을 찾을 수 없습니다."));
+        ChangeRequestSourceContext cr = changeRequestFacade.getLatestSourceContext(changeRequestId);
 
-        if (!projectId.equals(cr.getProjectId())) {
+        if (!projectId.equals(cr.projectId())) {
             throw new BusinessException(GlobalErrorCode.FORBIDDEN, "프로젝트에 속하지 않는 변경 요청입니다.");
         }
 
-        ReviewVersion review = reviewVersionRepository.findById(reviewVersionId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "검토 버전을 찾을 수 없습니다."));
+        DraftReviewContext review = changeRequestFacade.requireDraftReview(reviewVersionId);
 
-        if (review.getFrozenAt() != null) {
-            throw new BusinessException(ChangeRequestErrorCode.REVIEW_VERSION_FROZEN);
-        }
-        if (!"DRAFT".equals(review.getReviewStatus())) {
-            throw new BusinessException(GlobalErrorCode.CONFLICT, "초안 검토 버전만 수정할 수 있습니다.");
-        }
-
-        List<RequestSource> sources = requestSourceRepository.findAllByChangeRequestId(changeRequestId);
-        if (sources.isEmpty()) {
+        if (!cr.hasSource()) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "분석할 변경 요청 원문(RequestSource)이 없습니다.");
         }
-        RequestSource latestSource = sources.get(sources.size() - 1);
-        String originalText = latestSource.getRequestOriginalText();
+        String originalText = cr.originalText();
 
         // 1. Agent 1 요청 빌드
         Agent1Request agent1Request = Agent1Request.of(
                 changeRequestId.toString(),
                 projectId.toString(),
-                cr.getChangeRequestTitle(),
-                (int) review.getItemRevision(),
+                cr.changeRequestTitle(),
+                (int) review.itemRevision(),
                 originalText,
-                latestSource.getReceivedAt().toString(),
+                cr.receivedAt().toString(),
                 List.of()
         );
 
@@ -147,7 +128,7 @@ public class Agent1DecompositionService {
                         null,
                         itemType,
                         content,
-                        latestSource.getRequestSourceId(),
+                        cr.requestSourceId(),
                         start,
                         end,
                         List.of(),
@@ -156,9 +137,9 @@ public class Agent1DecompositionService {
             }
         }
 
-        // 5. 항목 전체 저장 (RequestItemService.save)
+        // 5. 항목 전체 저장 (B파트 facade → RequestItemService.save)
         SaveRequestItemsRequest saveRequest = new SaveRequestItemsRequest(
-                review.getItemRevision(),
+                review.itemRevision(),
                 "AI Agent 1 요청 구조화 자동 반영",
                 saveItems
         );
@@ -166,6 +147,6 @@ public class Agent1DecompositionService {
         log.info("Agent 1 분석 결과 반영 완료: changeRequestId={}, reviewVersionId={}, itemsSaved={}",
                 changeRequestId, reviewVersionId, saveItems.size());
 
-        return requestItemService.save(projectId, changeRequestId, reviewVersionId, actorMemberId, saveRequest);
+        return changeRequestFacade.saveRequestItems(projectId, changeRequestId, reviewVersionId, actorMemberId, saveRequest);
     }
 }

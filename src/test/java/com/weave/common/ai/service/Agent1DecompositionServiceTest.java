@@ -8,15 +8,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.weave.changerequest.dto.ChangeRequestSourceContext;
+import com.weave.changerequest.dto.DraftReviewContext;
 import com.weave.changerequest.dto.ReviewDetailResponse;
 import com.weave.changerequest.dto.SaveRequestItemsRequest;
-import com.weave.changerequest.entity.ChangeRequest;
-import com.weave.changerequest.entity.RequestSource;
-import com.weave.changerequest.entity.ReviewVersion;
-import com.weave.changerequest.repository.ChangeRequestRepository;
-import com.weave.changerequest.repository.RequestSourceRepository;
-import com.weave.changerequest.repository.ReviewVersionRepository;
-import com.weave.changerequest.service.RequestItemService;
+import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.ai.client.Agent1Client;
 import com.weave.common.ai.dto.AiJobView;
 import com.weave.common.ai.dto.agent1.Agent1Request;
@@ -26,7 +22,6 @@ import com.weave.common.facade.CommonFacade;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -35,10 +30,7 @@ import org.mockito.ArgumentCaptor;
 
 class Agent1DecompositionServiceTest {
 
-    private ChangeRequestRepository changeRequestRepository;
-    private RequestSourceRepository requestSourceRepository;
-    private ReviewVersionRepository reviewVersionRepository;
-    private RequestItemService requestItemService;
+    private ChangeRequestFacade changeRequestFacade;
     private Agent1Client agent1Client;
     private CommonFacade commonFacade;
     private AiAnalysisFacade aiAnalysisFacade;
@@ -53,20 +45,14 @@ class Agent1DecompositionServiceTest {
 
     @BeforeEach
     void setUp() {
-        changeRequestRepository = mock(ChangeRequestRepository.class);
-        requestSourceRepository = mock(RequestSourceRepository.class);
-        reviewVersionRepository = mock(ReviewVersionRepository.class);
-        requestItemService = mock(RequestItemService.class);
+        changeRequestFacade = mock(ChangeRequestFacade.class);
         agent1Client = mock(Agent1Client.class);
         commonFacade = mock(CommonFacade.class);
         aiAnalysisFacade = mock(AiAnalysisFacade.class);
         objectMapper = new ObjectMapper();
 
         service = new Agent1DecompositionService(
-                changeRequestRepository,
-                requestSourceRepository,
-                reviewVersionRepository,
-                requestItemService,
+                changeRequestFacade,
                 agent1Client,
                 commonFacade,
                 aiAnalysisFacade,
@@ -78,17 +64,12 @@ class Agent1DecompositionServiceTest {
     @DisplayName("원문을 Agent 1에 전달하고 파싱된 items를 RequestItemService에 저장한다")
     void decomposeAndSave_success() {
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-        ChangeRequest cr = ChangeRequest.create(
-                projectId, null, "CR-1", "검색 기능 개선", "NORMAL", "RECEIVED", now, actorMemberId
-        );
-        ReviewVersion review = ReviewVersion.createDraft(cr, UUID.randomUUID(), 1, now, actorMemberId);
-        RequestSource source = RequestSource.create(
-                cr, "상품 리뷰 기능을 추가해주세요.", "고객", "PM", "EMAIL", now, "hash", now, actorMemberId
-        );
-
-        when(changeRequestRepository.findById(changeRequestId)).thenReturn(Optional.of(cr));
-        when(reviewVersionRepository.findById(reviewVersionId)).thenReturn(Optional.of(review));
-        when(requestSourceRepository.findAllByChangeRequestId(changeRequestId)).thenReturn(List.of(source));
+        when(changeRequestFacade.getLatestSourceContext(changeRequestId)).thenReturn(new ChangeRequestSourceContext(
+                changeRequestId, projectId, "검색 기능 개선",
+                UUID.randomUUID(), "상품 리뷰 기능을 추가해주세요.", now
+        ));
+        when(changeRequestFacade.requireDraftReview(reviewVersionId))
+                .thenReturn(new DraftReviewContext(reviewVersionId, 0L));
 
         UUID aiJobId = UUID.randomUUID();
         when(aiAnalysisFacade.requestDecomposition(any(), any(), any()))
@@ -109,7 +90,7 @@ class Agent1DecompositionServiceTest {
                 "DRAFT", null, null, actorMemberId,
                 List.of(), List.of(), 1L, List.of(), 0L, List.of()
         );
-        when(requestItemService.save(eq(projectId), eq(changeRequestId), eq(reviewVersionId), eq(actorMemberId), any()))
+        when(changeRequestFacade.saveRequestItems(eq(projectId), eq(changeRequestId), eq(reviewVersionId), eq(actorMemberId), any()))
                 .thenReturn(expectedDetail);
 
         ReviewDetailResponse response = service.decomposeAndSave(projectId, changeRequestId, reviewVersionId, actorMemberId);
@@ -119,7 +100,7 @@ class Agent1DecompositionServiceTest {
         verify(aiAnalysisFacade).complete(eq(aiJobId), any());
 
         ArgumentCaptor<SaveRequestItemsRequest> saveCaptor = ArgumentCaptor.forClass(SaveRequestItemsRequest.class);
-        verify(requestItemService).save(eq(projectId), eq(changeRequestId), eq(reviewVersionId), eq(actorMemberId), saveCaptor.capture());
+        verify(changeRequestFacade).saveRequestItems(eq(projectId), eq(changeRequestId), eq(reviewVersionId), eq(actorMemberId), saveCaptor.capture());
 
         SaveRequestItemsRequest captured = saveCaptor.getValue();
         assertThat(captured.items()).hasSize(1);

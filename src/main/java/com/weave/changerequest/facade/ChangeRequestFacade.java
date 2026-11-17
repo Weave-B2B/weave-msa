@@ -1,17 +1,24 @@
 package com.weave.changerequest.facade;
 
 import com.weave.changerequest.dto.ChangeRequestCount;
+import com.weave.changerequest.dto.ChangeRequestSourceContext;
 import com.weave.changerequest.dto.CurrentReviewItems;
+import com.weave.changerequest.dto.DraftReviewContext;
 import com.weave.changerequest.dto.RequestItemContext;
+import com.weave.changerequest.dto.ReviewDetailResponse;
 import com.weave.changerequest.dto.ReviewContext;
 import com.weave.changerequest.dto.ReviewItemsResponse;
 import com.weave.changerequest.dto.ReviewQuestionView;
 import com.weave.changerequest.dto.ReviewVersionView;
+import com.weave.changerequest.dto.SaveRequestItemsRequest;
+import com.weave.changerequest.exception.ChangeRequestErrorCode;
 import com.weave.changerequest.entity.ReviewVersion;
+import com.weave.changerequest.service.RequestItemService;
 import com.weave.changerequest.service.ReviewVersionFreezeService;
 import com.weave.changerequest.repository.ChangeRequestRepository;
 import com.weave.changerequest.repository.QuestionAnswerRepository;
 import com.weave.changerequest.repository.RequestItemRepository;
+import com.weave.changerequest.repository.RequestSourceRepository;
 import com.weave.changerequest.repository.ReviewVersionRepository;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
@@ -45,8 +52,11 @@ public class ChangeRequestFacade {
     private final RequestItemRepository requestItemRepository;
     private final ChangeRequestRepository changeRequestRepository;
     private final QuestionAnswerRepository questionAnswerRepository;
+    private final RequestSourceRepository requestSourceRepository;
     // 동결 기능은 호출 시 조회하여 A·B·G 생성자 순환 참조를 끊는다.
     private final ObjectProvider<ReviewVersionFreezeService> reviewVersionFreezeServiceProvider;
+    // 항목 저장 서비스도 같은 이유로 호출 시 조회한다.
+    private final ObjectProvider<RequestItemService> requestItemServiceProvider;
 
     public Map<UUID, ChangeRequestCount> countChangeRequests(
             Collection<UUID> projectIds
@@ -307,6 +317,62 @@ public class ChangeRequestFacade {
                     q.getRetiredAt(), q.getRetiredBy(), q.getRetirementReason()
             );
         }).toList();
+    }
+
+    /**
+     * 변경 요청 제목과 가장 최근 원문을 조회한다 (AI 분석 요청용).
+     * 프로젝트 소속 비교와 원문 없음 처리는 호출하는 파트에서 수행한다.
+     */
+    public ChangeRequestSourceContext getLatestSourceContext(UUID changeRequestId) {
+        requireId(changeRequestId);
+
+        var changeRequest = changeRequestRepository.findById(changeRequestId)
+                .orElseThrow(() -> new BusinessException(
+                        GlobalErrorCode.NOT_FOUND,
+                        "변경 요청을 찾을 수 없습니다."
+                ));
+
+        var sources = requestSourceRepository.findAllByChangeRequestId(changeRequestId);
+        var latest = sources.isEmpty() ? null : sources.get(sources.size() - 1);
+
+        return new ChangeRequestSourceContext(
+                changeRequest.getChangeRequestId(),
+                changeRequest.getProjectId(),
+                changeRequest.getChangeRequestTitle(),
+                latest == null ? null : latest.getRequestSourceId(),
+                latest == null ? null : latest.getRequestOriginalText(),
+                latest == null ? null : latest.getReceivedAt()
+        );
+    }
+
+    /** 동결 전이고 DRAFT 상태인 검토 버전만 반환한다. 아니면 예외. */
+    public DraftReviewContext requireDraftReview(UUID reviewVersionId) {
+        requireId(reviewVersionId);
+
+        var review = reviewVersionRepository.findById(reviewVersionId)
+                .orElseThrow(() -> new BusinessException(
+                        GlobalErrorCode.NOT_FOUND,
+                        "검토 버전을 찾을 수 없습니다."
+                ));
+
+        if (review.getFrozenAt() != null) {
+            throw new BusinessException(ChangeRequestErrorCode.REVIEW_VERSION_FROZEN);
+        }
+        if (!"DRAFT".equals(review.getReviewStatus())) {
+            throw new BusinessException(GlobalErrorCode.CONFLICT, "초안 검토 버전만 수정할 수 있습니다.");
+        }
+
+        return new DraftReviewContext(review.getReviewVersionId(), review.getItemRevision());
+    }
+
+    /** 요청 항목 전체 저장 (AI 결과 반영용). 권한·동결·개정 번호 검사는 RequestItemService가 수행한다. */
+    @Transactional
+    public ReviewDetailResponse saveRequestItems(
+            UUID projectId, UUID changeRequestId, UUID reviewVersionId,
+            UUID actorMemberId, SaveRequestItemsRequest request
+    ) {
+        return requestItemServiceProvider.getObject()
+                .save(projectId, changeRequestId, reviewVersionId, actorMemberId, request);
     }
 
     public List<ReviewVersionView> getReviewVersions(UUID changeRequestId) {

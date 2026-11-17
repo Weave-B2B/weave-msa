@@ -3,10 +3,8 @@ package com.weave.run.service;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.weave.changerequest.entity.ChangeRequest;
-import com.weave.changerequest.entity.RequestSource;
-import com.weave.changerequest.repository.ChangeRequestRepository;
-import com.weave.changerequest.repository.RequestSourceRepository;
+import com.weave.changerequest.dto.ChangeRequestSourceContext;
+import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.dto.ChangeRequestAction;
 import com.weave.common.ai.dto.agent1.Agent1Request;
 import com.weave.common.facade.CommonFacade;
@@ -43,8 +41,7 @@ public class OrchestrationBridgeService {
     private static final Logger log = LoggerFactory.getLogger(OrchestrationBridgeService.class);
     private static final String DEFAULT_RATE_CARD = "RC-SYNTH-2026H2-v1";
 
-    private final ChangeRequestRepository changeRequestRepository;
-    private final RequestSourceRepository requestSourceRepository;
+    private final ChangeRequestFacade changeRequestFacade;
     private final AnalysisRunRepository analysisRunRepository;
     private final RunResultRepository runResultRepository;
     private final CommonFacade commonFacade;
@@ -63,14 +60,10 @@ public class OrchestrationBridgeService {
     ) {
         validateAccess(projectId, changeRequestId, actorMemberId);
 
-        ChangeRequest cr = changeRequestRepository.findById(changeRequestId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "변경 요청을 찾을 수 없습니다."));
-
-        List<RequestSource> sources = requestSourceRepository.findAllByChangeRequestId(changeRequestId);
-        if (sources.isEmpty()) {
+        ChangeRequestSourceContext cr = changeRequestFacade.getLatestSourceContext(changeRequestId);
+        if (!cr.hasSource()) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "원문(RequestSource)이 없는 변경 요청은 분석할 수 없습니다.");
         }
-        RequestSource latestSource = sources.get(sources.size() - 1);
 
         String rateCardId = (request != null && request.rateCardId() != null && !request.rateCardId().isBlank())
                 ? request.rateCardId().trim()
@@ -83,10 +76,10 @@ public class OrchestrationBridgeService {
                 Agent1Request.of(
                         changeRequestId.toString(),
                         projectId.toString(),
-                        cr.getChangeRequestTitle(),
+                        cr.changeRequestTitle(),
                         1,
-                        latestSource.getRequestOriginalText(),
-                        latestSource.getReceivedAt().toString(),
+                        cr.originalText(),
+                        cr.receivedAt().toString(),
                         List.of()
                 ),
                 rateCardId
