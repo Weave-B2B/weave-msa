@@ -8,6 +8,7 @@ import com.weave.changerequest.dto.ReviewItemsResponse;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.facade.CommonFacade;
 import com.weave.estimate.dto.EstimateDtos.*;
+import com.weave.estimate.dto.ImpactAnalysisDtos.EstimateApplicationStatus;
 import com.weave.estimate.dto.EstimateChanged;
 import com.weave.estimate.entity.EstimateLine;
 import com.weave.estimate.entity.InternalApproval;
@@ -42,6 +43,10 @@ import java.util.stream.Collectors;
 @Transactional(readOnly = true)
 public class EstimateService {
 
+    public record ImpactSyncResult(
+            EstimateApplicationStatus applicationStatus,
+            List<EstimateLineResponse> lines) {}
+
     private final EstimateLineRepository estimateLineRepository;
     private final InternalApprovalRepository internalApprovalRepository;
     private final ProjectFacade projectFacade;
@@ -60,6 +65,17 @@ public class EstimateService {
             JsonNode agent3Output,
             UUID actorMemberId
     ) {
+        return syncEstimateLines(reviewVersionId, agent3Output, actorMemberId, false).lines();
+    }
+
+    /** Standalone analysis may keep an AI candidate without replacing protected PM work. */
+    @Transactional
+    public ImpactSyncResult syncImpactAnalysisCandidate(UUID reviewVersionId, JsonNode output, UUID actorMemberId) {
+        return syncEstimateLines(reviewVersionId, output, actorMemberId, true);
+    }
+
+    private ImpactSyncResult syncEstimateLines(UUID reviewVersionId, JsonNode agent3Output,
+                                               UUID actorMemberId, boolean preserveProtected) {
         ReviewContext review = changeRequestFacade.getReviewContext(reviewVersionId);
         if (actorMemberId != null) {
             commonFacade.assertProjectAccess(actorMemberId, review.projectId());
@@ -68,9 +84,10 @@ public class EstimateService {
         if (agent3Output.path("estimates").isArray() && agent3Output.path("estimates").isEmpty()) {
             List<UUID> ids = changeRequestFacade.getReviewItems(reviewVersionId).items().stream()
                     .map(ReviewItemsResponse.Item::requestItemId).toList();
-            protectManualLines(ids);
+            ImpactSyncResult protectedResult = preserveProtectedLines(ids, preserveProtected);
+            if (protectedResult != null) return protectedResult;
             estimateLineRepository.deleteByRequestItemIdInAndEstimateStatus(ids, "DRAFT");
-            return List.of();
+            return applied(List.of());
         }
         RateCardResponse rateCard = resolveRateCard(review.projectId(), agent3Output);
 
@@ -82,7 +99,7 @@ public class EstimateService {
         ReviewItemsResponse itemsResponse = changeRequestFacade.getReviewItems(reviewVersionId);
         List<ReviewItemsResponse.Item> items = itemsResponse.items();
         if (items.isEmpty()) {
-            return List.of();
+            return applied(List.of());
         }
 
         Map<String, UUID> itemIdMap = resolveItemMap(items);
@@ -148,9 +165,10 @@ public class EstimateService {
         if (hasPmEdited && sameLines(existingDrafts, toSave)) {
             Map<UUID, JobRoleResponse> roles = projectFacade.getJobRolesByProject(review.projectId()).stream()
                     .collect(Collectors.toMap(JobRoleResponse::jobRoleId, r -> r));
-            return existingDrafts.stream().map(l -> toResponse(l, roles)).toList();
+            return applied(existingDrafts.stream().map(l -> toResponse(l, roles)).toList());
         }
-        protectManualLines(allItemIds);
+        ImpactSyncResult protectedResult = preserveProtectedLines(allItemIds, preserveProtected);
+        if (protectedResult != null) return protectedResult;
         estimateLineRepository.deleteByRequestItemIdInAndEstimateStatus(allItemIds, "DRAFT");
 
         List<EstimateLine> saved = estimateLineRepository.saveAll(toSave);
@@ -158,7 +176,7 @@ public class EstimateService {
         Map<UUID, JobRoleResponse> jobRolesById = projectFacade.getJobRolesByProject(review.projectId()).stream()
                 .collect(Collectors.toMap(JobRoleResponse::jobRoleId, r -> r, (a, b) -> a));
 
-        return saved.stream().map(l -> toResponse(l, jobRolesById)).toList();
+        return applied(saved.stream().map(l -> toResponse(l, jobRolesById)).toList());
     }
 
     /**
@@ -441,14 +459,29 @@ public class EstimateService {
         return left.stream().map(key).sorted().toList().equals(right.stream().map(key).sorted().toList());
     }
 
-    private void protectManualLines(List<UUID> ids) {
+    private ImpactSyncResult applied(List<EstimateLineResponse> lines) {
+        return new ImpactSyncResult(EstimateApplicationStatus.APPLIED, lines);
+    }
+
+    private ImpactSyncResult preserveProtectedLines(List<UUID> ids, boolean preserveProtected) {
+        EstimateErrorCode protection = manualLineProtection(ids);
+        if (protection == null) return null;
+        if (!preserveProtected) throw new BusinessException(protection);
+        var status = protection == EstimateErrorCode.LINE_ALREADY_CONFIRMED
+                ? EstimateApplicationStatus.PRESERVED_CONFIRMED
+                : EstimateApplicationStatus.PRESERVED_PM_EDIT;
+        return new ImpactSyncResult(status, List.of());
+    }
+
+    private EstimateErrorCode manualLineProtection(List<UUID> ids) {
         if (estimateLineRepository.existsByRequestItemIdInAndEstimateStatus(ids, "CONFIRMED")) {
-            throw new BusinessException(EstimateErrorCode.LINE_ALREADY_CONFIRMED);
+            return EstimateErrorCode.LINE_ALREADY_CONFIRMED;
         }
         if (estimateLineRepository.findByRequestItemIdInAndEstimateStatus(ids, "DRAFT").stream()
                 .anyMatch(l -> l.getEstimateEditReason() != null && !l.getEstimateEditReason().isBlank())) {
-            throw new BusinessException(EstimateErrorCode.LINE_ALREADY_EDITED_BY_PM);
+            return EstimateErrorCode.LINE_ALREADY_EDITED_BY_PM;
         }
+        return null;
     }
 
     // ===== 내부 헬퍼 메서드 =====
