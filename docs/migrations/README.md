@@ -10,21 +10,33 @@
 - `db/manual/*.sql`: Flyway 도입 전에 운영/개발 DB에 수동으로 실행하던 변경 이력. **참고용이며 앱이 실행하지 않는다.**
   V1 baseline에 내용이 반영되어 있다.
 
-## V1 baseline
+## V0 / V1 baseline
 
-`V1__baseline_schema.sql`은 Flyway 도입 시점의 스키마 전체(테이블 53개)를 담은 파일이다.
-기존 `db/manual` 변경과 엔티티 기준 스키마 생성 결과가 모두 반영되어 있다.
+- `V0__noop.sql`: **빈 베이스라인**. DDL이 없고 `baseline-version: 0`과 함께 쓴다.
+- `V1__baseline_schema.sql`: Flyway 도입 시점의 스키마 전체(테이블 53개). 기존 `db/manual` 변경과
+  엔티티 기준 스키마 생성 결과가 모두 반영되어 있다.
+
+V1은 **빈 DB와 이미 테이블이 있는 DB 모두에서 실행된다**. 그래서 모든 DDL이 "없으면 만들기" 형태다
+(`CREATE TABLE/INDEX IF NOT EXISTS`, 제약은 `pg_constraint` 확인 후 `ADD CONSTRAINT`).
+이미 있는 테이블이면 그 문장은 건너뛰므로 기존 데이터는 바뀌지 않고, 빠진 객체만 추가된다.
 
 새 스키마 변경은 V1을 고치지 말고 `V2__`, `V3__` … 파일을 새로 추가한다.
-로컬 DB 볼륨이 남아 있는 상태에서 기존 테이블이 있으면 `baseline-on-migrate: true` 때문에
-V1은 실행되지 않고 baseline만 기록된다. 아래 "기존 DB" 절차를 따른다.
+(V1은 이미 테이블이 있는 DB에서도 실행되므로, 원본 스키마와 같게 유지해야 한다.
+변경 방법: `pg_dump --schema-only --no-owner --no-privileges -n public -T public.flyway_schema_history`로
+다시 뽑아 위 형태로 바꾸고, 빈 DB에 적용한 결과가 기존 스키마와 같은지 diff로 확인한다.)
 
 ## DB 상태별 동작
 
 | DB 상태 | Flyway 동작 |
 |---|---|
-| 빈 DB (새 로컬 볼륨, 새 RDS) | V1부터 전부 실행 |
-| 이미 테이블이 있는 DB (기존 로컬 볼륨, 기존 dev RDS) | baseline(version 1)만 기록하고 V1은 건너뜀 |
+| 빈 DB (새 로컬 볼륨, 새 RDS) | baseline 없이 V0 → V1 실행 (V0는 아무 것도 하지 않음) |
+| 이미 테이블이 있는 DB (기존 로컬 볼륨, 기존 dev RDS) | V0를 baseline으로 기록하고 V1 실행 (기존 객체는 건너뛰고, 빠진 객체만 생성) |
+| 이미 Flyway로 초기화된 DB (`flyway_schema_history` 있음) | baseline 없이 기록된 버전 다음부터 실행 |
+
+> `baseline-on-migrate: true` + `baseline-version: 0` 조합이다. baseline 대상이 빈 V0이므로
+> baseline이 기록되어도 V1은 **건너뛰지 않고 실행**된다. 이전에 `baseline-version: 1`을 쓰던 방식은
+> 테이블이 있는 DB에서 V1을 통째로 건너뛰어, V1에만 있는 객체가 빠진 채로 기동될 수 있었다.
+> `validate-on-migrate: true`이므로 V1 이후 스키마가 엔티티와 안 맞으면 기동이 실패한다.
 
 ## 절차
 
@@ -48,13 +60,13 @@ V1은 실행되지 않고 baseline만 기록된다. 아래 "기존 DB" 절차를
 
 | DB | 절차 |
 |---|---|
-| 기존 로컬 볼륨 | 앱을 실행하면 baseline 1이 기록되고 이후 `V2`부터 실행된다. 로컬 데이터가 필요 없으면 `docker compose -f compose.local.yaml down -v` 후 재기동해 V1부터 새로 만드는 편이 단순하다 |
-| 기존 dev RDS | ① 아래 "기존 DB baseline 점검"을 먼저 실행해 `V1`과 차이가 없는지 확인한다. ② 앱을 배포하면 Flyway가 그 자리에서 baseline을 기록하고 `V2`부터 적용한다 |
+| 기존 로컬 볼륨 | 앱을 실행하면 baseline(V0)이 기록되고 V1이 실행된다. 로컬 데이터가 필요 없으면 `docker compose -f compose.local.yaml down -v` 후 재기동해 빈 DB로 V1부터 새로 만드는 편이 단순하다 |
+| 기존 dev RDS | ① 아래 3절 점검 스크립트(`2026-11-17-rds-baseline-audit.sql`)를 실행해 `V1`과 차이를 확인한다. ② 앱을 배포하면 Flyway가 V0 baseline을 기록하고 V1을 실행한다(기존 테이블은 건너뜀). ③ 배포 후 앱 기동 로그와 `flyway_schema_history`를 확인한다 |
 
 ### 3. 기존 DB baseline 점검 (읽기 전용)
 
 `V1`과 실제 스키마가 다르면 `V2`부터의 변경이 적용되기 전에 앱이 `validate`에서 실패한다.
-**DB에 아무것도 쓰지 않는** 아래 쿼리로 확인한다.
+**DB에 아무것도 쓰지 않는** 아래 쿼리(전체 판본: [`2026-11-17-rds-baseline-audit.sql`](2026-11-17-rds-baseline-audit.sql))로 확인한다.
 
 ```sql
 -- 1) 테이블 개수 (V1 기준 53, flyway_schema_history 제외)
@@ -63,17 +75,56 @@ where table_schema = 'public' and table_type = 'BASE TABLE'
   and table_name <> 'flyway_schema_history';
 
 -- 2) 테이블별 컬럼 (V1 파일의 CREATE TABLE 결과와 비교)
-select table_name || '.' || column_name
+select table_name || '.' || column_name || ':' || data_type
 from information_schema.columns
 where table_schema = 'public'
 order by 1;
+
+-- 3) 테이블 소유자 (전부 weave_app 이어야 한다)
+select tableowner, count(*) from pg_tables
+where schemaname = 'public' group by tableowner;
 ```
 
 `flyway_schema_history` 테이블이 **있으면 이미 Flyway가 초기화된 DB**이므로 손대지 않는다.
 
+점검 결과가 V1과 다를 때:
+
+- **컬럼/테이블이 더 있음(V1에 없음)** → 그 변경을 `V2` 등 새 마이그레이션 파일로 옮긴다
+  (기존 RDS에는 이미 있으므로 `V2`는 `ADD COLUMN IF NOT EXISTS` / `CREATE TABLE IF NOT EXISTS` 형태로 작성).
+- **컬럼/테이블이 빠짐(DB에 없음)** → V1이 그 객체를 만들어 준다(테이블이면 컬럼까지, 컬럼이면 해당 컬럼만).
+  컬럼 타입/제약까지 빠졌다면 V1이 컬럼을 추가하되 제약은 추가하지 않으므로, `V2`에서 보완한다.
+- **타입·길이·NOT NULL 이 다름** → Hibernate `validate`가 실패할 수 있으니 `V2`에서 `ALTER COLUMN`으로 맞춘다.
+- `baseline-version: 0`과 V0는 그대로 두고, V1 파일도 함부로 고치지 않는다(빈 DB 생성 기준).
+
+### 4. 기존 dev RDS 적용 절차 (DB 유지)
+
+2026-11-17 점검 결과: public 테이블 53개, 소유자 전부 `weave_app`, `flyway_schema_history` 없음.
+`weave_app`에 스키마 USAGE/CREATE 권한이 있고, 이 상태는 `V1__baseline_schema.sql`(53개 테이블)과 같다.
+따라서 기존 데이터를 그대로 두고 아래 순서로 적용한다.
+
+1. **스냅샷**: 적용 직전 RDS 자동 백업 또는 수동 스냅샷을 1회 만든다(되돌릴 지점).
+2. **점검**: 3절 쿼리 실행 결과를 보관한다(테이블 53 / 컬럼 일치 / 소유자 `weave_app`).
+3. **배포**: 백엔드를 새 버전으로 배포한다. 기동 시 Flyway가 `flyway_schema_history`를 만들고
+   V0 baseline을 기록한 뒤 V1을 실행한다(이미 있는 객체는 `already exists, skipping` 로그와 함께 건너뜀).
+4. **확인**:
+
+   ```sql
+   select installed_rank, version, description, type, success, installed_on
+   from flyway_schema_history order by installed_rank;
+   ```
+
+   기대값: rank 1 = baseline(`type=BASELINE`, `version=0`), rank 2 = `version=1` SQL `success=true`.
+5. **앱 확인**: 기동 로그에 `Schema-validation`/`Validate failed` 오류가 없는지, 헬스 체크·주요 API가 정상인지 확인한다.
+6. **실패 시**: 설정만 되돌리거나(`SPRING_FLYWAY_ENABLED=false`) 직전 이미지로 롤백한다. DDL은 Flyway가
+   트랜잭션으로 묶지만 실패한 파일은 `flyway_schema_history`에 `success=false`로 남으므로,
+   원인을 고친 새 `V<n+1>` 파일로 진행하는 것을 원칙으로 한다(실패 행은 `flyway repair`).
+
+로컬에서 미리 검증하려면 같은 RDS 스냅샷을 복원한 임시 DB에 `DB_URL`을 바꿔 기동해 본다.
+
 ## 주의
 
-- `baseline-version: 1`은 "V1 = 현재 스키마 전체"라는 전제다. 이 전제를 바꾸려면
-  `baseline-version`과 V1 파일 구성을 함께 팀에서 결정해야 한다 (개별 파트에서 임의로 바꾸지 않는다).
+- `baseline-version: 0` + 빈 `V0__noop.sql`은 "V1 = 현재 스키마 전체(재실행 가능)"라는 전제다.
+  이 전제를 바꾸려면 `baseline-version`, V0, V1 파일 구성을 함께 팀에서 결정해야 한다 (개별 파트에서 임의로 바꾸지 않는다).
+- V1에 DDL을 추가할 때는 반드시 "없으면 만들기" 형태로 쓴다. 이미 테이블이 있는 DB에서도 실행되기 때문이다.
 - 운영/개발 DB에 직접 DDL을 실행하지 않는다. 변경은 반드시 마이그레이션 파일로만 한다.
 - `db/manual` 파일을 다시 실행하지 않는다.
