@@ -66,8 +66,10 @@ com.weave.<module>
 
 ```bash
 docker compose up -d      # PostgreSQL 16 + pgvector
-./gradlew bootRun         # local 프로필: ddl-auto=update
+./gradlew bootRun         # local 프로필: schema는 Flyway(db/migration)가 만들고 앱은 validate만 한다
 ```
+
+스키마 변경은 `db/manual`이 아니라 `src/main/resources/db/migration/V<번호>__<설명>.sql`로 추가한다. 자세한 절차와 기존 DB 적용 방법은 [docs/migrations/README.md](docs/migrations/README.md)를 참고한다.
 
 ## 메모
 
