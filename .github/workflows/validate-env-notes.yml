@@ -1,0 +1,42 @@
+name: Validate Env Notes
+
+on:
+  pull_request:
+    branches:
+      - dev
+      - stage
+      - main
+    paths:
+      - 'src/main/resources/application-secret.example.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check-secret-example-notice:
+    name: Check Secret Example Notice
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify PR notice for application-secret changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        shell: bash
+        run: |
+          echo "::notice::application-secret.example.yml diff summary:"
+          git diff "$BASE_SHA..$HEAD_SHA" -- src/main/resources/application-secret.example.yml | grep -E '^[+-][A-Z0-9_]+:' || true
+
+          if echo "$PR_BODY" | grep -qiE '\[x\].*환경변수|@'; then
+            echo "PR review notice for secret/env changes is present."
+            exit 0
+          fi
+
+          echo "::error::application-secret.example.yml이 변경되었습니다. PR '리뷰 참고사항'의 환경변수 체크박스를 체크하고 팀원(@멘션)과 로컬 application-secret.yml 반영 사항을 기재해 주세요."
+          exit 1
