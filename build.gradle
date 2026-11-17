@@ -38,6 +38,9 @@ dependencies {
     implementation platform('software.amazon.awssdk:bom:2.31.0')
     implementation 'software.amazon.awssdk:s3'
     runtimeOnly 'org.postgresql:postgresql'
+    // 스키마 마이그레이션. 운영(ddl-auto: validate)에서 빈 DB로 기동하려면 테이블 생성 SQL이 필요하다
+    implementation 'org.flywaydb:flyway-core'
+    implementation 'org.flywaydb:flyway-database-postgresql'
     compileOnly 'org.projectlombok:lombok'
     annotationProcessor 'org.projectlombok:lombok'
 
