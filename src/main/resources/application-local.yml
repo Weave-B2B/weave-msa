@@ -1,9 +1,10 @@
-# 로컬 개발용: 엔티티 기준으로 테이블 자동 생성/수정
+# 로컬 개발용
+# 테이블은 application.yml과 동일하게 Flyway(db/migration)가 만들고, Hibernate는 일치 검사만 한다.
+# ddl-auto: update를 켜면 Flyway보다 먼저 테이블을 만들어 V1 실행이 실패하므로 두지 않는다.
+# 스키마 변경은 src/main/resources/db/migration/V<번호>__<설명>.sql 파일을 새로 추가한다.
 spring:
   jpa:
     show-sql: true
-    hibernate:
-      ddl-auto: update
     properties:
       hibernate:
         format_sql: true
