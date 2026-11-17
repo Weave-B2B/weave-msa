@@ -42,6 +42,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -635,6 +636,32 @@ class EstimateServiceTest {
         var rows = estimateService.syncEstimateLinesFromAgent3(reviewVersionId, output, actorMemberId);
         assertThat(rows.get(0).estimateEditReason()).isEqualTo("PM 수정");
         verify(estimateLineRepository, never()).deleteByRequestItemIdInAndEstimateStatus(any(), any());
+    }
+
+    @Test
+    void standaloneNonemptyCandidatePreservesDifferentPmEditedEstimate() {
+        ObjectNode output = snapshotInput(List.of(requestItemId), 2);
+        EstimateLine actual = snapshotLine(3);
+        actual.update(null, null, null, null, null, null, "조건", "PM 수정");
+        given(estimateLineRepository.findByRequestItemIdInAndEstimateStatus(anyCollection(), eq("DRAFT")))
+                .willReturn(List.of(actual));
+
+        var result = estimateService.syncImpactAnalysisCandidate(reviewVersionId, output, actorMemberId);
+        assertThat(result.applicationStatus()).isEqualTo(com.weave.estimate.dto.ImpactAnalysisDtos.EstimateApplicationStatus.PRESERVED_PM_EDIT);
+        assertThat(actual.getEstimatedMd()).isEqualByComparingTo("3");
+        verify(estimateLineRepository, never()).deleteByRequestItemIdInAndEstimateStatus(any(), any());
+        verify(estimateLineRepository, never()).saveAll(any());
+    }
+
+    @Test
+    void standaloneNonemptyCandidateAppliesCalculatedLinesNormally() {
+        ObjectNode output = snapshotInput(List.of(requestItemId), 2);
+        given(estimateLineRepository.saveAll(anyCollection())).willAnswer(invocation -> invocation.getArgument(0));
+        var result = estimateService.syncImpactAnalysisCandidate(reviewVersionId, output, actorMemberId);
+        assertThat(result.applicationStatus()).isEqualTo(com.weave.estimate.dto.ImpactAnalysisDtos.EstimateApplicationStatus.APPLIED);
+        assertThat(result.lines()).hasSize(1);
+        assertThat(result.lines().get(0).sellingAmount()).isEqualByComparingTo("1200000");
+        verify(estimateLineRepository).saveAll(any());
     }
     private UUID approvalSetup(String hash, long proposedAmount) {
         snapshotInput(List.of(requestItemId), 2);
