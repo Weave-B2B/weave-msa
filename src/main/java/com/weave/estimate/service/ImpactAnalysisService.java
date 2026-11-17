@@ -16,6 +16,7 @@ import com.weave.common.dto.ChangeRequestAction;
 import com.weave.common.facade.CommonFacade;
 import com.weave.estimate.dto.ImpactAnalysisDtos.ImpactAnalysisRequestResponse;
 import com.weave.estimate.dto.ImpactAnalysisDtos.ImpactAnalysisStatusResponse;
+import com.weave.estimate.dto.ImpactAnalysisDtos.EstimateApplicationStatus;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.project.dto.RateCardResponse;
@@ -81,6 +82,7 @@ public class ImpactAnalysisService {
         AiAnalysisView scopeAnalysis = scope.latestCompleted();
         JsonNode a2Input = scopeAnalysis.inputSnapshot();
         JsonNode a2Result = scopeAnalysis.result();
+        requireScopeReadyForImpact(a2Result);
         requireSameItems(reviewVersionId, a2Input);
 
         RateCardResponse rateCard = projectFacade.findCurrentRateCard(projectId)
@@ -97,13 +99,19 @@ public class ImpactAnalysisService {
         List<com.weave.common.ai.dto.AiAnalysisSummary> history = reviewVersionId == null ? List.of()
                 : aiAnalysisFacade.getAnalysisHistory(List.of(reviewVersionId), IMPACT);
         if (history.isEmpty()) {
-            return new ImpactAnalysisStatusResponse(changeRequestId, reviewVersionId, null, null, null, null, false, null, null);
+            return new ImpactAnalysisStatusResponse(changeRequestId, reviewVersionId, null, null, null, null, false, null, null, null);
         }
         AiAnalysisView analysis = aiAnalysisFacade.getAnalysis(history.get(0).aiAnalysisId());
         String resultStatus = analysis.result() == null ? null : analysis.result().path("status").asText(null);
         return new ImpactAnalysisStatusResponse(changeRequestId, reviewVersionId, analysis.aiAnalysisId(),
                 analysis.analysisStatus(), resultStatus, analysis.errorCode(), analysis.retryable(),
-                analysis.requestedAt(), analysis.completedAt());
+                analysis.requestedAt(), analysis.completedAt(), applicationStatus(analysis.result()));
+    }
+
+    private EstimateApplicationStatus applicationStatus(JsonNode output) {
+        if (output == null) return null;
+        String value = output.path("estimate_application").path("status").asText(null);
+        return value == null ? null : EstimateApplicationStatus.valueOf(value);
     }
 
     private UUID currentReview(UUID projectId, UUID changeRequestId) {
@@ -112,6 +120,20 @@ public class ImpactAnalysisService {
             throw new BusinessException(GlobalErrorCode.NOT_FOUND, "변경 요청을 찾을 수 없습니다.");
         }
         return current.reviewVersionId();
+    }
+
+    private void requireScopeReadyForImpact(JsonNode a2Result) {
+        String a2Status = a2Result.path("status").asText("");
+        if (!"READY_FOR_REVIEW".equals(a2Status)) {
+            throw new BusinessException(GlobalErrorCode.CONFLICT,
+                    "범위 분석 결과가 산정 준비 상태가 아닙니다(상태: " + (a2Status.isBlank() ? "UNKNOWN" : a2Status) + "). 미해결 질문을 먼저 확인하세요.");
+        }
+        for (JsonNode q : a2Result.path("questions")) {
+            if (q.path("blocking").asBoolean(false) && "open".equals(q.path("status").asText(""))) {
+                throw new BusinessException(GlobalErrorCode.CONFLICT,
+                        "범위 분석에 미해결 blocking 질문이 남아 있어 영향 산정을 실행할 수 없습니다.");
+            }
+        }
     }
 
     // 범위 분석 뒤 항목이 바뀌었으면(새 ID) 그 분석으로 산정하지 않는다

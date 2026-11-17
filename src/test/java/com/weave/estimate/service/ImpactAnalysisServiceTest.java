@@ -112,4 +112,47 @@ class ImpactAnalysisServiceTest {
         assertThatThrownBy(() -> service.request(projectId, crId, actor)).isInstanceOf(BusinessException.class)
                 .hasMessageContaining("단가표");
     }
+
+    @Test
+    @DisplayName("범위 분석이 NEEDS_INPUT 상태이면 산정을 막는다")
+    void rejectsWhenScopeNeedsInput() throws Exception {
+        JsonNode a2Input = objectMapper.readTree("{\"items\":[{\"item_id\":\"" + itemA + "\"}],\"constraints\":[],\"answers\":[]}");
+        JsonNode a2Result = objectMapper.readTree("{\"context\":{\"case_id\":\"" + crId + "\"},\"meta\":{\"result_id\":\"A2-1\"},\"status\":\"NEEDS_INPUT\",\"assessments\":[]}");
+        AiAnalysisView scope = new AiAnalysisView(UUID.randomUUID(), reviewId, "SCOPE", "COMPLETED", a2Input, a2Result, null, false, actor, OffsetDateTime.now(), OffsetDateTime.now());
+        when(aiAnalysisFacade.getLatestAnalyses(List.of(reviewId), "SCOPE")).thenReturn(Map.of(reviewId, new LatestAnalysisView(reviewId, "COMPLETED", scope)));
+
+        assertThatThrownBy(() -> service.request(projectId, crId, actor)).isInstanceOf(BusinessException.class)
+                .hasMessageContaining("NEEDS_INPUT");
+        verify(aiAnalysisFacade, never()).requestImpactAnalysis(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("범위 분석에 열린 blocking 질문이 있으면 산정을 막는다")
+    void rejectsWhenScopeHasOpenBlockingQuestion() throws Exception {
+        JsonNode a2Input = objectMapper.readTree("{\"items\":[{\"item_id\":\"" + itemA + "\"}],\"constraints\":[],\"answers\":[]}");
+        JsonNode a2Result = objectMapper.readTree("{\"context\":{\"case_id\":\"" + crId + "\"},\"meta\":{\"result_id\":\"A2-1\"},\"status\":\"READY_FOR_REVIEW\",\"questions\":[{\"blocking\":true,\"status\":\"open\"}],\"assessments\":[]}");
+        AiAnalysisView scope = new AiAnalysisView(UUID.randomUUID(), reviewId, "SCOPE", "COMPLETED", a2Input, a2Result, null, false, actor, OffsetDateTime.now(), OffsetDateTime.now());
+        when(aiAnalysisFacade.getLatestAnalyses(List.of(reviewId), "SCOPE")).thenReturn(Map.of(reviewId, new LatestAnalysisView(reviewId, "COMPLETED", scope)));
+
+        assertThatThrownBy(() -> service.request(projectId, crId, actor)).isInstanceOf(BusinessException.class)
+                .hasMessageContaining("blocking");
+        verify(aiAnalysisFacade, never()).requestImpactAnalysis(any(), any(), any());
+    }
+
+    @Test
+    void exposesCandidateApplicationStatusAndSupportsOlderResults() throws Exception {
+        UUID analysisId = UUID.randomUUID();
+        OffsetDateTime now = OffsetDateTime.now();
+        when(aiAnalysisFacade.getAnalysisHistory(List.of(reviewId), "IMPACT")).thenReturn(List.of(
+                new com.weave.common.ai.dto.AiAnalysisSummary(analysisId, reviewId, "IMPACT", "COMPLETED", actor, now, now)));
+        for (String application : List.of("APPLIED", "PRESERVED_PM_EDIT", "PRESERVED_CONFIRMED")) {
+            JsonNode output = objectMapper.readTree("{\"status\":\"IMPACT_DRAFT_READY\",\"estimate_application\":{\"status\":\"" + application + "\"}}");
+            when(aiAnalysisFacade.getAnalysis(analysisId)).thenReturn(new AiAnalysisView(analysisId, reviewId,
+                    "IMPACT", "COMPLETED", null, output, null, false, actor, now, now));
+            assertThat(service.findStatus(projectId, crId, actor).estimateApplicationStatus().name()).isEqualTo(application);
+        }
+        when(aiAnalysisFacade.getAnalysis(analysisId)).thenReturn(new AiAnalysisView(analysisId, reviewId,
+                "IMPACT", "COMPLETED", null, objectMapper.readTree("{\"status\":\"NOT_REQUIRED\"}"), null, false, actor, now, now));
+        assertThat(service.findStatus(projectId, crId, actor).estimateApplicationStatus()).isNull();
+    }
 }

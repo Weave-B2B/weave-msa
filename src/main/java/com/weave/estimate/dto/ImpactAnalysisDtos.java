@@ -6,6 +6,10 @@ import java.util.UUID;
 /** D 영향 산정(Agent 3) 요청·상태. 산정 결과(견적 라인)는 EST-READ로 조회한다 */
 public class ImpactAnalysisDtos {
 
+    public enum EstimateApplicationStatus {
+        APPLIED, PRESERVED_PM_EDIT, PRESERVED_CONFIRMED
+    }
+
     public record ImpactAnalysisRequestResponse(UUID aiAnalysisId, UUID reviewVersionId, String status) {
     }
 
@@ -22,7 +26,8 @@ public class ImpactAnalysisDtos {
             String errorCode,
             boolean retryable,
             OffsetDateTime requestedAt,
-            OffsetDateTime completedAt
+            OffsetDateTime completedAt,
+            EstimateApplicationStatus estimateApplicationStatus
     ) {
     }
 }
