@@ -20,16 +20,10 @@ SET client_min_messages = warning;
 SET row_security = off;
 
 --
--- Name: public; Type: SCHEMA; Schema: -; Owner: -
---
-
-CREATE SCHEMA IF NOT EXISTS public;
-
---
--- Name: SCHEMA public; Type: COMMENT; Schema: -; Owner: -
---
-
-COMMENT ON SCHEMA public IS 'standard public schema';
+-- 스키마 생성/코멘트는 넣지 않는다 (pg_dump 기본 출력에서 제외).
+-- public 스키마는 DB를 만들 때 이미 존재하고, 아래 DDL은 모두 public.을 명시한다.
+-- CREATE SCHEMA는 IF NOT EXISTS여도 실행 전에 DB CREATE 권한을 검사해 42501로 실패하고,
+-- COMMENT ON SCHEMA는 스키마 소유자만 실행할 수 있다. 앱 계정(weave_app)에는 두 권한이 없다.
 
 SET default_tablespace = '';
 
