@@ -31,19 +31,20 @@ class PasswordAuthServiceTest {
     private final ProjectMemberRepository projectMembers = mock(ProjectMemberRepository.class);
     private final AuthSessionService sessions = mock(AuthSessionService.class);
     private final PasswordEncoder passwords = new BCryptPasswordEncoder();
+    private final EmailVerificationService verifications = mock(EmailVerificationService.class);
     private AuthService service;
 
     @BeforeEach
     void setUp() {
         service = new AuthService(mock(GoogleIdTokenVerifierService.class), sessions, users, companyMembers,
-                projectMembers, passwords);
+                projectMembers, passwords, verifications);
         when(companyMembers.findAllByUser_UserId(any())).thenReturn(List.of());
         when(sessions.startSession(any(), anyString()))
                 .thenReturn(new AuthSessionService.TokenBundle("access-token", 3600, "refresh-token", 1209600));
     }
 
     @Test
-    void 이메일_가입은_비밀번호를_해시하고_즉시_세션을_발급한다() {
+    void 이메일_가입은_인증_토큰을_소비하고_비밀번호를_해시한_뒤_즉시_세션을_발급한다() {
         when(users.findAllByEmailIgnoreCase("user@example.com")).thenReturn(List.of());
         when(users.save(any(AppUser.class))).thenAnswer(invocation -> {
             AppUser user = invocation.getArgument(0);
@@ -52,13 +53,27 @@ class PasswordAuthServiceTest {
         });
         when(companyMembers.findAllByUserIsNullAndMemberEmailIgnoreCase("user@example.com")).thenReturn(List.of());
 
-        AuthService.LoginResult result = service.registerWithPassword("사용자", " USER@example.com ", "Passw0rd!123");
+        AuthService.LoginResult result = service.registerWithPassword("사용자", " USER@example.com ", "Passw0rd!123", "verified-token");
 
         assertThat(result.response().accessToken()).isEqualTo("access-token");
+        verify(verifications).consume("verified-token", "user@example.com");
         org.mockito.ArgumentCaptor<AppUser> saved = org.mockito.ArgumentCaptor.forClass(AppUser.class);
         verify(users).save(saved.capture());
         assertThat(saved.getValue().getPasswordHash()).isNotEqualTo("Passw0rd!123");
         assertThat(passwords.matches("Passw0rd!123", saved.getValue().getPasswordHash())).isTrue();
+    }
+
+    @Test
+    void 이메일_인증_토큰이_유효하지_않으면_가입하지_않는다() {
+        when(users.findAllByEmailIgnoreCase("user@example.com")).thenReturn(List.of());
+        org.mockito.Mockito.doThrow(new BusinessException(CommonErrorCode.AUTH_EMAIL_VERIFICATION_REQUIRED))
+                .when(verifications).consume("bad-token", "user@example.com");
+
+        assertThatThrownBy(() -> service.registerWithPassword("사용자", "user@example.com", "Passw0rd!123", "bad-token"))
+                .isInstanceOf(BusinessException.class)
+                .extracting(error -> ((BusinessException) error).getErrorCode())
+                .isEqualTo(CommonErrorCode.AUTH_EMAIL_VERIFICATION_REQUIRED);
+        verify(users, org.mockito.Mockito.never()).save(any(AppUser.class));
     }
 
     @Test

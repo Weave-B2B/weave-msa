@@ -45,7 +45,9 @@ public class JwtSecurityConfiguration implements WebMvcConfigurer {
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/google", "/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/google", "/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout",
+                                "/api/v1/auth/email-verifications", "/api/v1/auth/email-verifications/confirm",
+                                "/api/v1/auth/password-resets", "/api/v1/auth/password-resets/confirm").permitAll()
                         // 다른 파트 API는 아직 각 컨트롤러의 인증 계약(request attribute)을 사용한다.
                         // G 인증을 전역으로 강제하면 그 계약을 사용하는 기존 API가 SecurityFilterChain에서
                         // 먼저 403으로 차단되므로, G가 소유한 엔드포인트만 JWT를 요구한다.

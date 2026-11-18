@@ -33,6 +33,12 @@ cp src/main/resources/application-secret.example.yml src/main/resources/applicat
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://localhost:3000` | CORS 허용 Origin (쉼표로 구분) |
 | `S3_BUCKET` | `weave-files` | S3 버킷 이름 (local 프로필은 `weave-dev-files`로 고정) |
 | `AWS_REGION` | `ap-northeast-2` | S3 리전 |
+| `MAIL_HOST` | (비어 있음) | 인증번호·비밀번호 재설정 메일 SMTP 서버. dev는 `smtp.gmail.com`. 비어 있으면 발송하지 않는다 (local 프로필은 메일 내용을 WARN 로그로 출력, 그 밖은 503) |
+| `MAIL_PORT` | `587` | SMTP 포트 (STARTTLS) |
+| `MAIL_USERNAME` / `MAIL_PASSWORD` | (비어 있음) | SMTP 계정. Gmail은 2단계 인증을 켠 계정의 **앱 비밀번호**(16자리). 운영은 Secret으로 주입 |
+| `MAIL_FROM` | `MAIL_USERNAME` | 보내는 사람 주소 (Gmail은 로그인 계정과 같아야 한다) |
+| `MAIL_FROM_NAME` | `Weave` | 보내는 사람 이름 |
+| `APP_WEB_BASE_URL` | `http://localhost:5173` | 비밀번호 재설정 메일 링크(`<주소>/#/password-new?token=…`)에 쓰는 프론트 주소 |
 
 ### local 프로필 전용 (`application-local.yml`)
 

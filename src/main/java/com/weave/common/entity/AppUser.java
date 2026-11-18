@@ -63,6 +63,14 @@ public class AppUser {
                 && authSubject.startsWith("password:");
     }
 
+    /** 비밀번호 재설정. 이메일/비밀번호 계정만 호출한다 (Google 계정은 Google에서 관리) */
+    public void changePassword(String newPasswordHash) {
+        if (!hasPasswordCredential()) {
+            throw new IllegalStateException("이메일/비밀번호 계정만 비밀번호를 바꿀 수 있습니다.");
+        }
+        this.passwordHash = newPasswordHash;
+    }
+
     public void updateGoogleProfile(String userName, String email) {
         if (userName != null && !userName.isBlank()) {
             this.userName = userName;
