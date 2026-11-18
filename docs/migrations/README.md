@@ -37,6 +37,15 @@ V1은 **빈 DB와 이미 테이블이 있는 DB 모두에서 실행된다**. 그
 > baseline이 기록되어도 V1은 **건너뛰지 않고 실행**된다. 이전에 `baseline-version: 1`을 쓰던 방식은
 > 테이블이 있는 DB에서 V1을 통째로 건너뛰어, V1에만 있는 객체가 빠진 채로 기동될 수 있었다.
 > `validate-on-migrate: true`이므로 V1 이후 스키마가 엔티티와 안 맞으면 기동이 실패한다.
+>
+> **V1은 기존 테이블의 컬럼 타입을 바꾸지 않는다.** 이미 있는 테이블이면 `CREATE TABLE IF NOT EXISTS`를
+> 건너뛰므로, 예전에 `ddl-auto=update`가 만든 `char(64)`(bpchar) 같은 타입은 그대로 남는다.
+> 컬럼 타입 차이는 새 마이그레이션(`V4__hash_columns_varchar64.sql` 등)에서 `ALTER COLUMN`으로 맞춘다.
+>
+> 반대로 **이미 테이블이 있는 DB에 V1이 새로 실행된 뒤**에는 V2 이후가 정상 동작한다. V2 이후 파일은
+> `CREATE TABLE`/`ADD COLUMN`을 IF NOT EXISTS 없이 쓰므로 V1보다 먼저 수동으로 적용하지 않는다.
+> 예전에 `db/manual`로 V2 내용을 먼저 적용한 DB는 `flyway_schema_history`가 없으면 V2가 `already exists`로 실패하므로,
+> 그런 DB는 배포 전에 3절 점검(`2026-11-18-hash-columns-audit.sql`)으로 확인하고 인프라 담당과 상의한다.
 
 ## 절차
 
@@ -93,7 +102,11 @@ where schemaname = 'public' group by tableowner;
   (기존 RDS에는 이미 있으므로 `V2`는 `ADD COLUMN IF NOT EXISTS` / `CREATE TABLE IF NOT EXISTS` 형태로 작성).
 - **컬럼/테이블이 빠짐(DB에 없음)** → V1이 그 객체를 만들어 준다(테이블이면 컬럼까지, 컬럼이면 해당 컬럼만).
   컬럼 타입/제약까지 빠졌다면 V1이 컬럼을 추가하되 제약은 추가하지 않으므로, `V2`에서 보완한다.
-- **타입·길이·NOT NULL 이 다름** → Hibernate `validate`가 실패할 수 있으니 `V2`에서 `ALTER COLUMN`으로 맞춘다.
+- **타입·길이·NOT NULL 이 다름** → Hibernate `validate`가 실패할 수 있으니 새 마이그레이션(`V4` 등)에서 `ALTER COLUMN`으로 맞춘다.
+  V1은 `CREATE TABLE IF NOT EXISTS`라 기존 테이블의 컬럼 타입을 바꾸지 않는다(빠진 컬럼만 추가된다).
+  2026-11-18 실제 사례: dev RDS의 `ai_analysis.input_hash`가 `char(64)`(bpchar)로 남아 기동 시
+  `Schema-validation ... found [bpchar (Types#CHAR)], but expecting [varchar(64) (Types#VARCHAR)]`로 실패 → `V4`에서 해시 7개 컬럼을 `varchar(64)`로 수정.
+  타입 점검: [`2026-11-18-hash-columns-audit.sql`](2026-11-18-hash-columns-audit.sql) (해시 7개 타입, 64자 초과 값, 전체 컬럼 타입 덤프).
 - `baseline-version: 0`과 V0는 그대로 두고, V1 파일도 함부로 고치지 않는다(빈 DB 생성 기준).
 
 ### 4. 기존 dev RDS 적용 절차 (DB 유지)
@@ -103,7 +116,7 @@ where schemaname = 'public' group by tableowner;
 따라서 기존 데이터를 그대로 두고 아래 순서로 적용한다.
 
 1. **스냅샷**: 적용 직전 RDS 자동 백업 또는 수동 스냅샷을 1회 만든다(되돌릴 지점).
-2. **점검**: 3절 쿼리 실행 결과를 보관한다(테이블 53 / 컬럼 일치 / 소유자 `weave_app`).
+2. **점검**: 3절 쿼리와 `2026-11-18-hash-columns-audit.sql` 실행 결과를 보관한다(테이블 53 / 컬럼 일치 / 소유자 `weave_app` / 해시 7개 타입, 64자 초과 0건).
 3. **배포**: 백엔드를 새 버전으로 배포한다. 기동 시 Flyway가 `flyway_schema_history`를 만들고
    V0 baseline을 기록한 뒤 V1을 실행한다(이미 있는 객체는 `already exists, skipping` 로그와 함께 건너뜀).
 4. **확인**:
@@ -146,3 +159,6 @@ where schemaname = 'public' group by tableowner;
     DB는 `varchar(64)`를 쓴다. 이것이 V1 baseline의 정의이기도 하다.
   - 그러므로 이런 오류가 나도 **DB를 `char(64)`로 바꾸는 마이그레이션을 추가하지 않는다.**
     엔티티에서 `columnDefinition`을 제거하는 것이 수정이다.
+  - 단, 이미 `char(64)`로 만들어진 기존 DB는 엔티티만 고쳐서는 통과하지 못한다. 그 DB에서는
+    `ALTER TABLE ... ALTER COLUMN ... TYPE varchar(64)` 마이그레이션이 필요하다 (`V4__hash_columns_varchar64.sql`).
+    엔티티를 `char`로 되돌리는 것은 답이 아니다(위 실측).
