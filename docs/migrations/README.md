@@ -128,3 +128,11 @@ where schemaname = 'public' group by tableowner;
 - V1에 DDL을 추가할 때는 반드시 "없으면 만들기" 형태로 쓴다. 이미 테이블이 있는 DB에서도 실행되기 때문이다.
 - 운영/개발 DB에 직접 DDL을 실행하지 않는다. 변경은 반드시 마이그레이션 파일로만 한다.
 - `db/manual` 파일을 다시 실행하지 않는다.
+- **스키마(`public`) 자체를 만지지 않는다.** `CREATE SCHEMA`·`ALTER SCHEMA`·`COMMENT ON SCHEMA`·
+  `CREATE EXTENSION`·`GRANT`·`OWNER TO`는 넣지 않는다. 앱 계정(`weave_app`)은 DB `CREATE` 권한과
+  스키마 소유권이 없다.
+  - `CREATE SCHEMA IF NOT EXISTS public`는 아무 것도 하지 않아 보여도 **권한 검사를 먼저** 하므로
+    `42501 permission denied for database`로 기동이 실패한다 (`V1` 26줄에서 실제 발생).
+  - `COMMENT ON SCHEMA public`은 스키마 소유자만 실행할 수 있어 `must be owner of schema public`이 된다.
+  - `pg_dump --schema-only`로 뽑으면 이 두 문이 딸려 오므로, 마이그레이션에 옮길 때 지운다.
+    DDL은 모두 `public.`을 명시하므로 스키마 생성 없이도 동작한다.
