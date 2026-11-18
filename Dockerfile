@@ -18,6 +18,13 @@ RUN ./gradlew bootJar -x test --no-daemon \
 FROM eclipse-temurin:${JAVA_VERSION}-jre
 WORKDIR /app
 
+# OpenTelemetry Java agent 버전 고정
+ARG OTEL_JAVA_AGENT_VERSION=2.33.1
+
+ADD --chmod=644 \
+    https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/download/v${OTEL_JAVA_AGENT_VERSION}/opentelemetry-javaagent.jar \
+    /opt/otel/opentelemetry-javaagent.jar
+
 RUN groupadd --system weave && useradd --system --gid weave weave
 USER weave
 
