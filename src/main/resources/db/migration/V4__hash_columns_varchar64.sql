@@ -13,13 +13,16 @@
 -- USING "컬럼"::varchar(64)를 붙이는 이유: PostgreSQL은 char·text -> varchar(64) 같은
 -- 텍스트 타입 변환에 묵시적 캐스팅을 해 주지 않아, USING이 없으면
 --   "column ... cannot be cast automatically to type character varying(64)"
--- 로 실패한다 (실측). RDS가 char(64)가 아니라 text·varchar(>100) 등으로 다르게 만들어져 있어도
--- 이 문장 하나로 varchar(64)까지 맞춘다. 단, 64자를 넘는 값이 있으면 캐스팅에서 잘려서 저장되므로
--- 배포 전에 아래 점검 쿼리로 64자 초과 값을 확인한다(0건이면 그대로 진행).
+-- 로 실패한다 (실측). RDS가 char(64)가 아니라 text·varchar(>64) 등으로 다르게 만들어져 있어도
+-- 이 문장 하나로 varchar(64)까지 맞춘다.
+-- 단, 명시적 캐스팅은 길이를 줄일 때(text -> varchar(64), varchar(100) -> varchar(64)) 64자 초과 값을
+-- 잘라서 저장한다(실측). 배포 전에 docs/migrations/2026-11-18-hash-columns-audit.sql의
+-- 2)번 점검을 실행해 64자 초과 0건을 확인한다. 해시·다이제스트는 원래 64자 hex라 0건이 정상이고,
+-- 0건이면 char(64) -> varchar(64)는 길이를 줄이지 않으므로 이 경로를 타지 않는다.
 --
 -- password_hash·refresh_token_hash는 #101 대상이 아니고 엔티티 길이도 다르므로(AppUser 100, AuthSession 64)
 -- 이 파일에서 바꾸지 않는다. RDS 점검 결과가 V1과 다를 때 별도로 판단한다.
--- 점검 쿼리는 docs/migrations/2026-11-18-hash-columns-audit.sql에 있다(읽기 전용).
+-- 점검 쿼리: docs/migrations/2026-11-18-hash-columns-audit.sql (읽기 전용)
 
 ALTER TABLE public.ai_analysis       ALTER COLUMN input_hash            TYPE varchar(64) USING input_hash::varchar(64);
 ALTER TABLE public.file_object       ALTER COLUMN sha256                TYPE varchar(64) USING sha256::varchar(64);
