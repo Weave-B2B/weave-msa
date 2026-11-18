@@ -11,7 +11,6 @@ import com.weave.common.repository.ProjectMemberRepository;
 import com.weave.common.security.GoogleIdTokenVerifierService;
 import com.weave.common.security.VerifiedGoogleIdentity;
 import com.weave.global.exception.BusinessException;
-import com.weave.global.exception.GlobalErrorCode;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -21,7 +20,6 @@ import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
-import java.nio.charset.StandardCharsets;
 
 /** G-04: Google ID Token 검증, Weave 사용자 확인, 서비스 access token 발급. */
 @Service
@@ -33,6 +31,7 @@ public class AuthService {
     private final CompanyMemberRepository companyMemberRepository;
     private final ProjectMemberRepository projectMemberRepository;
     private final PasswordEncoder passwordEncoder;
+    private final EmailVerificationService emailVerificationService;
 
     public AuthService(
             GoogleIdTokenVerifierService googleVerifier,
@@ -40,13 +39,15 @@ public class AuthService {
             AppUserRepository appUserRepository,
             CompanyMemberRepository companyMemberRepository,
             ProjectMemberRepository projectMemberRepository,
-            PasswordEncoder passwordEncoder) {
+            PasswordEncoder passwordEncoder,
+            EmailVerificationService emailVerificationService) {
         this.googleVerifier = googleVerifier;
         this.authSessionService = authSessionService;
         this.appUserRepository = appUserRepository;
         this.companyMemberRepository = companyMemberRepository;
         this.projectMemberRepository = projectMemberRepository;
         this.passwordEncoder = passwordEncoder;
+        this.emailVerificationService = emailVerificationService;
     }
 
     @Transactional
@@ -86,14 +87,18 @@ public class AuthService {
         return startSession(user);
     }
 
-    /** MVP 이메일 가입: 가입 직후 바로 로그인한다. 메일 검증은 별도 기능으로 추가한다. */
+    /**
+     * 이메일 가입: 이메일 인증(EmailVerificationService)에서 받은 일회용 토큰이 있어야 가입된다. 가입 직후 바로 로그인한다.
+     * 토큰 소비와 계정 생성은 같은 트랜잭션이라, 가입이 실패하면 토큰도 다시 쓸 수 있다.
+     */
     @Transactional
-    public LoginResult registerWithPassword(String name, String email, String password) {
+    public LoginResult registerWithPassword(String name, String email, String password, String verificationToken) {
         String normalizedEmail = normalizeEmail(email);
-        validatePassword(password);
+        PasswordPolicy.validate(password);
         if (!appUserRepository.findAllByEmailIgnoreCase(normalizedEmail).isEmpty()) {
             throw new BusinessException(CommonErrorCode.AUTH_EMAIL_ALREADY_REGISTERED);
         }
+        emailVerificationService.consume(verificationToken, normalizedEmail);
         AppUser user = appUserRepository.save(AppUser.newPasswordUser(name.trim(), normalizedEmail,
                 passwordEncoder.encode(password)));
         linkPendingInvitations(user, normalizedEmail);
@@ -172,16 +177,6 @@ public class AuthService {
 
     private String normalizeEmail(String email) {
         return email.trim().toLowerCase(java.util.Locale.ROOT);
-    }
-
-    private void validatePassword(String password) {
-        if (password.getBytes(StandardCharsets.UTF_8).length > 72
-                || !password.matches(".*[A-Za-z].*")
-                || !password.matches(".*\\d.*")
-                || !password.matches(".*[^A-Za-z0-9].*")) {
-            throw new BusinessException(GlobalErrorCode.INVALID_INPUT,
-                    "비밀번호는 영문·숫자·특수문자를 각각 포함해야 하며 UTF-8 기준 72바이트 이하여야 합니다.");
-        }
     }
 
     public record LoginResult(GoogleLoginResponse response, String refreshToken, long refreshTokenExpiresInSeconds) { }

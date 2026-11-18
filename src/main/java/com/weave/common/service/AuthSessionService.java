@@ -12,6 +12,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -76,6 +77,14 @@ public class AuthSessionService {
             session.revoke();
             sessionRepository.save(session);
         });
+    }
+
+    /** 비밀번호 재설정 등: 사용자의 모든 로그인 세션을 끝낸다 (다른 기기 포함) */
+    @Transactional
+    public void revokeAllForUser(UUID userId) {
+        List<AuthSession> active = sessionRepository.findAllByUserIdAndRevokedAtIsNull(userId);
+        active.forEach(AuthSession::revoke);
+        sessionRepository.saveAll(active);
     }
 
     @Transactional(readOnly = true)

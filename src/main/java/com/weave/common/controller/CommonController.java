@@ -91,7 +91,8 @@ public class CommonController {
     @PostMapping("/auth/register")
     public ResponseEntity<GoogleLoginResponse> registerWithPassword(
             @Valid @RequestBody PasswordRegistrationRequest request) {
-        AuthService.LoginResult result = authService.registerWithPassword(request.name(), request.email(), request.password());
+        AuthService.LoginResult result = authService.registerWithPassword(request.name(), request.email(), request.password(),
+                request.verificationToken());
         return ResponseEntity.status(201)
                 .header(HttpHeaders.SET_COOKIE,
                         refreshCookie(result.refreshToken(), result.refreshTokenExpiresInSeconds()).toString())

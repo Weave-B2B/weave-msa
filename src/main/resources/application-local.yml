@@ -26,3 +26,8 @@ storage:
 weave:
   changerequest:
     initial-progress-status: ${CHANGE_REQUEST_INITIAL_PROGRESS_STATUS:RECEIVED}
+
+# 메일: MAIL_HOST가 없으면 인증번호·재설정 링크를 메일 대신 로그(WARN)에 출력한다. 실제로 보내려면 application-secret.yml에 MAIL_* 설정
+app:
+  mail:
+    log-when-unconfigured: true
