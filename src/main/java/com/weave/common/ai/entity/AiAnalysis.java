@@ -38,7 +38,9 @@ public class AiAnalysis {
     @Column(name = "prompt_version", length = 100)
     private String promptVersion;
 
-    @Column(name = "input_hash", length = 64, columnDefinition = "char(64)")
+    // DB는 varchar(64)다(V1 baseline). columnDefinition = "char(64)"는 PostgreSQL에서 bpchar(Types#CHAR)로 읽혀
+    // Hibernate validate가 실패한다. 길이만 지정한다.
+    @Column(name = "input_hash", length = 64)
     private String inputHash;
 
     @JdbcTypeCode(SqlTypes.JSON)

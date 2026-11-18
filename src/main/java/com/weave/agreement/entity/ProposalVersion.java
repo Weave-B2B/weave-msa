@@ -39,7 +39,7 @@ public class ProposalVersion {
     @Column(name = "proposal_currency", nullable = false, length = 3)
     private String proposalCurrency;
 
-    @Column(name = "proposal_content_hash", length = 64, columnDefinition = "char(64)")
+    @Column(name = "proposal_content_hash", length = 64)
     private String proposalContentHash;
 
     @Column(name = "frozen_at")

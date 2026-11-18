@@ -49,8 +49,7 @@ public class RequestSource {
             name = "source_content_hash",
             nullable = false,
             updatable = false,
-            length = 64,
-            columnDefinition = "char(64)"
+            length = 64
     )
     private String sourceContentHash;
 

@@ -35,7 +35,7 @@ public class RunOperation {
     @Column(name = "request_type", nullable = false, updatable = false, length = 30)
     private String requestType;
 
-    @Column(name = "request_digest", nullable = false, updatable = false, length = 64, columnDefinition = "char(64)")
+    @Column(name = "request_digest", nullable = false, updatable = false, length = 64)
     private String requestDigest;
 
     @JdbcTypeCode(SqlTypes.JSON)

@@ -136,3 +136,13 @@ where schemaname = 'public' group by tableowner;
   - `COMMENT ON SCHEMA public`은 스키마 소유자만 실행할 수 있어 `must be owner of schema public`이 된다.
   - `pg_dump --schema-only`로 뽑으면 이 두 문이 딸려 오므로, 마이그레이션에 옮길 때 지운다.
     DDL은 모두 `public.`을 명시하므로 스키마 생성 없이도 동작한다.
+- **엔티티에 `columnDefinition = "char(64)"`를 쓰지 않는다.** PostgreSQL의 `char` 컬럼은 JDBC가
+  `bpchar (Types#CHAR)`로 보고하는데, Hibernate 6.6은 이 정의를 `Types#VARCHAR`로 기대하므로
+  **DB 타입을 `char`·`varchar` 어느 쪽으로 맞춰도 validate가 통과하지 않는다.**
+  - 실제 오류: `Schema-validation: wrong column type encountered in column [input_hash] in table [ai_analysis];
+    found [bpchar (Types#CHAR)], but expecting [char(64) (Types#VARCHAR)]`
+  - DB와 엔티티를 둘 다 `char(64)`로 일치시켜도 같은 오류가 난다(실측).
+  - 해시·다이제스트 컬럼은 `@Column(name = "...", length = 64)`처럼 **길이만** 지정하고,
+    DB는 `varchar(64)`를 쓴다. 이것이 V1 baseline의 정의이기도 하다.
+  - 그러므로 이런 오류가 나도 **DB를 `char(64)`로 바꾸는 마이그레이션을 추가하지 않는다.**
+    엔티티에서 `columnDefinition`을 제거하는 것이 수정이다.

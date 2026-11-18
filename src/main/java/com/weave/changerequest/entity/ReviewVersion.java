@@ -64,7 +64,7 @@ public class ReviewVersion {
     @Column(name = "acceptance_required", nullable = false)
     private Boolean acceptanceRequired;
 
-    @Column(name = "review_content_hash", length = 64, columnDefinition = "char(64)")
+    @Column(name = "review_content_hash", length = 64)
     private String reviewContentHash;
 
     @Column(name = "frozen_at")

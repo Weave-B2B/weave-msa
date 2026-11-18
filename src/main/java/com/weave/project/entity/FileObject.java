@@ -44,7 +44,7 @@ public class FileObject {
     @Column(name = "size_bytes", nullable = false)
     private Long sizeBytes;
 
-    @Column(name = "sha256", nullable = false, length = 64, columnDefinition = "char(64)")
+    @Column(name = "sha256", nullable = false, length = 64)
     private String sha256;
 
     @Enumerated(EnumType.STRING)

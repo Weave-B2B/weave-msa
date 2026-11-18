@@ -39,7 +39,7 @@ public class InternalApproval {
     @Column(name = "approval_reason", columnDefinition = "text")
     private String approvalReason;
 
-    @Column(name = "approved_content_hash", length = 64, columnDefinition = "char(64)")
+    @Column(name = "approved_content_hash", length = 64)
     private String approvedContentHash;
 
     @Column(name = "requested_at", nullable = false)
