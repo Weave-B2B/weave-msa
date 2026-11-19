@@ -24,6 +24,8 @@ ARG OTEL_JAVA_AGENT_VERSION=2.33.1
 ADD --chmod=644 \
     https://github.com/open-telemetry/opentelemetry-java-instrumentation/releases/download/v${OTEL_JAVA_AGENT_VERSION}/opentelemetry-javaagent.jar \
     /opt/otel/opentelemetry-javaagent.jar
+RUN chmod 755 /opt/otel \
+    && chmod 644 /opt/otel/opentelemetry-javaagent.jar
 
 RUN groupadd --system weave && useradd --system --gid weave weave
 USER weave
