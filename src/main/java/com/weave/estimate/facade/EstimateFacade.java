@@ -45,6 +45,21 @@ public class EstimateFacade {
         estimateService.assertMatchesAgent3(reviewVersionId, output, actorMemberId);
     }
 
+    public void captureCalculation(UUID reviewId, JsonNode output, UUID actor) {
+        estimateService.captureCalculation(reviewId, output, actor);
+    }
+
+    public void assertCalculationApprovable(UUID reviewVersionId) {
+        estimateService.assertCalculationApprovable(reviewVersionId);
+    }
+
+    /** 저장된 산정 라인으로 만든 계산식 v1 스냅샷(금액·소요 영업일). 라인이 없으면 null. */
+    public com.weave.estimate.dto.CalculationDtos.CalculationResponse calculateForReview(
+            UUID reviewVersionId, UUID actorMemberId,
+            com.weave.estimate.dto.CalculationDtos.PreviousInput previous) {
+        return estimateService.calculateForReview(reviewVersionId, actorMemberId, previous);
+    }
+
     public InternalApprovalResponse createInternalApproval(
             UUID proposalVersionId,
             UUID pmMemberId,

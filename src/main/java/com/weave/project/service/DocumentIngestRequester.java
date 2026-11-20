@@ -16,6 +16,7 @@ public class DocumentIngestRequester {
     private final ApplicationEventPublisher eventPublisher;
 
     public void request(DocumentVersion version) {
+        if (version.getDocument().getDocumentType().isImpactOnly()) return;
         Project project = version.getDocument().getProject();
         FileObject file = version.getFileObject();
         eventPublisher.publishEvent(new DocumentIngestRequestedEvent(

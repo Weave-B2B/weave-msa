@@ -95,12 +95,13 @@ import static org.mockito.Mockito.verify;
  * 2. PM 견적 수정 -> 총괄 문서 재생성 -> E 초안 수정 -> 이전 승인 무효화(SUPERSEDED) 차단 -> 재승인 -> 전달 라이프사이클
  * 3. A 기준선 생성 실패 시 원자적 롤백 & PostgreSQL uk_agreement_item_stable_key 제약 직접 위반 검증
  */
+@org.springframework.test.context.TestPropertySource(properties={"app.calc.policy-status=CONFIRMED", "app.calc.require-confirmed-policy=true"})
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
 @Import({
         RunStateService.class, RunCoordinationService.class,
-        EstimateService.class, EstimateFacade.class,
+        EstimateService.class, EstimateFacade.class, com.weave.estimate.service.EstimateCalculationService.class,
         AgreementService.class, AgreementFacade.class,
         EstimateChangedListener.class,
         RunCoordinationToAgreementIntegrationTest.Config.class
@@ -131,6 +132,7 @@ class RunCoordinationToAgreementIntegrationTest {
     private RunCoordinationService coordinationService;
     @Autowired
     private EstimateService estimateService;
+    @Autowired private com.weave.estimate.service.EstimateCalculationService calculationService;
     @Autowired
     private EstimateFacade estimateFacade;
     @Autowired
@@ -357,6 +359,14 @@ class RunCoordinationToAgreementIntegrationTest {
 
         a3.put("review_required", true);
         a3.put("billing_authorized", false);
+        var calculation = calculationService.calculate(new com.weave.estimate.dto.CalculationDtos.CalculationRequest(
+            rateCardId.toString(), projectId.toString(), List.of(new com.weave.estimate.dto.CalculationDtos.LineInput(
+                "E1L1", "BE", BigDecimal.valueOf(md), null, null)),
+            new com.weave.estimate.dto.CalculationDtos.AdjustmentsInput("CONFIRMED_NONE", null, null, null), null));
+        ObjectNode pricing = mapper.valueToTree(calculation.pricing());
+        calculation.snapshot().forEach((k,v)->pricing.set(k,mapper.valueToTree(v)));
+        a3.set("pricing", pricing); a3.set("schedule_detail", mapper.valueToTree(calculation.schedule()));
+        a3.put("contract_version", "agent3-run/2");
         return a3;
     }
 
@@ -530,6 +540,134 @@ class RunCoordinationToAgreementIntegrationTest {
         assertThat(successfulDelivery.deliveryRecordId()).isNotNull();
         ProposalVersion frozenFinal = proposalRepository.findById(p1.getProposalVersionId()).orElseThrow();
         assertThat(frozenFinal.getFrozenAt()).isNotNull();
+    }
+
+    // =========================================================================
+    // 테스트 4: 계산식 v1 — PM 수정 후 pricing 재생성, 옛 스냅샷 거부, 협의안 금액 = 공급가액
+    // =========================================================================
+
+    @Test
+    @DisplayName("4. 계산식 v1: PM 수정 시 pricing을 같은 계산기로 재생성하고, 옛 공급가액이 남은 결과는 거부하며, 협의안 금액은 공급가액과 일치")
+    void test4_calcV1PricingStaysConsistentAcrossPmEditCommitAndProposal() throws Exception {
+        RunStateView runView = runStateService.create(actorId, new CreateRunRequest(projectId, changeRequestId));
+        UUID runId = runView.runId();
+        ExecutionReceiptView leaseA1 = coordinationService.acquireExecution(
+                actorId, runId, new AcquireExecutionRequest(AgentType.AGENT1, 0L, "c-acq-a1", 600, false));
+        coordinationService.commitExecution(actorId, runId, new FencedCommitRequest(
+                AgentType.AGENT1, 1L, "c-com-a1", "a1-res", leaseA1.executionToken(),
+                ResultExecutionStatus.COMPLETED, List.of(), buildRealAgent1Output(), RunStatus.RUNNING));
+        ExecutionReceiptView leaseA2 = coordinationService.acquireExecution(
+                actorId, runId, new AcquireExecutionRequest(AgentType.AGENT2, 2L, "c-acq-a2", 600, false));
+        coordinationService.commitExecution(actorId, runId, new FencedCommitRequest(
+                AgentType.AGENT2, 3L, "c-com-a2", "a2-res", leaseA2.executionToken(),
+                ResultExecutionStatus.COMPLETED, List.of("a1-res"), buildRealAgent2Output(), RunStatus.RUNNING));
+        ExecutionReceiptView leaseA3 = coordinationService.acquireExecution(
+                actorId, runId, new AcquireExecutionRequest(AgentType.AGENT3, 4L, "c-acq-a3", 600, false));
+        ObjectNode a3Initial = buildRealAgent3Output(5.0, 2500000L, 3500000L, "초기 제안 문안");
+        a3Initial.put("contract_version", "agent3-run/2");
+
+        coordinationService.commitExecution(actorId, runId, new FencedCommitRequest(
+                AgentType.AGENT3, 5L, "c-com-a3", "a3-res", leaseA3.executionToken(),
+                ResultExecutionStatus.COMPLETED, List.of("a1-res", "a2-res"), a3Initial, RunStatus.RUNNING));
+
+        // 요약 조회: 공급가액·부가세·총액이 같은 계산기로 채워진다.
+        var summary = estimateService.getEstimateSummary(reviewVersionId, actorId);
+        assertThat(summary.totalPrice()).isEqualByComparingTo("3500000");
+        assertThat(summary.supplyAmount()).isEqualByComparingTo("3500000");
+        assertThat(summary.vat()).isEqualByComparingTo("350000");
+        assertThat(summary.grandTotal()).isEqualByComparingTo("3850000");
+        assertThat(summary.scheduleDays()).isNull();
+        assertThat(summary.estimatedCompletionDate()).isNull();
+
+        // PM 수정(5.0 → 4.0 MD): 새 결과의 pricing은 옛 값이 아니라 재계산 값이어야 한다.
+        EstimateLine line = estimateLineRepository.findByRequestItemId(requestItemId).get(0);
+        estimateService.updateEstimateLine(line.getEstimateLineId(),
+                new EstimateLineUpdateRequest("PM 협의 감축", jobRoleId, roleRateId, BigDecimal.valueOf(4.0), "SDK 재사용률 상향", "요구사항 단순화"),
+                actorId);
+        CoordinatedRunView afterEdit = coordinationService.getCoordinatedRun(actorId, runId);
+        String editedResultId = afterEdit.state().agents().get("agent3").currentResultId();
+        com.fasterxml.jackson.databind.JsonNode edited = mapper.readTree(
+                resultRepository.findByRunIdAndResultId(runId, editedResultId).orElseThrow().getResultPayload());
+        assertThat(edited.path("contract_version").asText()).isEqualTo("agent3-run/2");
+        assertThat(edited.path("pricing").path("supply_amount").asLong()).isEqualTo(2800000L);
+        assertThat(edited.path("pricing").path("vat_amount").asLong()).isEqualTo(280000L);
+        assertThat(edited.path("pricing").path("total_with_vat").asLong()).isEqualTo(3080000L);
+        assertThat(edited.path("pricing").path("supply_delta").asLong()).isEqualTo(-700000L);
+        assertThat(edited.path("pricing").path("md_delta").asText()).isEqualTo("-1");
+        assertThat(edited.path("pricing").path("calculated_by").asText()).isEqualTo(actorId.toString());
+        assertThat(edited.path("schedule_detail").path("work_business_days_by_role").path("BE").asInt()).isEqualTo(4);
+        assertThat(edited.path("schedule_detail").path("estimated_end_date").isNull()).isTrue();
+
+        // 문서 재생성 커밋에 옛 공급가액(350만 원)이 남아 있으면 최종 승인 단계에서 거부한다.
+        long rev = afterEdit.state().stateRevision();
+        ExecutionReceiptView leaseRegen = coordinationService.acquireExecution(
+                actorId, runId, new AcquireExecutionRequest(AgentType.AGENT3, rev, "c-acq-regen", 600, false));
+        ObjectNode stale = buildRealAgent3Output("PM 협의 감축", "SDK 재사용률 상향", 4.0, 2000000L, 2800000L, "수정된 280만원 반영 협의안입니다.");
+        stale.put("contract_version", "agent3-run/2");
+        ((ObjectNode) stale.path("pricing")).put("formula_version", "calc-v1").put("total_md", "4")
+                .put("supply_amount", 3500000L).put("vat_amount", 350000L).put("total_with_vat", 3850000L);
+        assertThatThrownBy(() -> estimateFacade.assertMatchesAgent3(reviewVersionId, stale, actorId))
+                .isInstanceOf(BusinessException.class);
+
+        ObjectNode regenerated = stale.deepCopy();
+        ((ObjectNode) regenerated.path("pricing")).put("supply_amount", 2800000L).put("vat_amount", 280000L)
+                .put("total_with_vat", 3080000L);
+        coordinationService.commitExecution(actorId, runId, new FencedCommitRequest(
+                AgentType.AGENT3, leaseRegen.stateRevision(), "c-regen", "a3-regen-res", leaseRegen.executionToken(),
+                ResultExecutionStatus.COMPLETED, List.of("a1-res", "a2-res"), regenerated, RunStatus.RUNNING));
+        CoordinatedRunView afterCommit = coordinationService.getCoordinatedRun(actorId, runId);
+        long revApprove = afterCommit.state().stateRevision();
+        ReviewBundleView bundle = new ReviewBundleView(
+                Map.of("agent1", "a1-res", "agent2", "a2-res", "agent3", "a3-regen-res"),
+                coordinationService.payloadFingerprint(regenerated.path("documents")));
+        coordinationService.requestFinalReview(actorId, runId, new RequestFinalReviewRequest(revApprove, "c-rev", bundle));
+        coordinationService.finalReviewDecision(actorId, runId, new FinalReviewDecisionRequest(revApprove + 1, "c-app", bundle, "PM", "approve"));
+
+        // 협의안 금액 = 계산식 v1 공급가액(VAT 별도) = AI 결과의 supply_amount = DB 라인 재계산 값
+        ProposalVersion proposal = proposalRepository.findByReviewVersionIdOrderByProposalVersionNoDesc(reviewVersionId).get(0);
+        assertThat(proposal.getProposedAmount()).isEqualByComparingTo(BigDecimal.valueOf(2800000));
+        UUID proposalId=proposal.getProposalVersionId();
+        entityManager.flush(); entityManager.clear();
+        assertThat(proposalRepository.findById(proposalId).orElseThrow().getCalculationSnapshotHash())
+                .isEqualTo(regenerated.path("pricing").path("input_hash").asText());
+        assertThat(estimateService.getEstimateSummary(reviewVersionId, actorId).supplyAmount())
+                .isEqualByComparingTo(proposal.getProposedAmount());
+    }
+
+    @Test
+    @DisplayName("5. 경비·할인 저장 후 공수 수정에도 조정값을 유지하고, 오래된 수정 요청을 거절한다")
+    void test5_adjustmentsSurvivePmEditAndReapprovalUsesSupplyAmount() throws Exception {
+        UUID runId = runStateService.create(actorId,new CreateRunRequest(projectId,changeRequestId)).runId();
+        var a1=coordinationService.acquireExecution(actorId,runId,new AcquireExecutionRequest(AgentType.AGENT1,0L,"p-a1",600,false));
+        coordinationService.commitExecution(actorId,runId,new FencedCommitRequest(AgentType.AGENT1,a1.stateRevision(),"p-c1","a1-res",a1.executionToken(),ResultExecutionStatus.COMPLETED,List.of(),buildRealAgent1Output(),RunStatus.RUNNING));
+        var a2=coordinationService.acquireExecution(actorId,runId,new AcquireExecutionRequest(AgentType.AGENT2,2L,"p-a2",600,false));
+        coordinationService.commitExecution(actorId,runId,new FencedCommitRequest(AgentType.AGENT2,a2.stateRevision(),"p-c2","a2-res",a2.executionToken(),ResultExecutionStatus.COMPLETED,List.of("a1-res"),buildRealAgent2Output(),RunStatus.RUNNING));
+        var a3=coordinationService.acquireExecution(actorId,runId,new AcquireExecutionRequest(AgentType.AGENT3,4L,"p-a3",600,false));
+        coordinationService.commitExecution(actorId,runId,new FencedCommitRequest(AgentType.AGENT3,a3.stateRevision(),"p-c3","a3-res",a3.executionToken(),ResultExecutionStatus.COMPLETED,List.of("a1-res","a2-res"),buildRealAgent3Output(5,2500000,3500000,"초안"),RunStatus.RUNNING));
+        var original=estimateService.getEstimateSummary(reviewVersionId,actorId);
+        var adjustments=new com.weave.estimate.dto.CalculationDtos.AdjustmentsInput("ENTERED",
+            List.of(new com.weave.estimate.dto.CalculationDtos.ExpenseInput("API",new BigDecimal("100000"),true,new BigDecimal("100000"),null,null)),
+            List.of(new com.weave.estimate.dto.CalculationDtos.SeparateItemInput("라이선스",new BigDecimal("200000"),new BigDecimal("150000"))),
+            new com.weave.estimate.dto.CalculationDtos.DiscountInput(new BigDecimal("100000"),null));
+        var edit=new com.weave.estimate.dto.CalculationDtos.PricingEdit(original.pricing().path("input_hash").asText(),adjustments,"PM 조정");
+        var updated=estimateService.updatePricing(reviewVersionId,edit,actorId);
+        assertThat(updated.supplyAmount()).isEqualByComparingTo("3700000");
+        assertThatThrownBy(()->estimateService.updatePricing(reviewVersionId,edit,actorId)).isInstanceOf(BusinessException.class);
+        var line=estimateLineRepository.findByRequestItemId(requestItemId).get(0);
+        estimateService.updateEstimateLine(line.getEstimateLineId(),new EstimateLineUpdateRequest(line.getTask(),jobRoleId,roleRateId,new BigDecimal("4"),line.getAssumptions(),"공수 감축"),actorId);
+        var after=estimateService.getEstimateSummary(reviewVersionId,actorId);
+        assertThat(after.totalPrice()).isEqualByComparingTo("2800000");
+        assertThat(after.supplyAmount()).isEqualByComparingTo("3000000");
+        assertThat(after.grandTotal()).isEqualByComparingTo("3300000");
+        var run=coordinationService.getCoordinatedRun(actorId,runId);
+        ObjectNode raw=(ObjectNode) mapper.readTree(resultRepository.findByRunIdAndResultId(runId,run.state().agents().get("agent3").currentResultId()).orElseThrow().getResultPayload());
+        assertThat(raw.path("documents").isEmpty()).isTrue();
+        assertThat(raw.path("pricing").path("discount_amount").asLong()).isEqualTo(100000L);
+        assertThat(raw.path("pricing").path("supply_amount").asLong()).isEqualTo(3000000L);
+        // E draft text changes can be reapproved against the supply amount, not the labor subtotal.
+        var proposal=agreementService.createVersion(new ProposalCreateRequest(reviewVersionId,"조정 견적",after.supplyAmount(),"KRW"),actorId);
+        var approved=estimateService.approveProposal(proposal.proposalVersionId(),new ApprovalRequest(proposal.contentHash(),"검토"),actorId);
+        assertThat(approved.internalApprovalStatus()).isEqualTo("APPROVED");
     }
 
     // =========================================================================

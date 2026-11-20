@@ -51,6 +51,9 @@ public class DocumentChunkService {
                                    ManualChunkCreateRequest request) {
         Project project = accessChecker.getProjectAsPm(projectId, member);
         DocumentVersion version = documentService.getVersionInProject(project, documentId, documentVersionId);
+        if (version.getDocument().getDocumentType().isImpactOnly()) {
+            throw new BusinessException(com.weave.global.exception.GlobalErrorCode.INVALID_INPUT, "영향 산정 자료를 계약 근거 청크로 등록할 수 없습니다.");
+        }
         if (request.startOffset() != null && request.endOffset() != null
                 && request.endOffset() < request.startOffset()) {
             throw new BusinessException(ProjectErrorCode.CHUNK_POSITION_INVALID);

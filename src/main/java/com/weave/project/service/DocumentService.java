@@ -62,7 +62,9 @@ public class DocumentService {
     @Transactional
     public DocumentCreateResponse create(UUID projectId, CurrentMember member, DocumentCreateRequest request) {
         Project project = accessChecker.getProjectAsPmForUpdate(projectId, member);
-        FileObject file = fileObjectService.getContractDocumentFile(project, request.fileObjectId());
+        FileObject file = request.documentType().isImpactOnly()
+                ? fileObjectService.getImpactWorkbookFile(project, request.fileObjectId())
+                : fileObjectService.getContractDocumentFile(project, request.fileObjectId());
         Document document = documentRepository.save(Document.create(project, request.documentTitle().trim(),
                 request.documentType(), issueDocumentCode(project, request.documentType()), member.companyMemberId()));
         DocumentVersion version = documentVersionRepository.save(DocumentVersion.create(document, file, 1,
@@ -77,7 +79,9 @@ public class DocumentService {
                                              DocumentVersionCreateRequest request) {
         Project project = accessChecker.getProjectAsPmForUpdate(projectId, member);
         Document document = getDocument(project, documentId);
-        FileObject file = fileObjectService.getContractDocumentFile(project, request.fileObjectId());
+        FileObject file = document.getDocumentType().isImpactOnly()
+                ? fileObjectService.getImpactWorkbookFile(project, request.fileObjectId())
+                : fileObjectService.getContractDocumentFile(project, request.fileObjectId());
         int versionNo = documentVersionRepository.findMaxVersionNo(document) + 1;
         DocumentVersion version = documentVersionRepository.save(DocumentVersion.create(document, file, versionNo,
                 approvalOrDraft(request.documentApprovalStatus()), request.documentEffectiveDate(),
@@ -193,6 +197,11 @@ public class DocumentService {
     private DocumentCreateResponse afterVersionCreated(Project project, DocumentVersion version,
                                                        BaselineApplyRequest apply, CurrentMember member) {
         UUID createdBaselineId = null;
+        if (version.getDocument().getDocumentType().isImpactOnly()) {
+            if (apply != null) throw new BusinessException(com.weave.global.exception.GlobalErrorCode.INVALID_INPUT,
+                    "일정·공수 자료는 계약 판단 기준선에 포함할 수 없습니다.");
+            return DocumentCreateResponse.of(version, null);
+        }
         if (apply != null) {
             createdBaselineId = baselineService.createWithNewVersion(project, version, apply.roleOrDefault(),
                     apply.baselineEffectiveDate(), apply.changeReason(), member.companyMemberId()).baselineId();

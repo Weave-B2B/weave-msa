@@ -198,4 +198,13 @@ class BaselineServiceTest {
         ReflectionTestUtils.setField(version, "documentVersionId", UUID.randomUUID());
         return version;
     }
+    @Test
+    void 일정엑셀은_참고문서_역할로도_계약기준선에_넣을_수_없다() {
+        var v = version(document("일정", DocumentType.IMPACT_WORKBOOK), 1, DocumentApprovalStatus.APPROVED);
+        when(documentVersionRepository.findAllInProject(anyList(), any(Project.class))).thenReturn(List.of(v));
+        var request = new BaselineCreateRequest(List.of(new BaselineDocumentInput(v.getDocumentVersionId(), JudgmentRole.REFERENCE)), null, null, null, null);
+        assertThrows(BusinessException.class, () -> service.create(project.getProjectId(), pm, request));
+        org.mockito.Mockito.verify(baselineRepository, org.mockito.Mockito.never()).save(any());
+    }
+
 }

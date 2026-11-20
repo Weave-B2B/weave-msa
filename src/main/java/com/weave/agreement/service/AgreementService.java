@@ -120,7 +120,7 @@ public class AgreementService {
         int version = latest.map(p -> p.getProposalVersionNo() + 1).orElse(1);
         ProposalVersion saved = proposalRepository.save(ProposalVersion.create(request.reviewVersionId(), version,
                 request.proposalText(), money(request.proposedAmount()), request.currency(),
-                hash(request.proposalText(), request.proposedAmount(), request.currency()), actorId, now()));
+                hash(request.proposalText(), request.proposedAmount(), request.currency(), request.calculationSnapshotHash()), actorId, now(), request.calculationSnapshotHash())) ;
         recordAudit(review.projectId(), "PROPOSAL_VERSION", saved.getProposalVersionId(), "CREATED",
                 actorId, Map.of(), proposalAuditValues(saved), null, saved.getCreatedAt());
         return toProposal(saved);
@@ -161,7 +161,7 @@ public class AgreementService {
         Map<String, Object> before = proposalAuditValues(proposal);
         estimateFacade.invalidateProposalApproval(proposalId);
         proposal.updateDraft(request.proposalText(), money(request.proposedAmount()), request.currency(),
-                hash(request.proposalText(), request.proposedAmount(), request.currency()));
+                hash(request.proposalText(), request.proposedAmount(), request.currency(), proposal.getCalculationSnapshotHash()));
         recordAudit(projectId, "PROPOSAL_VERSION", proposalId, "UPDATED", actorId,
                 before, proposalAuditValues(proposal), null, now());
         return toProposal(proposal);
@@ -389,7 +389,7 @@ public class AgreementService {
         return new ProposalResponse(p.getProposalVersionId(), p.getReviewVersionId(), p.getProposalVersionNo(),
                 p.getProposalText(), p.getProposedAmount(), p.getProposalCurrency(), p.getProposalContentHash(),
                 p.getFrozenAt() == null ? ProposalStatus.DRAFT : ProposalStatus.DELIVERED,
-                p.getFrozenAt(), p.getCreatedAt(), p.getCreatedBy());
+                p.getFrozenAt(), p.getCreatedAt(), p.getCreatedBy(), p.getCalculationSnapshotHash());
     }
 
     private DeliveryResponse toDelivery(DeliveryRecord d, UUID proposalId) {
@@ -411,10 +411,11 @@ public class AgreementService {
 
     private OffsetDateTime now() { return OffsetDateTime.now(clock); }
 
-    private String hash(String text, BigDecimal amount, String currency) {
+    private String hash(String text, BigDecimal amount, String currency) { return hash(text,amount,currency,null); }
+    private String hash(String text, BigDecimal amount, String currency, String snapshotHash) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(
-                    (text + "\n" + money(amount).toPlainString() + "\n" + currency)
+                    (text + "\n" + money(amount).toPlainString() + "\n" + currency + (snapshotHash==null ? "" : "\ncalc:"+snapshotHash))
                             .getBytes(StandardCharsets.UTF_8));
             return java.util.HexFormat.of().formatHex(digest);
         } catch (NoSuchAlgorithmException e) {

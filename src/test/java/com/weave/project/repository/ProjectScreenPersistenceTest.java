@@ -42,6 +42,7 @@ class ProjectScreenPersistenceTest {
     @Autowired private EntityManager em;
     @Autowired private ProjectRepository projectRepository;
     @Autowired private DocumentRepository documentRepository;
+    @Autowired private DocumentVersionRepository documentVersionRepository;
     @Autowired private BaselineDocumentRepository baselineDocumentRepository;
     @Autowired private BaselineRepository baselineRepository;
     @Autowired private DocumentChunkRepository documentChunkRepository;
@@ -111,4 +112,28 @@ class ProjectScreenPersistenceTest {
         assertThat(documentChunkRepository.findByDocumentVersionAndPageNumber(contractV1, 2, page).getContent())
                 .extracting(DocumentChunk::getChunkOrigin).containsExactly(DocumentChunk.ORIGIN_MANUAL);
     }
+    @Test
+    void 일정자료_쿼리는_승인과_적용일을_확인하고_버전을_고정한다() {
+        var doc=Document.create(project,"일정",DocumentType.IMPACT_WORKBOOK,"IMP-001",memberId);
+        em.persist(doc);
+        var file=FileObject.createPending(companyId,project,"k/"+UUID.randomUUID(),"schedule.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",100,"a".repeat(64),FilePurpose.IMPACT_WORKBOOK,memberId);
+        file.markUploaded(); em.persist(file);
+        var approved=DocumentVersion.create(doc,file,1,DocumentApprovalStatus.APPROVED,LocalDate.of(2026,11,19),memberId); em.persist(approved);
+        var draft=DocumentVersion.create(doc,file,2,DocumentApprovalStatus.DRAFT,LocalDate.of(2026,11,19),memberId); em.persist(draft);
+        var future=DocumentVersion.create(doc,file,3,DocumentApprovalStatus.APPROVED,LocalDate.of(2026,11,20),memberId); em.persist(future);
+        em.flush(); em.clear();
+        var found=documentVersionRepository.findImpactWorkbooks(project.getProjectId(),DocumentType.IMPACT_WORKBOOK,
+            DocumentApprovalStatus.APPROVED,com.weave.project.entity.enums.ProcessingStatus.STORED,LocalDate.of(2026,11,19),PageRequest.of(0,1));
+        assertThat(found).extracting(DocumentVersion::getDocumentVersionId).containsExactly(approved.getDocumentVersionId());
+        assertThat(found.getFirst().getExtractionRequestId()).isNull();
+        assertThat(documentVersionRepository.findImpactWorkbooks(project.getProjectId(),DocumentType.IMPACT_WORKBOOK,
+            DocumentApprovalStatus.APPROVED,com.weave.project.entity.enums.ProcessingStatus.STORED,LocalDate.of(2026,11,18),PageRequest.of(0,1))).isEmpty();
+        var facade = new com.weave.project.facade.ProjectFacade(projectRepository,null,documentVersionRepository,
+            documentChunkRepository,baselineRepository,baselineDocumentRepository,null,null,null,null);
+        // 조회 당시 날짜와 관계없이, 잘못된 버전·해시로는 승인할 수 없다.
+        org.junit.jupiter.api.Assertions.assertThrows(com.weave.global.exception.BusinessException.class,
+            ()->facade.assertImpactWorkbookCurrent(project.getProjectId(),UUID.randomUUID(),"wrong"));
+    }
+
 }

@@ -28,7 +28,12 @@ public final class AgreementDtos {
     public record ProposalCreateRequest(@NotNull UUID reviewVersionId,
             @NotBlank String proposalText,
             @NotNull @DecimalMin("0.00") BigDecimal proposedAmount,
-            @NotBlank @Pattern(regexp = "[A-Z]{3}") String currency) {}
+            @NotBlank @Pattern(regexp = "[A-Z]{3}") String currency,
+            @Pattern(regexp="[a-f0-9]{64}") String calculationSnapshotHash) {
+        public ProposalCreateRequest(UUID reviewVersionId,String proposalText,BigDecimal proposedAmount,String currency) {
+            this(reviewVersionId,proposalText,proposedAmount,currency,null);
+        }
+    }
 
     public record ProposalUpdateRequest(@NotBlank String proposalText,
             @NotNull @DecimalMin("0.00") BigDecimal proposedAmount,
@@ -36,7 +41,13 @@ public final class AgreementDtos {
 
     public record ProposalResponse(UUID proposalVersionId, UUID reviewVersionId, int versionNo,
             String proposalText, BigDecimal proposedAmount, String currency, String contentHash,
-            ProposalStatus status, OffsetDateTime frozenAt, OffsetDateTime createdAt, UUID createdBy) {}
+            ProposalStatus status, OffsetDateTime frozenAt, OffsetDateTime createdAt, UUID createdBy,
+            String calculationSnapshotHash) {
+        public ProposalResponse(UUID id,UUID review,int version,String text,BigDecimal amount,String currency,String hash,
+                ProposalStatus status,OffsetDateTime frozenAt,OffsetDateTime createdAt,UUID createdBy) {
+            this(id,review,version,text,amount,currency,hash,status,frozenAt,createdAt,createdBy,null);
+        }
+    }
 
     public record DeliveryCreateRequest(@NotNull UUID internalApprovalId,
             @NotBlank @Size(max = 500) String recipient,

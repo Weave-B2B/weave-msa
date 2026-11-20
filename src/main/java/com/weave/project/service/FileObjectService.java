@@ -33,6 +33,8 @@ public class FileObjectService {
 
     /** 당분간 PDF만 */
     public static final Set<String> ALLOWED_MIME_TYPES = Set.of("application/pdf");
+    public static final String XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    public static final long MAX_WORKBOOK_BYTES = 10_485_760L;
 
     private final FileObjectRepository fileObjectRepository;
     private final ObjectStorage objectStorage;
@@ -42,7 +44,11 @@ public class FileObjectService {
     @Transactional
     public FileUploadUrlResponse issueUploadUrl(UUID projectId, CurrentMember member, FileUploadUrlRequest request) {
         Project project = accessChecker.getProjectAsMember(projectId, member);
-        if (!ALLOWED_MIME_TYPES.contains(request.mimeType())) {
+        boolean impact = request.filePurpose() == FilePurpose.IMPACT_WORKBOOK;
+        if (impact ? !XLSX_MIME.equals(request.mimeType())
+                || !request.originalFilename().toLowerCase(java.util.Locale.ROOT).endsWith(".xlsx")
+                || request.sizeBytes() > MAX_WORKBOOK_BYTES
+                : !ALLOWED_MIME_TYPES.contains(request.mimeType())) {
             throw new BusinessException(ProjectErrorCode.FILE_TYPE_NOT_ALLOWED);
         }
 
@@ -105,6 +111,14 @@ public class FileObjectService {
      * 같은 회사에 없으면 404, 다른 프로젝트면 403, 업로드 전이면 409, 용도가 CONTRACT_DOCUMENT가 아니면 409.
      */
     public FileObject getContractDocumentFile(Project project, UUID fileObjectId) {
+        return getDocumentFile(project, fileObjectId, false);
+    }
+
+    public FileObject getImpactWorkbookFile(Project project, UUID fileObjectId) {
+        return getDocumentFile(project, fileObjectId, true);
+    }
+
+    private FileObject getDocumentFile(Project project, UUID fileObjectId, boolean impact) {
         FileObject file = fileObjectRepository.findByFileObjectIdAndCompanyId(fileObjectId, project.getCompanyId())
                 .orElseThrow(() -> new BusinessException(ProjectErrorCode.FILE_NOT_FOUND));
         if (!file.belongsTo(project)) {
@@ -113,8 +127,11 @@ public class FileObjectService {
         if (!file.isUploaded()) {
             throw new BusinessException(ProjectErrorCode.FILE_NOT_UPLOADED);
         }
-        if (file.getFilePurpose() != FilePurpose.CONTRACT_DOCUMENT) {
+        if (file.getFilePurpose() != (impact ? FilePurpose.IMPACT_WORKBOOK : FilePurpose.CONTRACT_DOCUMENT)) {
             throw new BusinessException(ProjectErrorCode.FILE_PURPOSE_MISMATCH);
+        }
+        if (impact && (!XLSX_MIME.equals(file.getMimeType()) || file.getSizeBytes() > MAX_WORKBOOK_BYTES)) {
+            throw new BusinessException(ProjectErrorCode.FILE_TYPE_NOT_ALLOWED);
         }
         return file;
     }
