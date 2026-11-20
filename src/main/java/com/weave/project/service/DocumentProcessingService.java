@@ -87,6 +87,9 @@ public class DocumentProcessingService {
     public ProcessingStatusResponse applyIngestResult(UUID documentVersionId, IngestResultRequest result) {
         DocumentVersion version = documentVersionRepository.findById(documentVersionId)
                 .orElseThrow(() -> new BusinessException(ProjectErrorCode.DOCUMENT_VERSION_NOT_FOUND));
+        if (version.getDocument().getDocumentType().isImpactOnly()) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "영향 산정 자료에는 색인 결과를 적용할 수 없습니다.");
+        }
         if (result.status() == IngestResultRequest.Status.FAILED) {
             requireForFailed("failedStage", result.failedStage());
             requireForFailed("errorCode", result.errorCode() == null || result.errorCode().isBlank() ? null : result.errorCode());

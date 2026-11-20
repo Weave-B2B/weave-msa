@@ -38,9 +38,10 @@ class DocumentServiceTest {
     private final FileObjectService fileObjectService = mock(FileObjectService.class);
     private final BaselineService baselineService = mock(BaselineService.class);
     private final ProjectAccessChecker accessChecker = mock(ProjectAccessChecker.class);
+    private final DocumentIngestRequester ingestRequester = mock(DocumentIngestRequester.class);
     private final DocumentService service = new DocumentService(documentRepository, documentVersionRepository,
             mock(BaselineDocumentRepository.class), fileObjectService, baselineService,
-            mock(DocumentIngestRequester.class), accessChecker);
+            ingestRequester, accessChecker);
     private final CurrentMember pm = new CurrentMember(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
             CompanyRole.PM);
     private Project project;
@@ -90,4 +91,26 @@ class DocumentServiceTest {
         verify(baselineService).createWithNewVersion(eq(project), any(DocumentVersion.class), eq(JudgmentRole.REFERENCE),
                 any(), any(), eq(pm.companyMemberId()));
     }
+    @Test
+    void 일정엑셀은_원본저장_상태이며_색인요청과_기준선_생성을_하지_않는다() {
+        when(fileObjectService.getImpactWorkbookFile(project, fileId)).thenReturn(mock(FileObject.class));
+        var response = service.create(project.getProjectId(), pm,
+                new DocumentCreateRequest("일정 자료", DocumentType.IMPACT_WORKBOOK, fileId,
+                        DocumentApprovalStatus.APPROVED, null, null));
+        assertEquals(com.weave.project.entity.enums.ProcessingStatus.STORED, response.processingStatus());
+        org.mockito.Mockito.verifyNoInteractions(ingestRequester, baselineService);
+        verify(fileObjectService).getImpactWorkbookFile(project, fileId);
+        org.mockito.Mockito.verify(fileObjectService, org.mockito.Mockito.never()).getContractDocumentFile(project, fileId);
+    }
+
+    @Test
+    void 일정엑셀은_문서등록시_기준선_반영옵션을_거절한다() {
+        when(fileObjectService.getImpactWorkbookFile(project, fileId)).thenReturn(mock(FileObject.class));
+        org.junit.jupiter.api.Assertions.assertThrows(com.weave.global.exception.BusinessException.class,
+            () -> service.create(project.getProjectId(), pm,
+                new DocumentCreateRequest("일정 자료", DocumentType.IMPACT_WORKBOOK, fileId,
+                    DocumentApprovalStatus.APPROVED, null, new BaselineApplyRequest(JudgmentRole.REFERENCE, null, null))));
+        org.mockito.Mockito.verifyNoInteractions(ingestRequester, baselineService);
+    }
+
 }

@@ -9,6 +9,8 @@ public enum DocumentType {
     QUOTATION("QUO", DocumentCategory.ESTIMATE_COST),
     /** 승인 증빙 (M-02) — 고객 검수 회신·승인 메일 등 */
     APPROVAL_EVIDENCE("APV", DocumentCategory.AGREEMENT_APPROVAL),
+    /** 구조화된 영향 산정 입력. 계약 기준선·문서 검색·임베딩에서 제외한다. */
+    IMPACT_WORKBOOK("IMP", DocumentCategory.ESTIMATE_COST),
     OTHER("DOC", DocumentCategory.OTHER);
 
     /** 문서 코드 앞자리 (예: CTR-001) */
@@ -27,4 +29,6 @@ public enum DocumentType {
     public DocumentCategory category() {
         return category;
     }
+
+    public boolean isImpactOnly() { return this == IMPACT_WORKBOOK; }
 }

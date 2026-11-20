@@ -40,6 +40,18 @@ public interface DocumentVersionRepository extends JpaRepository<DocumentVersion
             + "where v.document.project = :project group by v.document.documentId")
     List<Object[]> findLatestVersionNos(@Param("project") Project project);
 
+    /** 기준선과 독립된, 적용일이 지난 승인 영향 산정 자료만 조회한다. */
+    @Query("select v from DocumentVersion v join fetch v.document d join fetch v.fileObject f "
+            + "where d.project.projectId = :projectId and d.documentType = :type "
+            + "and v.documentApprovalStatus = :approval and v.extractionStatus = :status "
+            + "and (v.documentEffectiveDate is null or v.documentEffectiveDate <= :asOf) "
+            + "order by v.createdAt desc, v.documentVersionNo desc, v.documentVersionId desc")
+    List<DocumentVersion> findImpactWorkbooks(@Param("projectId") UUID projectId,
+            @Param("type") com.weave.project.entity.enums.DocumentType type,
+            @Param("approval") com.weave.project.entity.enums.DocumentApprovalStatus approval,
+            @Param("status") com.weave.project.entity.enums.ProcessingStatus status,
+            @Param("asOf") java.time.LocalDate asOf, Pageable pageable);
+
     /** ProjectFacade: 문서 버전이 그 프로젝트 소속인지 확인 */
     boolean existsByDocumentVersionIdAndDocumentProjectProjectId(UUID documentVersionId, UUID projectId);
 }

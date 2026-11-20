@@ -108,7 +108,11 @@ public class DocumentVersion {
         version.documentEffectiveDate = effectiveDate;
         version.createdAt = BusinessTime.now();
         version.createdBy = createdBy;
-        version.requestProcessing();
+        if (document.getDocumentType().isImpactOnly()) {
+            version.extractionStatus = ProcessingStatus.STORED;
+        } else {
+            version.requestProcessing();
+        }
         return version;
     }
 
@@ -134,6 +138,9 @@ public class DocumentVersion {
 
     /** 새 요청 ID를 발급하고 PENDING으로 되돌린다 (등록·재시도) */
     public UUID requestProcessing() {
+        if (document.getDocumentType().isImpactOnly()) {
+            throw new IllegalStateException("영향 산정 엑셀은 임베딩 대상이 아닙니다.");
+        }
         this.extractionStatus = ProcessingStatus.PENDING;
         this.extractionRequestId = UUID.randomUUID();
         this.extractionRequestedAt = BusinessTime.now();

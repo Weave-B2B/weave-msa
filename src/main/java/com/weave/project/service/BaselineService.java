@@ -289,6 +289,10 @@ public class BaselineService {
             throw new BusinessException(ProjectErrorCode.DOCUMENT_VERSION_NOT_FOUND);
         }
         List<DocumentVersion> versions = versionIds.stream().map(found::get).toList();
+        if (versions.stream().anyMatch(v -> v.getDocument().getDocumentType().isImpactOnly())) {
+            throw new BusinessException(com.weave.global.exception.GlobalErrorCode.INVALID_INPUT,
+                    "일정·공수 자료는 영향 산정 전용이며 계약 기준선에 포함할 수 없습니다.");
+        }
         long documentCount = versions.stream().map(v -> v.getDocument().getDocumentId()).distinct().count();
         if (documentCount != versions.size()) {
             throw new BusinessException(ProjectErrorCode.BASELINE_DUPLICATE_DOCUMENT);
