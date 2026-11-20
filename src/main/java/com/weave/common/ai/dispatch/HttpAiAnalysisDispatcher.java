@@ -12,14 +12,14 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-/** POST {app.ai-server.base-url}/internal/v1/analyses (X-Internal-Token). AI 서버는 범위 분석(SCOPE)·영향 산정(IMPACT)을 받는다 */
+/** POST {app.ai-server.base-url}/internal/v1/analyses (X-Internal-Token). AI 서버는 항목 분해(DECOMPOSITION)·범위 분석(SCOPE)·영향 산정(IMPACT)을 받는다 */
 @Component
 @EnableConfigurationProperties(AiServerProperties.class)
 public class HttpAiAnalysisDispatcher implements AiAnalysisDispatcher {
 
     static final String PATH = "/internal/v1/analyses";
     static final String TOKEN_HEADER = "X-Internal-Token";
-    static final Set<String> SUPPORTED = Set.of("SCOPE", "IMPACT");
+    static final Set<String> SUPPORTED = Set.of("DECOMPOSITION", "SCOPE", "IMPACT");
 
     private final AiServerProperties properties;
     private final String serviceToken;
