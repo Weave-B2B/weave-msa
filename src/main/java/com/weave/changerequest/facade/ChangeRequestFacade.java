@@ -14,6 +14,7 @@ import com.weave.changerequest.dto.SaveRequestItemsRequest;
 import com.weave.changerequest.exception.ChangeRequestErrorCode;
 import com.weave.changerequest.entity.ReviewVersion;
 import com.weave.changerequest.service.RequestItemService;
+import com.weave.changerequest.service.ReviewQueryService;
 import com.weave.changerequest.service.ReviewVersionFreezeService;
 import com.weave.changerequest.repository.ChangeRequestRepository;
 import com.weave.changerequest.repository.QuestionAnswerRepository;
@@ -57,6 +58,7 @@ public class ChangeRequestFacade {
     private final ObjectProvider<ReviewVersionFreezeService> reviewVersionFreezeServiceProvider;
     // 항목 저장 서비스도 같은 이유로 호출 시 조회한다.
     private final ObjectProvider<RequestItemService> requestItemServiceProvider;
+    private final ObjectProvider<ReviewQueryService> reviewQueryServiceProvider;
 
     public Map<UUID, ChangeRequestCount> countChangeRequests(
             Collection<UUID> projectIds
@@ -373,6 +375,11 @@ public class ChangeRequestFacade {
     ) {
         return requestItemServiceProvider.getObject()
                 .save(projectId, changeRequestId, reviewVersionId, actorMemberId, request);
+    }
+
+    /** 검토 버전 상세 (권한 검사는 호출하는 파트에서 수행한다) */
+    public ReviewDetailResponse getReviewDetail(UUID projectId, UUID changeRequestId, UUID reviewVersionId) {
+        return reviewQueryServiceProvider.getObject().getDetail(projectId, changeRequestId, reviewVersionId);
     }
 
     public List<ReviewVersionView> getReviewVersions(UUID changeRequestId) {
