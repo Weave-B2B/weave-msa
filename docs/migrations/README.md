@@ -162,3 +162,7 @@ where schemaname = 'public' group by tableowner;
   - 단, 이미 `char(64)`로 만들어진 기존 DB는 엔티티만 고쳐서는 통과하지 못한다. 그 DB에서는
     `ALTER TABLE ... ALTER COLUMN ... TYPE varchar(64)` 마이그레이션이 필요하다 (`V4__hash_columns_varchar64.sql`).
     엔티티를 `char`로 되돌리는 것은 답이 아니다(위 실측).
+
+## 이력
+
+- V5 (2026-11-20): PR #105가 `db/manual`에만 둔 계산 스냅샷 테이블(`estimate_calculation_snapshot`), `proposal_version.calculation_snapshot_hash`, 영향 산정 엑셀 허용값을 Flyway로 옮겼다. 수동 DDL을 이미 적용한 DB에서도 다시 실행해도 결과가 같다. 빈 DB와 수동 DDL·옛 값 목록 CHECK가 있는 DB 두 경우를 검증했다.
