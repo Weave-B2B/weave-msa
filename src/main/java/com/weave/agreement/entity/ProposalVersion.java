@@ -42,6 +42,14 @@ public class ProposalVersion {
     @Column(name = "proposal_content_hash", length = 64)
     private String proposalContentHash;
 
+    @Column(name="calculation_snapshot_hash", length=64, updatable=false)
+    private String calculationSnapshotHash;
+
+    public void bindCalculation(String snapshotHash) {
+        if (calculationSnapshotHash != null) throw new IllegalStateException("calculation already bound");
+        calculationSnapshotHash=snapshotHash;
+    }
+
     @Column(name = "frozen_at")
     private OffsetDateTime frozenAt;
 
@@ -64,6 +72,12 @@ public class ProposalVersion {
         proposal.createdBy = createdBy;
         proposal.createdAt = now;
         return proposal;
+    }
+
+    public static ProposalVersion create(UUID reviewVersionId,int versionNo,String text,BigDecimal amount,
+            String currency,String contentHash,UUID createdBy,OffsetDateTime now,String snapshotHash) {
+        var proposal=create(reviewVersionId,versionNo,text,amount,currency,contentHash,createdBy,now);
+        proposal.bindCalculation(snapshotHash); return proposal;
     }
 
     public void updateDraft(String text, BigDecimal amount, String currency, String contentHash) {

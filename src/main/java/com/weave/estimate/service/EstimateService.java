@@ -56,6 +56,14 @@ public class EstimateService {
     private final Clock clock;
     private final org.springframework.context.ApplicationEventPublisher events;
 
+    /** 계산식 v1 공식 계산기. 단위 테스트에서 직접 생성한 경우에는 없을 수 있다(기존 인건비 합계만 반환). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private EstimateCalculationService calculationService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.weave.estimate.repository.EstimateCalculationSnapshotRepository calculationSnapshots;
+    private static final com.fasterxml.jackson.databind.ObjectMapper CALC_JSON = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
+
     /**
      * Agent 3 산정 결과(Agent3RunOutput JSON)를 파싱하여 estimate_line 테이블에 일괄 영속화
      */
@@ -165,6 +173,7 @@ public class EstimateService {
         if (hasPmEdited && sameLines(existingDrafts, toSave)) {
             Map<UUID, JobRoleResponse> roles = projectFacade.getJobRolesByProject(review.projectId()).stream()
                     .collect(Collectors.toMap(JobRoleResponse::jobRoleId, r -> r));
+            captureCalculation(reviewVersionId, agent3Output, actorMemberId);
             return applied(existingDrafts.stream().map(l -> toResponse(l, roles)).toList());
         }
         ImpactSyncResult protectedResult = preserveProtectedLines(allItemIds, preserveProtected);
@@ -176,6 +185,7 @@ public class EstimateService {
         Map<UUID, JobRoleResponse> jobRolesById = projectFacade.getJobRolesByProject(review.projectId()).stream()
                 .collect(Collectors.toMap(JobRoleResponse::jobRoleId, r -> r, (a, b) -> a));
 
+        captureCalculation(reviewVersionId, agent3Output, actorMemberId);
         return applied(saved.stream().map(l -> toResponse(l, jobRolesById)).toList());
     }
 
@@ -215,20 +225,138 @@ public class EstimateService {
             mdByRole.put(roleCode, mdByRole.getOrDefault(roleCode, BigDecimal.ZERO).add(lr.estimatedMd()));
         }
 
+        // 합계는 행별 반올림 값의 합이 아니라 미반올림 합을 1회 반올림한다(계산식 v1, assertMatchesAgent3와 같은 기준).
+        totalCost = lines.stream().map(l -> l.getEstimatedMd().multiply(l.getInternalRateSnapshot()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add).setScale(0, RoundingMode.HALF_UP);
+        totalPrice = lines.stream().map(l -> l.getEstimatedMd().multiply(l.getSellingRateSnapshot()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add).setScale(0, RoundingMode.HALF_UP);
+
         BigDecimal margin = null;
         if (totalPrice.compareTo(BigDecimal.ZERO) > 0) {
             margin = totalPrice.subtract(totalCost).divide(totalPrice, 4, RoundingMode.HALF_UP);
         }
 
-        return new EstimateSummaryResponse(
-                totalMd,
-                mdByRole,
-                totalCost,
-                totalPrice,
-                margin,
-                "KRW",
-                lineResponses
-        );
+        var calculation = savedCalculation(reviewVersionId);
+        if (calculation == null || !matchesLines(calculation, lineResponses)) calculation = calculate(lines, lineResponses, null);
+        if (calculation == null || calculation.pricing() == null) {
+            return new EstimateSummaryResponse(totalMd, mdByRole, totalCost, totalPrice, margin, "KRW", lineResponses);
+        }
+        var pricing = calculation.pricing();
+        // scheduleDays·estimatedCompletionDate는 지연 일수·완료일 자리다. 배정·계획 정보가 없어 계산하지 않는다.
+        return new EstimateSummaryResponse(totalMd, mdByRole, totalCost, totalPrice, margin, "KRW", lineResponses,
+                BigDecimal.valueOf(pricing.subtotal()), BigDecimal.valueOf(pricing.discountAmount()),
+                BigDecimal.valueOf(pricing.contingencyAmount()), BigDecimal.valueOf(pricing.supplyAmount()),
+                BigDecimal.valueOf(pricing.vatAmount()), BigDecimal.valueOf(pricing.totalWithVat()), null, null, pricingNode(calculation));
+    }
+
+    /** 현재 저장된 산정 라인(PM 수정 반영)으로 계산식 v1 스냅샷을 만든다. 라인이 없으면 null. */
+    public com.weave.estimate.dto.CalculationDtos.CalculationResponse calculateForReview(
+            UUID reviewVersionId, UUID actorMemberId,
+            com.weave.estimate.dto.CalculationDtos.PreviousInput previous) {
+        ReviewContext review = changeRequestFacade.getReviewContext(reviewVersionId);
+        if (actorMemberId != null) {
+            commonFacade.assertProjectAccess(actorMemberId, review.projectId());
+        }
+        List<UUID> itemIds = changeRequestFacade.getReviewItems(reviewVersionId).items().stream()
+                .map(ReviewItemsResponse.Item::requestItemId).toList();
+        if (itemIds.isEmpty()) return null;
+        List<EstimateLine> lines = estimateLineRepository.findByRequestItemIdIn(itemIds);
+        Map<UUID, JobRoleResponse> jobRolesById = projectFacade.getJobRolesByProject(review.projectId()).stream()
+                .collect(Collectors.toMap(JobRoleResponse::jobRoleId, r -> r, (a, b) -> a));
+        var responses = lines.stream().map(l -> toResponse(l, jobRolesById)).toList();
+        var saved = savedCalculation(reviewVersionId);
+        if (saved != null && calculationService != null) {
+            return calculationService.recalculate(responses, null, previous, pricingNode(saved), false, null);
+        }
+        return calculate(lines, responses, previous);
+    }
+
+    /** The immutable snapshot is authoritative; a policy change requires explicit recalculation. */
+    public void assertCalculationApprovable(UUID reviewVersionId) {
+        if (calculationService == null) return;
+        var saved = savedCalculation(reviewVersionId);
+        if (saved == null) throw staleEstimate();
+        calculationService.assertCurrent(pricingNode(saved));
+    }
+
+    private static JsonNode pricingNode(com.weave.estimate.dto.CalculationDtos.CalculationResponse response) {
+        var node = (com.fasterxml.jackson.databind.node.ObjectNode) CALC_JSON.valueToTree(response.pricing());
+        if (response.snapshot() != null) response.snapshot().forEach((k,v) -> node.set(k, CALC_JSON.valueToTree(v)));
+        return node;
+    }
+
+    private com.weave.estimate.dto.CalculationDtos.CalculationResponse savedCalculation(UUID reviewId) {
+        if (calculationSnapshots == null) return null;
+        return calculationSnapshots.findFirstByReviewVersionIdOrderBySequenceIdDesc(reviewId).map(row -> {
+            try { return CALC_JSON.readValue(row.getPayload(), com.weave.estimate.dto.CalculationDtos.CalculationResponse.class); }
+            catch (Exception e) { throw staleEstimate(); }
+        }).orElse(null);
+    }
+
+    private static boolean matchesLines(com.weave.estimate.dto.CalculationDtos.CalculationResponse calculation,
+                                         List<EstimateLineResponse> rows) {
+        if (calculation == null || calculation.pricing() == null) return false;
+        var input = CALC_JSON.valueToTree(calculation.snapshot()).path("inputs").path("request");
+        var expected = new ArrayList<String>();
+        for (var line:input.path("lines")) {
+            var rate=input.path("rate_card").path("rates").path(line.path("role").asText());
+            BigDecimal sell=line.hasNonNull("sell_rate") ? line.path("sell_rate").decimalValue() : rate.path("price").decimalValue();
+            BigDecimal cost=line.hasNonNull("cost_rate") ? line.path("cost_rate").decimalValue() : rate.path("cost").decimalValue();
+            expected.add(line.path("role").asText()+":"+line.path("md").decimalValue().stripTrailingZeros()+":"+sell.stripTrailingZeros()+":"+cost.stripTrailingZeros());
+        }
+        expected.sort(String::compareTo);
+        var actual=rows.stream().map(l->l.jobRoleCode()+":"+l.estimatedMd().stripTrailingZeros()+":"+l.sellingRateSnapshot().stripTrailingZeros()+":"+l.internalRateSnapshot().stripTrailingZeros()).sorted().toList();
+        return expected.equals(actual);
+    }
+
+    public void captureCalculation(UUID reviewId, JsonNode output, UUID actor) {
+        if (calculationService == null || calculationSnapshots == null || !output.path("pricing").isObject()) return;
+        var review = changeRequestFacade.getReviewContext(reviewId);
+        var response = calculationService.restore(output.path("pricing"), review.projectId());
+        var metadata = new LinkedHashMap<String,Object>(response.snapshot());
+        for (String field : List.of("calculated_at", "calculated_by")) {
+            if (output.path("pricing").hasNonNull(field)) metadata.put(field, output.path("pricing").get(field).asText());
+        }
+        response = new com.weave.estimate.dto.CalculationDtos.CalculationResponse(response.status(), response.missing(), response.pricing(), response.schedule(), metadata);
+        var items = changeRequestFacade.getReviewItems(reviewId).items();
+        var roles = projectFacade.getJobRolesByProject(review.projectId()).stream().collect(Collectors.toMap(JobRoleResponse::jobRoleId, r->r));
+        var rows = estimateLineRepository.findByRequestItemIdIn(items.stream().map(ReviewItemsResponse.Item::requestItemId).toList()).stream().map(l->toResponse(l,roles)).toList();
+        if (!matchesLines(response, rows)) throw staleEstimate();
+        String hash = output.path("pricing").path("input_hash").asText();
+        var latest = calculationSnapshots.findFirstByReviewVersionIdOrderBySequenceIdDesc(reviewId);
+        if (latest.isPresent() && latest.get().getInputHash().equals(hash)) return;
+        try {
+            calculationSnapshots.save(com.weave.estimate.entity.EstimateCalculationSnapshot.create(reviewId, hash,
+                    CALC_JSON.writeValueAsString(response), actor, OffsetDateTime.now(clock)));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) { throw staleEstimate(); }
+    }
+
+    @Transactional
+    public EstimateSummaryResponse updatePricing(UUID reviewId, com.weave.estimate.dto.CalculationDtos.PricingEdit request, UUID actor) {
+        var review = changeRequestFacade.getReviewContext(reviewId);
+        commonFacade.assertCanApprove(actor, review.projectId());
+        calculationSnapshots.lockLatest(reviewId);
+        var saved = savedCalculation(reviewId);
+        if (saved == null || !request.expectedInputHash().equals(saved.snapshot().get("input_hash"))) throw staleEstimate();
+        var summary = getEstimateSummary(reviewId, actor);
+        if (summary.lines().stream().anyMatch(l -> "CONFIRMED".equals(l.estimateStatus()))) throw staleEstimate();
+        var calculated = calculationService.recalculate(summary.lines(), null,
+                new com.weave.estimate.dto.CalculationDtos.PreviousInput(saved.pricing().totalMd()==null?null:new BigDecimal(saved.pricing().totalMd()), BigDecimal.valueOf(saved.pricing().supplyAmount())),
+                pricingNode(saved), true, request.adjustments());
+        var output = CALC_JSON.createObjectNode(); output.set("pricing", pricingNode(calculated));
+        captureCalculation(reviewId, output, actor);
+        events.publishEvent(new com.weave.estimate.dto.EstimateChanged(reviewId, actor, request.reason(), request.expectedInputHash()));
+        return getEstimateSummary(reviewId, actor);
+    }
+
+    private com.weave.estimate.dto.CalculationDtos.CalculationResponse calculate(
+            List<EstimateLine> lines, List<EstimateLineResponse> responses,
+            com.weave.estimate.dto.CalculationDtos.PreviousInput previous) {
+        if (calculationService == null || lines.isEmpty()) return null;
+        BigDecimal hoursPerMd = lines.stream().map(EstimateLine::getRoleRateId).filter(java.util.Objects::nonNull)
+                .findFirst().flatMap(projectFacade::findRateCardByRoleRateId)
+                .map(RateCardResponse::hoursPerMd).orElse(null);
+        return calculationService.calculateForLines(responses, hoursPerMd, previous);
     }
 
     /**
@@ -352,7 +480,11 @@ public class EstimateService {
             throw new BusinessException(EstimateErrorCode.APPROVAL_CONTENT_MISMATCH);
         }
         var summary = getEstimateSummary(proposal.reviewVersionId(), actorMemberId);
-        if (summary.totalPrice().compareTo(proposal.proposedAmount()) != 0 || !"KRW".equals(proposal.currency())) {
+        assertCalculationApprovable(proposal.reviewVersionId());
+        if (proposal.calculationSnapshotHash()!=null && (summary.pricing()==null
+                || !proposal.calculationSnapshotHash().equals(summary.pricing().path("input_hash").asText()))) throw staleEstimate();
+        BigDecimal proposed = summary.supplyAmount() == null ? summary.totalPrice() : summary.supplyAmount();
+        if (proposed.compareTo(proposal.proposedAmount()) != 0 || !"KRW".equals(proposal.currency())) {
             throw staleEstimate(); // an E text edit may be reapproved; a new price requires re-estimation
         }
         var history = internalApprovalRepository.findByProposalVersionIdIn(List.of(proposalVersionId));
@@ -400,6 +532,14 @@ public class EstimateService {
         ReviewContext review = changeRequestFacade.getReviewContext(reviewVersionId);
         commonFacade.assertProjectAccess(actorMemberId, review.projectId());
         var items = changeRequestFacade.getReviewItems(reviewVersionId).items();
+        var workbookSource = output.path("impact_workbook").path("source");
+        UUID workbookVersion = null;
+        if (workbookSource.hasNonNull("documentVersionId")) {
+            try { workbookVersion = UUID.fromString(workbookSource.path("documentVersionId").asText()); }
+            catch (IllegalArgumentException e) { throw staleEstimate(); }
+        }
+        projectFacade.assertImpactWorkbookCurrent(review.projectId(), workbookVersion,
+                workbookSource.hasNonNull("sha256") ? workbookSource.path("sha256").asText() : null);
         var map = resolveItemMap(items);
         var actual = estimateLineRepository.findByRequestItemIdIn(items.stream()
                 .map(ReviewItemsResponse.Item::requestItemId).toList());
@@ -427,8 +567,7 @@ public class EstimateService {
             }
             if (!estimate.path("totals").path("price").isNumber()
                     || !estimate.path("totals").path("cost").isNumber()) throw staleEstimate();
-            price = price.add(estimate.path("totals").path("price").decimalValue());
-            cost = cost.add(estimate.path("totals").path("cost").decimalValue());
+
         }
         List<String> actualKeys = actual.stream().map(l -> snapshotKey(l.getTask(), roles.get(l.getJobRoleId()),
                 l.getEstimatedMd(), l.getAssumptions(), l.getSharedWorkKey(), l.getLinkedItemIds())).sorted().toList();
@@ -436,8 +575,25 @@ public class EstimateService {
                 .reduce(BigDecimal.ZERO, BigDecimal::add).setScale(0, RoundingMode.HALF_UP);
         BigDecimal actualCost = actual.stream().map(l -> l.getEstimatedMd().multiply(l.getInternalRateSnapshot()))
                 .reduce(BigDecimal.ZERO, BigDecimal::add).setScale(0, RoundingMode.HALF_UP);
-        if (!expectedKeys.stream().sorted().toList().equals(actualKeys)
-                || price.compareTo(actualPrice) != 0 || cost.compareTo(actualCost) != 0) throw staleEstimate();
+        if (!expectedKeys.stream().sorted().toList().equals(actualKeys)) throw staleEstimate();
+        if (!output.path("pricing").isObject()) {
+            // Legacy results remain readable, but cannot be approved as calc-v1.
+            if (calculationService != null) throw staleEstimate();
+            for (JsonNode estimate : output.path("estimates")) {
+                price=price.add(estimate.path("totals").path("price").decimalValue());
+                cost=cost.add(estimate.path("totals").path("cost").decimalValue());
+            }
+            if (price.compareTo(actualPrice)!=0 || cost.compareTo(actualCost)!=0) throw staleEstimate();
+            return;
+        }
+        JsonNode pricing = output.path("pricing");
+        var saved = savedCalculation(reviewVersionId);
+        if (calculationService != null) {
+            if (saved == null || !pricing.path("input_hash").asText().equals(saved.snapshot().get("input_hash"))) throw staleEstimate();
+            var verified = calculationService.restore(pricing, review.projectId());
+            if (verified.pricing().laborPrice()!=actualPrice.longValueExact() || verified.pricing().laborCost()!=actualCost.longValueExact()) throw staleEstimate();
+            calculationService.assertCurrent(pricing);
+        }
     }
 
     private BusinessException staleEstimate() {

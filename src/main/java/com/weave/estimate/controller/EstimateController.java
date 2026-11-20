@@ -36,6 +36,12 @@ public class EstimateController {
         );
     }
 
+    @PatchMapping("/reviews/{reviewVersionId}/pricing")
+    public ResponseEntity<EstimateSummaryResponse> updatePricing(CurrentMember member, @PathVariable UUID reviewVersionId,
+            @Valid @RequestBody com.weave.estimate.dto.CalculationDtos.PricingEdit request) {
+        return ResponseEntity.ok(estimateService.updatePricing(reviewVersionId, request, member.companyMemberId()));
+    }
+
     /**
      * PM 산정 라인 수동 수정 (D-03)
      */

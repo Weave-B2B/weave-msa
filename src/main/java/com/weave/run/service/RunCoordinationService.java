@@ -892,7 +892,8 @@ public class RunCoordinationService {
         try {
             summary = estimateFacade.getEstimateSummary(cr.reviewVersionId(), actorMemberId);
             if (summary != null && summary.totalPrice() != null && summary.lines() != null && !summary.lines().isEmpty()) {
-                totalProposedAmount = summary.totalPrice();
+                // 협의안 금액 = 계산식 v1 공급가액(VAT 별도). 계산 스냅샷이 없을 때만 기존 인건비 합계를 쓴다.
+                totalProposedAmount = summary.supplyAmount() != null ? summary.supplyAmount() : summary.totalPrice();
                 hasEstimateLines = true;
             }
         } catch (Exception e) {
@@ -900,6 +901,7 @@ public class RunCoordinationService {
         }
 
         if (hasEstimateLines && summary != null) {
+            estimateFacade.assertCalculationApprovable(cr.reviewVersionId());
             estimateFacade.assertMatchesAgent3(cr.reviewVersionId(), a3Node, actorMemberId);
         } else {
             // DB에 라인이 없으면 Agent 3 페이로드에서 금액 합산
@@ -928,7 +930,8 @@ public class RunCoordinationService {
         }
 
         ProposalResponse proposal = agreementFacade.createProposalVersion(
-                new ProposalCreateRequest(cr.reviewVersionId(), proposalText, totalProposedAmount, "KRW"),
+                new ProposalCreateRequest(cr.reviewVersionId(), proposalText, totalProposedAmount, "KRW",
+                        a3Node.path("pricing").path("input_hash").asText(null)),
                 actorMemberId
         );
 
@@ -946,7 +949,12 @@ public class RunCoordinationService {
 
     /** PM edits use the existing Run and immutable result revision; no extra execution API. */
     @Transactional
-    public void applyEstimateEdit(UUID reviewVersionId, UUID actorMemberId, String reason) {
+    public void applyEstimateEdit(UUID reviewVersionId,UUID actorMemberId,String reason) {
+        applyEstimateEdit(reviewVersionId,actorMemberId,reason,null);
+    }
+
+    @Transactional
+    public void applyEstimateEdit(UUID reviewVersionId, UUID actorMemberId, String reason, String expectedInputHash) {
         var review = changeRequestFacade.getReviewContext(reviewVersionId);
         AnalysisRun found = runs.findByChangeRequestId(review.changeRequestId()).orElse(null);
         if (found == null) return; // a standalone estimate has no orchestration to resume
@@ -964,6 +972,7 @@ public class RunCoordinationService {
         if (!parseLeases(coord.getExecutionLeases()).isEmpty()) throw invalid("Agent 실행이 끝난 후 수정해주세요.");
         RunResult previous = results.findByRunIdAndResultId(run.getRunId(), previousId).orElseThrow();
         ObjectNode output = (ObjectNode) parse(previous.getResultPayload()).deepCopy();
+        if (expectedInputHash!=null && !expectedInputHash.equals(output.path("pricing").path("input_hash").asText())) throw invalid("계산 입력이 변경되었습니다. 최신 결과에서 다시 수정해주세요.");
         JsonNode estimates = output.path("estimates");
         if (!estimates.isArray() || estimates.isEmpty()) throw invalid("수정할 산정 그룹이 없습니다.");
         var summary = estimateFacade.getEstimateSummary(reviewVersionId, actorMemberId);
@@ -1003,9 +1012,31 @@ public class RunCoordinationService {
             if (price.signum() == 0) totals.putNull("margin");
             else totals.put("margin", price.subtract(cost).divide(price, 4, java.math.RoundingMode.HALF_UP));
         }
+        // PM 수정 후에는 이전 pricing·일정 파생값을 버리고 같은 계산기로 다시 만든다(옛 공급가액·부가세가 남지 않게).
+        JsonNode oldPricing = output.path("pricing");
+        com.weave.estimate.dto.CalculationDtos.PreviousInput before = oldPricing.isObject()
+                ? new com.weave.estimate.dto.CalculationDtos.PreviousInput(
+                        oldPricing.hasNonNull("total_md") ? new BigDecimal(oldPricing.path("total_md").asText()) : null,
+                        oldPricing.hasNonNull("supply_amount") ? oldPricing.path("supply_amount").decimalValue() : null)
+                : null;
+        var calculation = estimateFacade.calculateForReview(reviewVersionId, actorMemberId, before);
+        if (calculation != null && calculation.pricing() != null) {
+            ObjectNode pricing = objectMapper.valueToTree(calculation.pricing());
+            if (calculation.snapshot() != null) calculation.snapshot().forEach((k,v) -> pricing.set(k, objectMapper.valueToTree(v)));
+            pricing.put("calculated_at", now().toString());
+            pricing.put("calculated_by", actorMemberId.toString());
+            output.set("pricing", pricing);
+            output.set("schedule_detail", objectMapper.valueToTree(calculation.schedule()));
+            output.put("contract_version", "agent3-run/2");
+        } else {
+            output.putNull("pricing");
+            output.putNull("schedule_detail");
+        }
+        estimateFacade.captureCalculation(reviewVersionId, output, actorMemberId);
         String resultId = "agent3-pm-" + UUID.randomUUID();
         if (!output.path("source").isObject()) throw invalid("산정 출처 정보가 없습니다.");
         ((ObjectNode) output.path("source")).put("pm_edit_id", resultId);
+        ((ObjectNode) output.path("source")).put("policy_hash", output.path("pricing").path("policy_hash").asText(null));
         ObjectNode meta = output.path("meta").isObject() ? (ObjectNode) output.path("meta") : output.putObject("meta");
         meta.put("result_id", resultId); meta.put("model", "pm-edit"); meta.put("created_at", now().toString());
         output.putObject("documents"); output.putNull("draft");

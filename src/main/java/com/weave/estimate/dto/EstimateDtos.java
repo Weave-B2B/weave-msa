@@ -119,8 +119,17 @@ public final class EstimateDtos {
             BigDecimal vat,
             BigDecimal grandTotal,
             Integer scheduleDays,
-            String estimatedCompletionDate
+            String estimatedCompletionDate,
+            com.fasterxml.jackson.databind.JsonNode pricing
     ) {
+        public EstimateSummaryResponse(BigDecimal totalMd, Map<String,BigDecimal> mdByRole,
+                BigDecimal totalCost, BigDecimal totalPrice, BigDecimal margin, String currency,
+                List<EstimateLineResponse> lines, BigDecimal subtotal, BigDecimal discount, BigDecimal contingency,
+                BigDecimal supplyAmount, BigDecimal vat, BigDecimal grandTotal, Integer scheduleDays,
+                String estimatedCompletionDate) {
+            this(totalMd,mdByRole,totalCost,totalPrice,margin,currency,lines,subtotal,discount,contingency,
+                supplyAmount,vat,grandTotal,scheduleDays,estimatedCompletionDate,null);
+        }
         public EstimateSummaryResponse(
                 BigDecimal totalMd,
                 Map<String, BigDecimal> mdByRole,
