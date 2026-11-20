@@ -76,6 +76,7 @@ class HttpAiAnalysisDispatcherTest {
         assertThat(dispatcher("").supports("SCOPE")).isFalse();
         HttpAiAnalysisDispatcher d = dispatcher("http://ai");
         assertThat(d.supports("SCOPE")).isTrue();
-        assertThat(d.supports("DECOMPOSITION")).isFalse();
+        assertThat(d.supports("DECOMPOSITION")).isTrue();
+        assertThat(d.supports("PROPOSAL_DRAFT")).isFalse();
     }
 }

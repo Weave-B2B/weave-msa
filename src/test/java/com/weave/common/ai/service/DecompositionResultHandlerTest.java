@@ -1,0 +1,113 @@
+package com.weave.common.ai.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.weave.changerequest.dto.ChangeRequestSourceContext;
+import com.weave.changerequest.dto.DraftReviewContext;
+import com.weave.changerequest.dto.ReviewContext;
+import com.weave.changerequest.dto.SaveRequestItemsRequest;
+import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.common.ai.dto.AiAnalysisView;
+import com.weave.common.ai.facade.AiAnalysisFacade;
+import com.weave.global.exception.BusinessException;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.ObjectProvider;
+
+class DecompositionResultHandlerTest {
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private ChangeRequestFacade changeRequestFacade;
+    private DecompositionResultHandler handler;
+
+    private final UUID projectId = UUID.randomUUID();
+    private final UUID changeRequestId = UUID.randomUUID();
+    private final UUID reviewVersionId = UUID.randomUUID();
+    private final UUID requestSourceId = UUID.randomUUID();
+    private final UUID requestedBy = UUID.randomUUID();
+    private final UUID aiAnalysisId = UUID.randomUUID();
+
+    @BeforeEach
+    @SuppressWarnings("unchecked")
+    void setUp() {
+        changeRequestFacade = mock(ChangeRequestFacade.class);
+        AiAnalysisFacade aiAnalysisFacade = mock(AiAnalysisFacade.class);
+        ObjectProvider<AiAnalysisFacade> provider = mock(ObjectProvider.class);
+        when(provider.getObject()).thenReturn(aiAnalysisFacade);
+        handler = new DecompositionResultHandler(changeRequestFacade, provider, objectMapper);
+
+        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+        when(changeRequestFacade.getReviewContext(reviewVersionId)).thenReturn(
+                new ReviewContext(reviewVersionId, projectId, UUID.randomUUID(), null, changeRequestId, 1, false));
+        when(changeRequestFacade.requireDraftReview(reviewVersionId)).thenReturn(new DraftReviewContext(reviewVersionId, 3L));
+        when(changeRequestFacade.getLatestSourceContext(changeRequestId)).thenReturn(new ChangeRequestSourceContext(
+                changeRequestId, projectId, "검색 기능 개선", requestSourceId, "상품 리뷰 기능을 추가해주세요.", now));
+        when(aiAnalysisFacade.getAnalysis(aiAnalysisId)).thenReturn(new AiAnalysisView(aiAnalysisId, reviewVersionId,
+                "DECOMPOSITION", "QUEUED", null, null, null, false, requestedBy, now, null));
+    }
+
+    private JsonNode output(String status) throws Exception {
+        return objectMapper.readTree("""
+                {"status":"%s","new_field_from_agent":"무시돼야 함","items":[
+                  {"item_id":"i1","item_type":"function","intent":"change_request","text":" 상품 리뷰 기능 추가 ",
+                   "spans":[{"start":0,"end":10,"text":"상품 리뷰 기능"}],"change_kind":"feature_add","extra":1},
+                  {"item_id":"i2","item_type":"question","text":"리뷰 사진도 필요한가요?","spans":[{"start":0,"end":999}]},
+                  {"item_id":"i3","item_type":"function","text":"   "}
+                ],"questions":[]}
+                """.formatted(status));
+    }
+
+    @Test
+    @DisplayName("AI 항목을 요청자 이름으로 현재 검토 버전에 저장한다 (모르는 필드는 무시)")
+    void savesItems() throws Exception {
+        handler.onCompleted(aiAnalysisId, reviewVersionId, output("READY"));
+
+        ArgumentCaptor<SaveRequestItemsRequest> captor = ArgumentCaptor.forClass(SaveRequestItemsRequest.class);
+        verify(changeRequestFacade).saveRequestItems(eq(projectId), eq(changeRequestId), eq(reviewVersionId), eq(requestedBy),
+                captor.capture());
+        SaveRequestItemsRequest saved = captor.getValue();
+        assertThat(saved.expectedItemRevision()).isEqualTo(3L);
+        assertThat(saved.items()).hasSize(2);                       // 빈 항목은 저장하지 않는다
+
+        SaveRequestItemsRequest.Item function = saved.items().get(0);
+        assertThat(function.content()).isEqualTo("상품 리뷰 기능 추가");
+        assertThat(function.itemType()).isEqualTo("function");
+        assertThat(function.changeKind()).isEqualTo("feature_add");
+        assertThat(function.requestSourceId()).isEqualTo(requestSourceId);
+        assertThat(function.sourceStart()).isEqualTo(0);
+        assertThat(function.sourceEnd()).isEqualTo(10);
+
+        SaveRequestItemsRequest.Item question = saved.items().get(1);
+        assertThat(question.changeKind()).isNull();                // function이 아니면 하위 분류 없음
+        assertThat(question.sourceStart()).isNull();               // 원문 범위를 벗어난 위치는 버린다
+    }
+
+    @Test
+    @DisplayName("AI가 ERROR 상태로 보내면 저장하지 않고 거부한다")
+    void rejectsErrorStatus() throws Exception {
+        assertThatThrownBy(() -> handler.onCompleted(aiAnalysisId, reviewVersionId, output("ERROR")))
+                .isInstanceOf(BusinessException.class);
+        verify(changeRequestFacade, never()).saveRequestItems(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("결과 형식이 틀리면 거부한다")
+    void rejectsMalformedOutput() throws Exception {
+        assertThatThrownBy(() -> handler.onCompleted(aiAnalysisId, reviewVersionId, objectMapper.readTree("{\"items\":\"x\"}")))
+                .isInstanceOf(BusinessException.class);
+    }
+}

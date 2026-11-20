@@ -1,9 +1,12 @@
 package com.weave.common.ai.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -11,103 +14,103 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.weave.changerequest.dto.ChangeRequestSourceContext;
 import com.weave.changerequest.dto.DraftReviewContext;
 import com.weave.changerequest.dto.ReviewDetailResponse;
-import com.weave.changerequest.dto.SaveRequestItemsRequest;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.ai.client.Agent1Client;
 import com.weave.common.ai.dto.AiJobView;
+import com.weave.common.ai.dto.LatestAnalysisView;
 import com.weave.common.ai.dto.agent1.Agent1Request;
 import com.weave.common.ai.dto.agent1.Agent1Response;
 import com.weave.common.ai.facade.AiAnalysisFacade;
 import com.weave.common.facade.CommonFacade;
+import com.weave.global.exception.BusinessException;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 
 class Agent1DecompositionServiceTest {
 
     private ChangeRequestFacade changeRequestFacade;
     private Agent1Client agent1Client;
-    private CommonFacade commonFacade;
     private AiAnalysisFacade aiAnalysisFacade;
-    private ObjectMapper objectMapper;
-
     private Agent1DecompositionService service;
 
     private final UUID projectId = UUID.randomUUID();
     private final UUID changeRequestId = UUID.randomUUID();
     private final UUID reviewVersionId = UUID.randomUUID();
     private final UUID actorMemberId = UUID.randomUUID();
+    private final UUID aiJobId = UUID.randomUUID();
 
     @BeforeEach
     void setUp() {
         changeRequestFacade = mock(ChangeRequestFacade.class);
         agent1Client = mock(Agent1Client.class);
-        commonFacade = mock(CommonFacade.class);
         aiAnalysisFacade = mock(AiAnalysisFacade.class);
-        objectMapper = new ObjectMapper();
+        service = new Agent1DecompositionService(changeRequestFacade, agent1Client, mock(CommonFacade.class),
+                aiAnalysisFacade, new ObjectMapper());
 
-        service = new Agent1DecompositionService(
-                changeRequestFacade,
-                agent1Client,
-                commonFacade,
-                aiAnalysisFacade,
-                objectMapper
-        );
+        when(changeRequestFacade.getLatestSourceContext(changeRequestId)).thenReturn(new ChangeRequestSourceContext(
+                changeRequestId, projectId, "검색 기능 개선", UUID.randomUUID(), "상품 리뷰 기능을 추가해주세요.",
+                OffsetDateTime.now(ZoneOffset.UTC)));
+        when(changeRequestFacade.requireDraftReview(reviewVersionId)).thenReturn(new DraftReviewContext(reviewVersionId, 0L));
+        when(aiAnalysisFacade.requestDecomposition(any(), any(), any(), anyBoolean())).thenReturn(new AiJobView(aiJobId, "QUEUED"));
     }
 
     @Test
-    @DisplayName("원문을 Agent 1에 전달하고 파싱된 items를 RequestItemService에 저장한다")
-    void decomposeAndSave_success() {
-        OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
-        when(changeRequestFacade.getLatestSourceContext(changeRequestId)).thenReturn(new ChangeRequestSourceContext(
-                changeRequestId, projectId, "검색 기능 개선",
-                UUID.randomUUID(), "상품 리뷰 기능을 추가해주세요.", now
-        ));
-        when(changeRequestFacade.requireDraftReview(reviewVersionId))
-                .thenReturn(new DraftReviewContext(reviewVersionId, 0L));
+    @DisplayName("비동기 요청은 AI 서버로 보내도록(dispatch) 분석을 저장하고 바로 돌려준다")
+    void requestDecomposition_dispatchesWithoutCallingAgent() {
+        AiJobView job = service.requestDecomposition(projectId, changeRequestId, reviewVersionId, actorMemberId);
 
-        UUID aiJobId = UUID.randomUUID();
-        when(aiAnalysisFacade.requestDecomposition(any(), any(), any()))
-                .thenReturn(new AiJobView(aiJobId, "QUEUED"));
+        assertThat(job.aiAnalysisId()).isEqualTo(aiJobId);
+        verify(aiAnalysisFacade).requestDecomposition(eq(reviewVersionId), eq(actorMemberId), any(), eq(true));
+        verify(agent1Client, never()).itemize(any());
+    }
 
-        Agent1Response.ItemDto item1 = new Agent1Response.ItemDto(
-                "item-1", "function", "change_request", "상품 리뷰 기능 추가",
-                List.of(new Agent1Response.SpanDto(0, 10, "상품 리뷰 기능")), null, false, "feature_add"
-        );
-        Agent1Response agentResponse = new Agent1Response(
-                null, "READY_FOR_REVIEW", List.of(item1), List.of(),
-                new Agent1Response.MetaDto("res-1", now.toString(), "gpt-4o-mini")
-        );
-        when(agent1Client.itemize(any(Agent1Request.class))).thenReturn(agentResponse);
+    @Test
+    @DisplayName("진행 중인 항목 분해가 있으면 다시 요청할 수 없다")
+    void requestDecomposition_conflictWhileInProgress() {
+        when(aiAnalysisFacade.getLatestAnalyses(List.of(reviewVersionId), AiAnalysisFacade.DECOMPOSITION))
+                .thenReturn(Map.of(reviewVersionId, new LatestAnalysisView(reviewVersionId, "QUEUED", null)));
 
-        ReviewDetailResponse expectedDetail = new ReviewDetailResponse(
-                reviewVersionId, changeRequestId, projectId, null, 1,
-                "DRAFT", null, null, actorMemberId,
-                List.of(), List.of(), 1L, List.of(), 0L, List.of()
-        );
-        when(changeRequestFacade.saveRequestItems(eq(projectId), eq(changeRequestId), eq(reviewVersionId), eq(actorMemberId), any()))
-                .thenReturn(expectedDetail);
+        assertThatThrownBy(() -> service.requestDecomposition(projectId, changeRequestId, reviewVersionId, actorMemberId))
+                .isInstanceOf(BusinessException.class);
+        verify(aiAnalysisFacade, never()).requestDecomposition(any(), any(), any(), anyBoolean());
+    }
 
-        ReviewDetailResponse response = service.decomposeAndSave(projectId, changeRequestId, reviewVersionId, actorMemberId);
+    @Test
+    @DisplayName("동기 요청은 AI 서버로 보내지 않고 직접 호출한 뒤 결과를 complete로 넣는다 (항목 저장은 결과 처리기)")
+    void decomposeAndSave_completesWithoutDispatch() {
+        Agent1Response response = new Agent1Response(null, "READY", List.of(), List.of(), null);
+        when(agent1Client.itemize(any(Agent1Request.class))).thenReturn(response);
+        ReviewDetailResponse detail = mock(ReviewDetailResponse.class);
+        when(changeRequestFacade.getReviewDetail(projectId, changeRequestId, reviewVersionId)).thenReturn(detail);
 
-        assertThat(response).isNotNull();
-        verify(agent1Client).itemize(any(Agent1Request.class));
+        assertThat(service.decomposeAndSave(projectId, changeRequestId, reviewVersionId, actorMemberId)).isSameAs(detail);
+        verify(aiAnalysisFacade).requestDecomposition(eq(reviewVersionId), eq(actorMemberId), any(), eq(false));
         verify(aiAnalysisFacade).complete(eq(aiJobId), any());
+        verify(changeRequestFacade, never()).saveRequestItems(any(), any(), any(), any(), any());
+    }
 
-        ArgumentCaptor<SaveRequestItemsRequest> saveCaptor = ArgumentCaptor.forClass(SaveRequestItemsRequest.class);
-        verify(changeRequestFacade).saveRequestItems(eq(projectId), eq(changeRequestId), eq(reviewVersionId), eq(actorMemberId), saveCaptor.capture());
+    @Test
+    @DisplayName("동기 호출이 실패하면 분석을 실패(재시도 가능)로 남긴다")
+    void decomposeAndSave_failsAnalysisOnAgentError() {
+        when(agent1Client.itemize(any(Agent1Request.class))).thenThrow(new IllegalStateException("timeout"));
 
-        SaveRequestItemsRequest captured = saveCaptor.getValue();
-        assertThat(captured.items()).hasSize(1);
-        assertThat(captured.items().get(0).content()).isEqualTo("상품 리뷰 기능 추가");
-        assertThat(captured.items().get(0).changeKind()).isEqualTo("feature_add");
-        assertThat(captured.items().get(0).itemType()).isEqualTo("function");
-        assertThat(captured.items().get(0).sourceStart()).isEqualTo(0);
-        assertThat(captured.items().get(0).sourceEnd()).isEqualTo(10);
+        assertThatThrownBy(() -> service.decomposeAndSave(projectId, changeRequestId, reviewVersionId, actorMemberId))
+                .isInstanceOf(IllegalStateException.class);
+        verify(aiAnalysisFacade).fail(aiJobId, Agent1DecompositionService.AGENT1_CALL_FAILED, true);
+        verify(aiAnalysisFacade, never()).complete(any(), any());
+    }
+
+    @Test
+    @DisplayName("다른 프로젝트의 변경 요청이면 분석을 만들지 않는다")
+    void otherProject_forbidden() {
+        assertThatThrownBy(() -> service.requestDecomposition(UUID.randomUUID(), changeRequestId, reviewVersionId, actorMemberId))
+                .isInstanceOf(BusinessException.class);
+        verify(aiAnalysisFacade, never()).requestDecomposition(any(), any(), any(), anyBoolean());
     }
 }
