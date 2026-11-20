@@ -53,3 +53,12 @@ dependencies {
 tasks.named('test') {
     useJUnitPlatform()
 }
+
+// Offline AI test-fixture authoring; production calculators remain the only formula implementation.
+tasks.register('calculationFixtureClasspath') {
+    dependsOn testClasses
+    doLast {
+        def output = layout.buildDirectory.file('calculation-fixture-classpath.txt').get().asFile
+        output.text = sourceSets.test.runtimeClasspath.asPath
+    }
+}
