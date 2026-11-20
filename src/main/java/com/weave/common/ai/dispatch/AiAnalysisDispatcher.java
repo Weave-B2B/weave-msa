@@ -5,8 +5,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.util.UUID;
 
 /**
- * AI 서버에 분석을 요청한다. 지금은 HTTP({@link HttpAiAnalysisDispatcher}), SQS가 생기면 구현만 바꾼다.
- * AI는 결과를 /internal/v1/ai-analyses/{id}/complete·fail로 돌려준다.
+ * AI 서버에 분석을 요청한다. app.sqs.enabled에 따라 HTTP({@link HttpAiAnalysisDispatcher}) 또는 SQS({@link SqsAiAnalysisDispatcher}).
+ * AI는 결과를 HTTP면 /internal/v1/ai-analyses/{id}/complete·fail로, SQS면 분석 결과 큐로 돌려준다.
  */
 public interface AiAnalysisDispatcher {
 

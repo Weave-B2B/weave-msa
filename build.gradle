@@ -39,6 +39,7 @@ dependencies {
     // S3 (로컬은 LocalStack) — 업로드/다운로드 Presigned URL, 업로드 확인
     implementation platform('software.amazon.awssdk:bom:2.31.0')
     implementation 'software.amazon.awssdk:s3'
+    implementation 'software.amazon.awssdk:sqs'
     runtimeOnly 'org.postgresql:postgresql'
     // 스키마 마이그레이션. 운영(ddl-auto: validate)에서 빈 DB로 기동하려면 테이블 생성 SQL이 필요하다
     implementation 'org.flywaydb:flyway-core'

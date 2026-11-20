@@ -46,15 +46,26 @@ public class AiAnalysisService {
 
     @Transactional
     public AiJobView request(UUID reviewVersionId, UUID requestedBy, String analysisType, JsonNode input) {
+        return request(reviewVersionId, requestedBy, analysisType, input, true);
+    }
+
+    /**
+     * @param dispatch false면 AI 서버로 보내지 않는다. 호출한 쪽이 AI를 직접 부르고 complete/fail로 결과를 넣는 경우
+     *                 (항목 분해 동기 API)에 쓴다
+     */
+    @Transactional
+    public AiJobView request(UUID reviewVersionId, UUID requestedBy, String analysisType, JsonNode input, boolean dispatch) {
         if (reviewVersionId == null || requestedBy == null || analysisType == null || analysisType.isBlank() || input == null) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "분석 요청 정보가 올바르지 않습니다.");
         }
         String snapshot = write(input);
         AiAnalysis saved = aiAnalysisRepository.save(AiAnalysis.queued(reviewVersionId, analysisType.trim().toUpperCase(), snapshot,
                 sha256(snapshot), requestedBy, OffsetDateTime.now(clock)));
-        // 커밋 후 AI 서버로 보낸다 (AiAnalysisDispatchListener)
-        eventPublisher.publishEvent(new com.weave.common.ai.dispatch.AiAnalysisRequestedEvent(
-                saved.getAiAnalysisId(), saved.getAnalysisType(), input));
+        if (dispatch) {
+            // 커밋 후 AI 서버로 보낸다 (AiAnalysisDispatchListener)
+            eventPublisher.publishEvent(new com.weave.common.ai.dispatch.AiAnalysisRequestedEvent(
+                    saved.getAiAnalysisId(), saved.getAnalysisType(), input));
+        }
         return new AiJobView(saved.getAiAnalysisId(), saved.getAnalysisStatus());
     }
 

@@ -29,9 +29,15 @@ public class AiAnalysisFacade {
         return aiAnalysisService.requestProposalDraft(reviewVersionId, requestedBy, inputHash);
     }
 
-    public AiJobView requestDecomposition(UUID reviewVersionId, UUID requestedBy, DecompositionInput input) {
-        return aiAnalysisService.request(reviewVersionId, requestedBy, "DECOMPOSITION", input == null ? null : input.payload());
+    /**
+     * B 요청 분해(Agent 1). dispatchToAi=true면 커밋 후 AI 서버로 보내고 결과는 complete/fail로 받는다 (비동기).
+     * false면 호출한 쪽이 AI를 직접 부른다 (기존 동기 API).
+     */
+    public AiJobView requestDecomposition(UUID reviewVersionId, UUID requestedBy, DecompositionInput input, boolean dispatchToAi) {
+        return aiAnalysisService.request(reviewVersionId, requestedBy, DECOMPOSITION, input == null ? null : input.payload(), dispatchToAi);
     }
+
+    public static final String DECOMPOSITION = "DECOMPOSITION";
 
     public AiJobView requestScopeAnalysis(UUID reviewVersionId, UUID requestedBy, ScopeAnalysisInput input) {
         return aiAnalysisService.request(reviewVersionId, requestedBy, "SCOPE", input == null ? null : input.payload());

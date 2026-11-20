@@ -31,3 +31,12 @@ weave:
 app:
   mail:
     log-when-unconfigured: true
+  # LocalStack SQS (weave-infra docker compose). SQS_ENABLED=true로 켜면 AI 서버와 큐로 주고받는다 (AI 워커 필요)
+  sqs:
+    endpoint: ${SQS_ENDPOINT:http://localhost:4566}
+    access-key: test
+    secret-key: test
+    index-request-url: ${SQS_INDEX_REQUEST_URL:http://localhost:4566/000000000000/weave-dev-index-request}
+    index-result-url: ${SQS_INDEX_RESULT_URL:http://localhost:4566/000000000000/weave-dev-index-result}
+    analysis-request-url: ${SQS_ANALYSIS_REQUEST_URL:http://localhost:4566/000000000000/weave-dev-analysis-request}
+    analysis-result-url: ${SQS_ANALYSIS_RESULT_URL:http://localhost:4566/000000000000/weave-dev-analysis-result}
