@@ -14,7 +14,7 @@ Gmail ─watch─> Pub/Sub ─push─> POST /api/v1/mail/gmail/webhook (OIDC 검
 
 - 작업 주체(actor): Gmail을 연결한 구성원 (`mail_connection.company_member_id`)
 - 중복 방지: `request_source.external_message_id` UNIQUE
-- 회신(같은 thread): 원문 추가 후 재분석. **이전 원문의 항목은 유지하고 새 항목만 추가** (GMAIL_AUTO 회신만)
+- 회신(같은 thread): 원문 추가 후 재분석. Agent 1에 `thread_context`(이전 메일 최근 5통)·`existing_items`(현재 항목)를 함께 보내고, 항목별 `action`으로 반영 — new 추가 / update 대상을 잇는 새 항목(`predecessorItemIds`로 이력 연결) / retract 대상 제외. 언급 없는 항목(수동 포함)은 유지. `action` 없는 응답(맥락 미지원 AI 서버)은 새 항목만 덧붙임
   - CLOSED CR → function 항목이 있으면 RECEIVED로 재개 + 오케스트레이션 시작
   - 진행 중 CR(Run 있음) → `needs_reanalysis=true`, 오케스트레이션 재실행은 PM 판단
 - 프로젝트에 ACTIVE 기준선이 없으면 원문·CR만 저장하고 분석 보류(`needs_reanalysis=true`). 기준선 등록 후 검토 버전 생성·분해를 요청하면 아래 분기가 그대로 동작
@@ -71,7 +71,6 @@ GCP 준비: OAuth 동의 화면에 `gmail.readonly` + 테스트 사용자, 리�
 
 - 오케스트레이션 실행은 ai-agent `BACKEND_COORDINATION_ENABLED=true`가 필요 (false면 Run만 생성되고 `BACKEND_NOT_CONFIGURED` 503)
 
-- Agent 1은 최신 원문 1개만 분석한다(`message_text` 단일). 후속: **스레드 전체 분석** — ai-agent 입력 스키마와 결과 처리기 함께 변경.
-  - 사례(11-23): 회신 "영문 상세페이지는 언어 선택으로 전환 가능?" → 기존 "영문 상세페이지 추가"와 겹치는 새 항목이 추가됨. 현재는 PM이 병합
+- 회신 맥락 분석은 ai-agent #72(`Agent1Input.thread_context·existing_items`, `Item.action·target_item_id`)와 함께 배포해야 동작한다. 먼저 배포된 backend는 첫 메일에 새 필드를 보내지 않아 이전 AI 서버와 호환
 - 로컬에서 V6을 V5(#59)보다 먼저 적용했다면, V5 머지 후 첫 기동만 `SPRING_FLYWAY_OUT_OF_ORDER=true`.
 - 현재 방식은 Agent 1이 분해·오케스트레이션에서 두 번 실행된다. 후속: Run의 Agent 1 결과를 `request_item`에 저장하고 `no_function_items`로 종결하는 구조로 전환.
