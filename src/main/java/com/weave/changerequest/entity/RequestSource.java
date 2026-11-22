@@ -68,6 +68,10 @@ public class RequestSource {
     @Column(name = "external_thread_id", length = 255)
     private String externalThreadId;
 
+    // Agent 1이 만든 원문 요약. 원문(request_original_text)은 바꾸지 않고 요약만 갱신한다
+    @Column(name = "summary", columnDefinition = "text")
+    private String summary;
+
     //원문을 가공하지 않고 저장할 객체를 생성한다.
     //sourceContentHash는 originalText의 UTF-8 바이트를 기준으로 계산한 SHA-256 해시를 전달.
 
@@ -109,5 +113,12 @@ public class RequestSource {
         }
         this.externalMessageId = messageId;
         this.externalThreadId = threadId;
+    }
+
+    /** Agent 1 요약 갱신 (재분석하면 최신 요약으로 바뀐다). 빈 값은 저장하지 않는다 */
+    public void updateSummary(String summary) {
+        if (summary != null && !summary.isBlank()) {
+            this.summary = summary.strip();
+        }
     }
 }

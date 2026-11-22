@@ -326,4 +326,19 @@ class ExternalMailIntakeFacadeTest {
         assertThat(saved.get(2).requestItemId()).isNull();                                 // 새 항목
         assertThat(saved.get(2).predecessorItemIds()).isEmpty();
     }
+
+    @Test
+    @DisplayName("회신 맥락의 이전 메일은 요약이 있으면 요약, 없으면 원문을 쓴다")
+    void threadContextPrefersSummary() {
+        RequestSource summarized = source("m1", "아주 긴 첫 메일 원문 …");
+        when(summarized.getSummary()).thenReturn("검색 필터와 영문 상세페이지 추가 요청.");
+        RequestSource plain = source("m2", "두 번째 메일 원문");
+        RequestSource latest = source("m3", "이번 회신");
+        when(sourceRepo.findAllByChangeRequestId(crId)).thenReturn(List.of(summarized, plain, latest));
+
+        var ctx = facade.getThreadContext(crId, reviewId).orElseThrow();
+
+        assertThat(ctx.messages()).extracting(m -> m.text())
+                .containsExactly("검색 필터와 영문 상세페이지 추가 요청.", "두 번째 메일 원문");
+    }
 }

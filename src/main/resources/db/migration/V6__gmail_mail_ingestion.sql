@@ -13,6 +13,8 @@ ALTER TABLE public.request_source
     ADD CONSTRAINT uk_request_source_external_message UNIQUE (external_message_id);
 -- 회신이 오면 같은 스레드의 기존 변경 요청을 찾는다
 CREATE INDEX idx_request_source_external_thread ON public.request_source USING btree (external_thread_id);
+-- Agent 1이 만든 원문 요약(1~3문장). 원문은 그대로 두고 요약만 따로 저장한다. 회신 분석의 이전 메일 맥락으로 쓴다
+ALTER TABLE public.request_source ADD COLUMN summary text;
 
 -- 2) 구성원별 Gmail 연결. refresh token은 애플리케이션에서 암호화한 값만 저장한다
 CREATE TABLE public.mail_connection (

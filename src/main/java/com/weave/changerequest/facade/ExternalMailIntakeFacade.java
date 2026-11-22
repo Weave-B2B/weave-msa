@@ -181,7 +181,7 @@ public class ExternalMailIntakeFacade {
     }
 
     /**
-     * 회신이면 Agent 1에 줄 맥락: 최신 원문을 뺀 이전 외부 메일(최근 5통)과 검토 버전의 현재 유효 항목.
+     * 회신이면 Agent 1에 줄 맥락: 최신 원문을 뺀 이전 메일(최근 5통)의 요약(없으면 원문)과 검토 버전의 현재 유효 항목.
      * 회신이 아니면 empty — 첫 메일·수동 원문은 지금처럼 원문만 분석한다.
      */
     public Optional<ExternalThreadContext> getThreadContext(UUID changeRequestId, UUID reviewVersionId) {
@@ -194,7 +194,8 @@ public class ExternalMailIntakeFacade {
         List<ExternalThreadContext.Message> messages = previous.stream()
                 .map(s -> new ExternalThreadContext.Message(
                         s.getExternalMessageId() != null ? s.getExternalMessageId() : s.getRequestSourceId().toString(),
-                        s.getReceivedAt(), s.getRequestOriginalText()))
+                        // 요약이 있으면 요약만 보낸다 (원문 전체 대신). 요약 전 원문은 본문으로 대체
+                        s.getReceivedAt(), s.getSummary() != null ? s.getSummary() : s.getRequestOriginalText()))
                 .toList();
         UUID latestSourceId = sources.get(sources.size() - 1).getRequestSourceId();
         // 최신 원문(분석 대상)에서 이미 나온 항목은 빼고 준다 — 반영할 때도 새 결과로 바뀐다
