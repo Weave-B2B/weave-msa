@@ -1,0 +1,253 @@
+package com.weave.changerequest.facade;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.weave.changerequest.dto.AddRequestSourceRequest;
+import com.weave.changerequest.dto.AddRequestSourceResponse;
+import com.weave.changerequest.dto.CreateChangeRequestRequest;
+import com.weave.changerequest.dto.CreateChangeRequestResponse;
+import com.weave.changerequest.dto.CreateReviewVersionRequest;
+import com.weave.changerequest.dto.CreateReviewVersionResponse;
+import com.weave.changerequest.dto.ExternalMailIntakeResult;
+import com.weave.changerequest.dto.ExternalMailSource;
+import com.weave.changerequest.dto.SaveRequestItemsRequest;
+import com.weave.changerequest.entity.ChangeRequest;
+import com.weave.changerequest.entity.RequestItem;
+import com.weave.changerequest.entity.RequestSource;
+import com.weave.changerequest.entity.ReviewVersion;
+import com.weave.changerequest.repository.ChangeRequestRepository;
+import com.weave.changerequest.repository.RequestItemRepository;
+import com.weave.changerequest.repository.RequestSourceRepository;
+import com.weave.changerequest.service.ChangeRequestService;
+import com.weave.changerequest.service.RequestItemService;
+import com.weave.changerequest.service.RequestSourceService;
+import com.weave.changerequest.service.ReviewVersionService;
+import com.weave.project.facade.ProjectFacade;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.ObjectProvider;
+
+class ExternalMailIntakeFacadeTest {
+
+    private final ChangeRequestRepository crRepo = mock(ChangeRequestRepository.class);
+    private final RequestSourceRepository sourceRepo = mock(RequestSourceRepository.class);
+    private final RequestItemRepository itemRepo = mock(RequestItemRepository.class);
+    private final ChangeRequestService crService = mock(ChangeRequestService.class);
+    private final RequestSourceService sourceService = mock(RequestSourceService.class);
+    private final ReviewVersionService reviewService = mock(ReviewVersionService.class);
+    private final RequestItemService itemService = mock(RequestItemService.class);
+    private final ProjectFacade projectFacade = mock(ProjectFacade.class);
+    private ExternalMailIntakeFacade facade;
+
+    private final OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+    private final UUID projectId = UUID.randomUUID();
+    private final UUID actor = UUID.randomUUID();
+    private final UUID crId = UUID.randomUUID();
+    private final UUID sourceId = UUID.randomUUID();
+    private final UUID reviewId = UUID.randomUUID();
+
+    @SuppressWarnings("unchecked")
+    private static <T> ObjectProvider<T> provider(T bean) {
+        ObjectProvider<T> p = mock(ObjectProvider.class);
+        when(p.getObject()).thenReturn(bean);
+        return p;
+    }
+
+    @BeforeEach
+    void setUp() {
+        facade = new ExternalMailIntakeFacade(crRepo, sourceRepo, itemRepo, provider(crService), provider(sourceService),
+                provider(reviewService), provider(itemService), projectFacade, "RECEIVED");
+        when(projectFacade.hasActiveBaseline(projectId)).thenReturn(true);
+    }
+
+    private ExternalMailSource mail(String subject) {
+        return new ExternalMailSource("GMAIL_AUTO", "m1", "t1", subject, "결제 기능을 추가해 주세요.",
+                "Client <client@example.com>", "pm@weave.io", now);
+    }
+
+    /** 저장된 원문 (linkExternalMessage가 실제로 기록되는지 보기 위해 실제 엔티티 사용) */
+    private RequestSource savedSource(ChangeRequest cr) {
+        RequestSource s = RequestSource.create(cr, "본문", null, null, "GMAIL_AUTO", now, "h", now, actor);
+        when(sourceRepo.findById(sourceId)).thenReturn(Optional.of(s));
+        return s;
+    }
+
+    private ChangeRequest threadCr(UUID project, ReviewVersion current, String status) {
+        ChangeRequest cr = mock(ChangeRequest.class);
+        when(cr.getChangeRequestId()).thenReturn(crId);
+        when(cr.getProjectId()).thenReturn(project);
+        when(cr.getReviewVersion()).thenReturn(current);
+        when(cr.getProgressStatus()).thenReturn(status);
+        RequestSource first = mock(RequestSource.class);
+        when(first.getChangeRequest()).thenReturn(cr);
+        when(sourceRepo.findFirstByExternalThreadIdOrderByCreatedAtAsc("t1")).thenReturn(Optional.of(first));
+        return cr;
+    }
+
+    private ReviewVersion review(boolean frozen, String status) {
+        ReviewVersion rv = mock(ReviewVersion.class);
+        when(rv.getReviewVersionId()).thenReturn(reviewId);
+        when(rv.getFrozenAt()).thenReturn(frozen ? now : null);
+        when(rv.getReviewStatus()).thenReturn(status);
+        return rv;
+    }
+
+    private void stubCreate() {
+        when(crService.create(eq(projectId), eq(actor), eq("RECEIVED"), any()))
+                .thenReturn(new CreateChangeRequestResponse(crId, "CR-1", sourceId, "RECEIVED", now));
+        when(reviewService.create(eq(projectId), eq(crId), eq(actor), any()))
+                .thenReturn(new CreateReviewVersionResponse(crId, reviewId, 1, UUID.randomUUID(), "DRAFT", null, 0, now));
+    }
+
+    @Test
+    @DisplayName("같은 스레드가 없으면 CR을 새로 만들고 외부 ID를 원문에 기록한 뒤 첫 초안 검토 버전을 만든다")
+    void createsNewChangeRequest() {
+        stubCreate();
+        RequestSource source = savedSource(mock(ChangeRequest.class));
+
+        ExternalMailIntakeResult result = facade.register(projectId, actor, mail("결제 기능 추가 요청"));
+
+        ArgumentCaptor<CreateChangeRequestRequest> captor = ArgumentCaptor.forClass(CreateChangeRequestRequest.class);
+        verify(crService).create(eq(projectId), eq(actor), eq("RECEIVED"), captor.capture());
+        assertThat(captor.getValue().title()).isEqualTo("결제 기능 추가 요청");
+        assertThat(captor.getValue().priority()).isEqualTo("NORMAL");
+        assertThat(captor.getValue().channel()).isEqualTo("GMAIL_AUTO");
+        assertThat(source.getExternalMessageId()).isEqualTo("m1");
+        assertThat(source.getExternalThreadId()).isEqualTo("t1");
+        verify(reviewService).create(projectId, crId, actor, new CreateReviewVersionRequest(null));
+        assertThat(result.reply()).isFalse();
+        assertThat(result.reviewVersionId()).isEqualTo(reviewId);
+    }
+
+    @Test
+    @DisplayName("기준선이 없으면 CR·원문만 만들고 검토 버전은 만들지 않는다 (reviewVersionId = null)")
+    void skipsReviewWithoutBaseline() {
+        stubCreate();
+        savedSource(mock(ChangeRequest.class));
+        when(projectFacade.hasActiveBaseline(projectId)).thenReturn(false);
+
+        ExternalMailIntakeResult result = facade.register(projectId, actor, mail("요청"));
+
+        assertThat(result.reviewVersionId()).isNull();
+        verify(reviewService, never()).create(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("제목이 없으면 '(제목 없음)', 500자를 넘으면 자른다")
+    void titleFallbackAndTruncate() {
+        assertThat(ExternalMailIntakeFacade.title("  ")).isEqualTo("(제목 없음)");
+        assertThat(ExternalMailIntakeFacade.title(null)).isEqualTo("(제목 없음)");
+        assertThat(ExternalMailIntakeFacade.title("가".repeat(600))).hasSize(500);
+    }
+
+    @Test
+    @DisplayName("같은 스레드의 CR이 있으면 원문을 추가하고, 현재 초안 검토 버전을 그대로 쓴다 (회신)")
+    void addsReplyToDraftReview() {
+        ChangeRequest cr = threadCr(projectId, review(false, "DRAFT"), "CLOSED");
+        RequestSource source = savedSource(cr);
+        when(sourceService.add(eq(projectId), eq(crId), eq(actor), any()))
+                .thenReturn(new AddRequestSourceResponse(crId, sourceId, List.of(), now));
+
+        ExternalMailIntakeResult result = facade.register(projectId, actor, mail("Re: 결제 기능"));
+
+        ArgumentCaptor<AddRequestSourceRequest> captor = ArgumentCaptor.forClass(AddRequestSourceRequest.class);
+        verify(sourceService).add(eq(projectId), eq(crId), eq(actor), captor.capture());
+        assertThat(captor.getValue().channel()).isEqualTo("GMAIL_AUTO");
+        verify(crService, never()).create(any(), any(), any(), any());
+        verify(reviewService, never()).create(any(), any(), any(), any());
+        assertThat(source.getExternalMessageId()).isEqualTo("m1");
+        assertThat(result.reply()).isTrue();
+        assertThat(result.reviewVersionId()).isEqualTo(reviewId);
+        assertThat(result.progressStatus()).isEqualTo("CLOSED");
+    }
+
+    @Test
+    @DisplayName("회신 시 현재 검토 버전이 동결돼 있으면 항목을 복사한 새 초안을 만든다")
+    void createsNewDraftWhenFrozen() {
+        ChangeRequest cr = threadCr(projectId, review(true, "FROZEN"), "RECEIVED");
+        savedSource(cr);
+        when(sourceService.add(eq(projectId), eq(crId), eq(actor), any()))
+                .thenReturn(new AddRequestSourceResponse(crId, sourceId, List.of(), now));
+        UUID newReview = UUID.randomUUID();
+        when(reviewService.create(projectId, crId, actor, new CreateReviewVersionRequest(reviewId)))
+                .thenReturn(new CreateReviewVersionResponse(crId, newReview, 2, UUID.randomUUID(), "DRAFT", reviewId, 3, now));
+
+        assertThat(facade.register(projectId, actor, mail("Re: 결제")).reviewVersionId()).isEqualTo(newReview);
+    }
+
+    @Test
+    @DisplayName("스레드 CR이 다른 프로젝트 소속이면 회신으로 보지 않고 새 CR을 만든다")
+    void ignoresThreadInOtherProject() {
+        threadCr(UUID.randomUUID(), review(false, "DRAFT"), "RECEIVED");
+        stubCreate();
+        savedSource(mock(ChangeRequest.class));
+
+        assertThat(facade.register(projectId, actor, mail("요청")).reply()).isFalse();
+        verify(sourceService, never()).add(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("회신 항목 저장: 이전 원문의 항목은 그대로 두고(변경 없음), 최신 원문의 기존 항목만 새 결과로 바꾼다")
+    void appendsItemsKeepingOtherSources() {
+        RequestSource older = mock(RequestSource.class);
+        when(older.getRequestSourceId()).thenReturn(UUID.randomUUID());
+        RequestSource latest = mock(RequestSource.class);
+        when(latest.getRequestSourceId()).thenReturn(sourceId);
+        RequestItem kept = item(older, "function", "feature_add", "영문 상세페이지 추가");
+        RequestItem replaced = item(latest, "function", "feature_add", "이전 회신 분석 결과");
+        when(itemRepo.findAllForReview(reviewId)).thenReturn(List.of(kept, replaced));
+        SaveRequestItemsRequest.Item fresh = new SaveRequestItemsRequest.Item(null, "function", "언어 선택 전환",
+                sourceId, 0, 10, List.of(), "feature_add");
+
+        facade.appendRequestItems(projectId, crId, reviewId, actor, 7L, sourceId, "회신", List.of(fresh));
+
+        ArgumentCaptor<SaveRequestItemsRequest> captor = ArgumentCaptor.forClass(SaveRequestItemsRequest.class);
+        verify(itemService).save(eq(projectId), eq(crId), eq(reviewId), eq(actor), captor.capture());
+        SaveRequestItemsRequest saved = captor.getValue();
+        assertThat(saved.expectedItemRevision()).isEqualTo(7L);
+        assertThat(saved.items()).hasSize(2);
+        SaveRequestItemsRequest.Item first = saved.items().get(0);
+        assertThat(first.requestItemId()).isEqualTo(kept.getRequestItemId());     // 기존 항목 유지
+        assertThat(first.changeKind()).isEqualTo("feature_add");                 // 하위 분류도 그대로 (변경 없음 판정)
+        assertThat(saved.items().get(1)).isEqualTo(fresh);
+    }
+
+    @Test
+    @DisplayName("최신 원문이 외부 메일이고 앞선 원문이 있을 때만 회신으로 본다")
+    void detectsExternalReply() {
+        RequestSource manual = mock(RequestSource.class);
+        RequestSource mailSource = mock(RequestSource.class);
+        when(mailSource.getExternalMessageId()).thenReturn("m2");
+        when(sourceRepo.findAllByChangeRequestId(crId)).thenReturn(List.of(manual, mailSource));
+        assertThat(facade.isExternalReply(crId)).isTrue();
+
+        when(sourceRepo.findAllByChangeRequestId(crId)).thenReturn(List.of(mailSource));
+        assertThat(facade.isExternalReply(crId)).isFalse();                      // 첫 메일은 회신 아님
+
+        when(sourceRepo.findAllByChangeRequestId(crId)).thenReturn(List.of(mailSource, manual));
+        assertThat(facade.isExternalReply(crId)).isFalse();                      // 수동 추가 원문은 기존 동작
+    }
+
+    private RequestItem item(RequestSource source, String type, String kind, String content) {
+        RequestItem item = mock(RequestItem.class);
+        when(item.getRequestItemId()).thenReturn(UUID.randomUUID());
+        when(item.getRequestSource()).thenReturn(source);
+        when(item.getItemType()).thenReturn(type);
+        when(item.getChangeKind()).thenReturn(kind);
+        when(item.getContent()).thenReturn(content);
+        return item;
+    }
+}
