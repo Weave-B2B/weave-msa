@@ -138,6 +138,14 @@ public class MailConnectionService {
         }
     }
 
+    /** 스케줄러용: 연결을 다시 읽어 watch 갱신 */
+    @Transactional
+    public void renewWatch(UUID mailConnectionId, String refreshToken) {
+        connectionRepository.findById(mailConnectionId)
+                .filter(MailConnection::isActive)
+                .ifPresent(c -> registerWatch(c, refreshToken));
+    }
+
     private void requireConfigured() {
         if (!properties.oauthConfigured()) {
             throw new BusinessException(MailErrorCode.GMAIL_NOT_CONFIGURED);
