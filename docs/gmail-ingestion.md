@@ -14,7 +14,7 @@ Gmail ─watch─> Pub/Sub ─push─> POST /api/v1/mail/gmail/webhook (OIDC 검
 
 - 작업 주체(actor): Gmail을 연결한 구성원 (`mail_connection.company_member_id`)
 - 중복 방지: `request_source.external_message_id` UNIQUE
-- 회신(같은 thread): 원문 추가 후 재분석. Agent 1에 `thread_context`(이전 메일 최근 5통)·`existing_items`(현재 항목)를 함께 보내고, 항목별 `action`으로 반영 — new 추가 / update 대상을 잇는 새 항목(`predecessorItemIds`로 이력 연결) / retract 대상 제외. 언급 없는 항목(수동 포함)은 유지. `action` 없는 응답(맥락 미지원 AI 서버)은 새 항목만 덧붙임
+- 회신(같은 thread): 원문 추가 후 재분석. Agent 1에 `thread_context`(이전 메일 최근 5통의 **요약**, 요약 전 원문은 본문)·`existing_items`(현재 항목)를 함께 보내고, 항목별 `action`으로 반영 — new 추가 / update 대상을 잇는 새 항목(`predecessorItemIds`로 이력 연결) / retract 대상 제외. 언급 없는 항목(수동 포함)은 유지. `action` 없는 응답(맥락 미지원 AI 서버)은 새 항목만 덧붙임
   - CLOSED CR → function 항목이 있으면 RECEIVED로 재개 + 오케스트레이션 시작
   - 진행 중 CR(Run 있음) → `needs_reanalysis=true`, 오케스트레이션 재실행은 PM 판단
 - 프로젝트에 ACTIVE 기준선이 없으면 원문·CR만 저장하고 분석 보류(`needs_reanalysis=true`). 기준선 등록 후 검토 버전 생성·분해를 요청하면 아래 분기가 그대로 동작
@@ -23,7 +23,7 @@ Gmail ─watch─> Pub/Sub ─push─> POST /api/v1/mail/gmail/webhook (OIDC 검
 
 ## 스키마 (V6)
 
-- `request_source`: `external_message_id`(UNIQUE), `external_thread_id`(인덱스)
+- `request_source`: `external_message_id`(UNIQUE), `external_thread_id`(인덱스), `summary`(Agent 1 요약 1~3문장, 분해 때마다 갱신)
 - `mail_connection`: 구성원당 1개, refresh token은 AES-GCM 암호문, `last_history_id`, `watch_expires_at`
 - `mail_sender_rule`: (연결, 발신자) → 프로젝트. 발신자는 소문자 저장
 
