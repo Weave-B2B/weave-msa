@@ -41,7 +41,8 @@ class ErrorCodeConventionTest {
             "agreement", "AGREEMENT",
             "billing", "BILLING",
             "common", "COMMON",
-            "run", "RUN"
+            "run", "RUN",
+            "mail", "MAIL"
     );
 
     @Test
