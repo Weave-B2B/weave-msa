@@ -46,7 +46,8 @@ public class GmailWebhookController {
         this.executor = executor;
     }
 
-    @PostMapping("/webhooks/gmail")
+    // dev ingress는 /api 경로만 백엔드로 보내므로 /api 아래에 둔다
+    @PostMapping("/api/v1/mail/gmail/webhook")
     public ResponseEntity<Void> receive(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String auth,
                                         @RequestBody(required = false) JsonNode body) {
         if (!properties.enabled() || !tokenVerifier.verify(auth)) {
