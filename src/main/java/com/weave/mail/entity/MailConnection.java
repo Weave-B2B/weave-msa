@@ -65,8 +65,12 @@ public class MailConnection {
         return connection;
     }
 
-    /** 재연결: 새 토큰으로 바꾸고 다시 수집한다. historyId는 watch 등록 시 새로 받는다 */
-    public void reconnect(String refreshTokenEnc, OffsetDateTime now) {
+    /**
+     * 재연결: 새 토큰으로 바꾸고 다시 수집한다. historyId는 watch 등록 시 새로 받는다.
+     * 해제(REVOKED)된 연결이면 다른 Gmail 주소로 바꿔 연결할 수 있다 (발신자 규칙은 유지).
+     */
+    public void reconnect(String emailAddress, String refreshTokenEnc, OffsetDateTime now) {
+        this.emailAddress = normalize(emailAddress);
         this.refreshTokenEnc = refreshTokenEnc;
         this.connectionStatus = MailConnectionStatus.ACTIVE;
         this.lastHistoryId = null;
