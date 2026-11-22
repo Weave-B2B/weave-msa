@@ -8,6 +8,8 @@ import com.weave.changerequest.dto.DraftReviewContext;
 import com.weave.changerequest.dto.ReviewContext;
 import com.weave.changerequest.dto.SaveRequestItemsRequest;
 import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.changerequest.facade.ExternalMailIntakeFacade;
+import com.weave.common.ai.dto.DecompositionCompletedEvent;
 import com.weave.common.ai.dto.agent1.Agent1Response;
 import com.weave.common.ai.facade.AiAnalysisFacade;
 import com.weave.common.ai.facade.AiResultHandler;
@@ -19,6 +21,7 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,6 +44,8 @@ public class DecompositionResultHandler implements AiResultHandler {
     // G 분석 서비스가 결과 처리기 목록을 주입받으므로, G Facade를 바로 주입하면 순환 참조가 된다 → 쓸 때 꺼낸다
     private final ObjectProvider<AiAnalysisFacade> aiAnalysisFacade;
     private final ObjectMapper objectMapper;
+    private final ExternalMailIntakeFacade mailIntakeFacade;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     public String analysisType() {
@@ -60,8 +65,20 @@ public class DecompositionResultHandler implements AiResultHandler {
         UUID requestedBy = aiAnalysisFacade.getObject().getAnalysis(aiAnalysisId).requestedBy();
 
         List<SaveRequestItemsRequest.Item> items = toItems(response, source);
-        changeRequestFacade.saveRequestItems(review.projectId(), review.changeRequestId(), reviewVersionId, requestedBy,
-                new SaveRequestItemsRequest(draft.itemRevision(), "AI Agent 1 요청 구조화 자동 반영", items));
+        if (mailIntakeFacade.isExternalReply(review.changeRequestId())) {
+            // 자동 수집 회신(#111): 이전 원문의 항목은 유지하고 최신 원문 항목만 덧붙인다
+            mailIntakeFacade.appendRequestItems(review.projectId(), review.changeRequestId(), reviewVersionId,
+                    requestedBy, draft.itemRevision(), source.requestSourceId(),
+                    "AI Agent 1 회신 구조화 자동 추가", items);
+        } else {
+            changeRequestFacade.saveRequestItems(review.projectId(), review.changeRequestId(), reviewVersionId,
+                    requestedBy, new SaveRequestItemsRequest(draft.itemRevision(), "AI Agent 1 요청 구조화 자동 반영", items));
+        }
+        int functionCount = (int) changeRequestFacade.getReviewItems(reviewVersionId).items().stream()
+                .filter(i -> DEFAULT_ITEM_TYPE.equalsIgnoreCase(i.itemType()))
+                .count();
+        eventPublisher.publishEvent(new DecompositionCompletedEvent(review.projectId(), review.changeRequestId(),
+                reviewVersionId, requestedBy, functionCount));
         log.info("Agent 1 분석 결과 반영 완료: aiAnalysisId={}, reviewVersionId={}, itemsSaved={}",
                 aiAnalysisId, reviewVersionId, items.size());
     }

@@ -9,6 +9,11 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.weave.changerequest.dto.ReviewItemsResponse;
+import com.weave.changerequest.facade.ExternalMailIntakeFacade;
+import com.weave.common.ai.dto.DecompositionCompletedEvent;
+import java.util.List;
+import org.springframework.context.ApplicationEventPublisher;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.weave.changerequest.dto.ChangeRequestSourceContext;
@@ -32,6 +37,8 @@ class DecompositionResultHandlerTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private ChangeRequestFacade changeRequestFacade;
+    private ExternalMailIntakeFacade mailIntakeFacade;
+    private ApplicationEventPublisher eventPublisher;
     private DecompositionResultHandler handler;
 
     private final UUID projectId = UUID.randomUUID();
@@ -45,10 +52,12 @@ class DecompositionResultHandlerTest {
     @SuppressWarnings("unchecked")
     void setUp() {
         changeRequestFacade = mock(ChangeRequestFacade.class);
+        mailIntakeFacade = mock(ExternalMailIntakeFacade.class);
+        eventPublisher = mock(ApplicationEventPublisher.class);
         AiAnalysisFacade aiAnalysisFacade = mock(AiAnalysisFacade.class);
         ObjectProvider<AiAnalysisFacade> provider = mock(ObjectProvider.class);
         when(provider.getObject()).thenReturn(aiAnalysisFacade);
-        handler = new DecompositionResultHandler(changeRequestFacade, provider, objectMapper);
+        handler = new DecompositionResultHandler(changeRequestFacade, provider, objectMapper, mailIntakeFacade, eventPublisher);
 
         OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
         when(changeRequestFacade.getReviewContext(reviewVersionId)).thenReturn(
@@ -58,6 +67,12 @@ class DecompositionResultHandlerTest {
                 changeRequestId, projectId, "검색 기능 개선", requestSourceId, "상품 리뷰 기능을 추가해주세요.", now));
         when(aiAnalysisFacade.getAnalysis(aiAnalysisId)).thenReturn(new AiAnalysisView(aiAnalysisId, reviewVersionId,
                 "DECOMPOSITION", "QUEUED", null, null, null, false, requestedBy, now, null));
+        when(changeRequestFacade.getReviewItems(reviewVersionId)).thenReturn(new ReviewItemsResponse(
+                reviewVersionId, changeRequestId, projectId, null, List.of(), List.of(
+                        new ReviewItemsResponse.Item(UUID.randomUUID(), UUID.randomUUID(), "상품 리뷰 기능 추가",
+                                "function", requestSourceId, 0, 10, "AI"),
+                        new ReviewItemsResponse.Item(UUID.randomUUID(), UUID.randomUUID(), "리뷰 사진도 필요한가요?",
+                                "question", requestSourceId, null, null, "AI"))));
     }
 
     private JsonNode output(String status) throws Exception {
@@ -109,5 +124,26 @@ class DecompositionResultHandlerTest {
     void rejectsMalformedOutput() throws Exception {
         assertThatThrownBy(() -> handler.onCompleted(aiAnalysisId, reviewVersionId, objectMapper.readTree("{\"items\":\"x\"}")))
                 .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    @DisplayName("저장 후 function 항목 수를 담아 분해 완료 이벤트를 발행한다")
+    void publishesCompletedEvent() throws Exception {
+        handler.onCompleted(aiAnalysisId, reviewVersionId, output("READY"));
+
+        verify(eventPublisher).publishEvent(new DecompositionCompletedEvent(
+                projectId, changeRequestId, reviewVersionId, requestedBy, 1));
+    }
+
+    @Test
+    @DisplayName("자동 수집 회신이면 전체 교체 대신 최신 원문 항목만 덧붙인다")
+    void appendsItemsForExternalReply() throws Exception {
+        when(mailIntakeFacade.isExternalReply(changeRequestId)).thenReturn(true);
+
+        handler.onCompleted(aiAnalysisId, reviewVersionId, output("READY"));
+
+        verify(mailIntakeFacade).appendRequestItems(eq(projectId), eq(changeRequestId), eq(reviewVersionId),
+                eq(requestedBy), eq(3L), eq(requestSourceId), any(), org.mockito.ArgumentMatchers.argThat(l -> l.size() == 2));
+        verify(changeRequestFacade, never()).saveRequestItems(any(), any(), any(), any(), any());
     }
 }
