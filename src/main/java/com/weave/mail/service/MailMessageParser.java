@@ -1,0 +1,122 @@
+package com.weave.mail.service;
+
+import com.google.api.services.gmail.model.Message;
+import com.google.api.services.gmail.model.MessagePart;
+import com.google.api.services.gmail.model.MessagePartHeader;
+import com.weave.mail.dto.ParsedMail;
+import jakarta.mail.internet.AddressException;
+import jakarta.mail.internet.InternetAddress;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.Base64;
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
+import org.springframework.stereotype.Component;
+
+/**
+ * Gmail 메시지(format=full) → 수집용 값. text/plain을 우선 쓰고 없으면 text/html을 텍스트로 바꾼다.
+ * 회신에 딸려 오는 이전 메일 인용(> 줄, "...wrote:", "-----Original Message-----" 이후)은 잘라낸다
+ * — 이전 메일은 같은 CR의 앞선 원문으로 이미 저장돼 있어, 남기면 Agent 1이 같은 항목을 다시 뽑는다.
+ */
+@Component
+public class MailMessageParser {
+
+    private static final List<Pattern> QUOTE_STARTS = List.of(
+            Pattern.compile("^On .+ wrote:\\s*$"),
+            Pattern.compile("^\\d{4}년 .+ 작성:\\s*$"),
+            Pattern.compile("^-{2,}\\s*Original Message\\s*-{2,}\\s*$", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("^-{2,}\\s*원본 메시지\\s*-{2,}\\s*$"),
+            Pattern.compile("^From: .+$"));
+
+    public ParsedMail parse(Message message) {
+        MessagePart payload = message.getPayload();
+        List<MessagePartHeader> headers = payload == null || payload.getHeaders() == null ? List.of() : payload.getHeaders();
+        String from = header(headers, "From");
+        String body = extractBody(payload);
+        OffsetDateTime receivedAt = message.getInternalDate() == null
+                ? OffsetDateTime.now(ZoneOffset.UTC)
+                : Instant.ofEpochMilli(message.getInternalDate()).atOffset(ZoneOffset.UTC);
+        return new ParsedMail(message.getId(), message.getThreadId(), emailOf(from), from, header(headers, "To"),
+                header(headers, "Subject"), receivedAt, stripQuoted(body));
+    }
+
+    static String emailOf(String fromHeader) {
+        if (fromHeader == null || fromHeader.isBlank()) {
+            return null;
+        }
+        try {
+            InternetAddress[] parsed = InternetAddress.parseHeader(fromHeader, false);
+            return parsed.length == 0 ? null : parsed[0].getAddress().trim().toLowerCase(Locale.ROOT);
+        } catch (AddressException e) {
+            return null;
+        }
+    }
+
+    static String stripQuoted(String body) {
+        if (body == null) {
+            return "";
+        }
+        StringBuilder kept = new StringBuilder();
+        for (String line : body.replace("\r\n", "\n").split("\n", -1)) {
+            String trimmed = line.strip();
+            if (QUOTE_STARTS.stream().anyMatch(p -> p.matcher(trimmed).matches())) {
+                break;
+            }
+            if (trimmed.startsWith(">")) {
+                continue;
+            }
+            kept.append(line).append('\n');
+        }
+        return kept.toString().strip();
+    }
+
+    private static String extractBody(MessagePart part) {
+        String plain = find(part, "text/plain");
+        if (plain != null && !plain.isBlank()) {
+            return plain;
+        }
+        String html = find(part, "text/html");
+        return html == null ? "" : htmlToText(html);
+    }
+
+    private static String find(MessagePart part, String mimeType) {
+        if (part == null) {
+            return null;
+        }
+        if (part.getFilename() != null && !part.getFilename().isBlank()) {
+            return null;                                    // 첨부파일은 다음 PR
+        }
+        if (mimeType.equalsIgnoreCase(part.getMimeType()) && part.getBody() != null && part.getBody().getData() != null) {
+            return new String(Base64.getUrlDecoder().decode(part.getBody().getData()), StandardCharsets.UTF_8);
+        }
+        if (part.getParts() != null) {
+            for (MessagePart child : part.getParts()) {
+                String found = find(child, mimeType);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    static String htmlToText(String html) {
+        String text = html
+                .replaceAll("(?is)<(script|style)[^>]*>.*?</\\1>", "")
+                .replaceAll("(?is)<blockquote[^>]*>.*?</blockquote>", "")   // 인용된 이전 메일
+                .replaceAll("(?i)<br\\s*/?>", "\n")
+                .replaceAll("(?i)</(p|div|li|tr|h[1-6])>", "\n")
+                .replaceAll("(?s)<[^>]+>", "");
+        return text.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">")
+                .replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+                .replaceAll("[ \\t]+\n", "\n").replaceAll("\n{3,}", "\n\n").strip();
+    }
+
+    private static String header(List<MessagePartHeader> headers, String name) {
+        return headers.stream().filter(h -> name.equalsIgnoreCase(h.getName()))
+                .map(MessagePartHeader::getValue).findFirst().orElse(null);
+    }
+}
