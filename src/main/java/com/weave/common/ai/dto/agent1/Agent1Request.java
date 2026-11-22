@@ -16,7 +16,10 @@ public record Agent1Request(
         @JsonProperty("sender_role") String senderRole,
         String subject,
         @JsonProperty("message_text") String messageText,
-        List<AnswerDto> answers
+        List<AnswerDto> answers,
+        // 회신 맥락(#111). 첫 메일·수동 원문은 null → 보내지 않는다 (이전 AI 서버와 호환)
+        @JsonProperty("thread_context") List<ThreadMessageDto> threadContext,
+        @JsonProperty("existing_items") List<ExistingItemDto> existingItems
 ) {
     private static final String DEFAULT_SENDER_ROLE = "고객";
 
@@ -36,6 +39,27 @@ public record Agent1Request(
             @JsonProperty("answered_at") String answeredAt
     ) {}
 
+    /** 같은 스레드의 이전 메일 (맥락 전용) */
+    public record ThreadMessageDto(
+            @JsonProperty("message_id") String messageId,
+            @JsonProperty("received_at") String receivedAt,
+            @JsonProperty("sender_role") String senderRole,
+            String text
+    ) {}
+
+    /** 현재 유효 항목 — 회신이 수정·철회하는 대상을 고를 때 쓴다 */
+    public record ExistingItemDto(
+            @JsonProperty("item_id") String itemId,
+            @JsonProperty("item_type") String itemType,
+            String text
+    ) {}
+
+    /** 회신 맥락을 붙인 요청 */
+    public Agent1Request withThread(List<ThreadMessageDto> messages, List<ExistingItemDto> items) {
+        return new Agent1Request(context, channel, receivedAt, senderRole, subject, messageText, answers,
+                messages, items);
+    }
+
     public static Agent1Request of(
             String caseId,
             String projectId,
@@ -52,7 +76,9 @@ public record Agent1Request(
                 DEFAULT_SENDER_ROLE,
                 title,
                 messageText,
-                answers != null ? answers : List.of()
+                answers != null ? answers : List.of(),
+                null,
+                null
         );
     }
 }

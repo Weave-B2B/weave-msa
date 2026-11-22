@@ -146,4 +146,28 @@ class DecompositionResultHandlerTest {
                 eq(requestedBy), eq(3L), eq(requestSourceId), any(), org.mockito.ArgumentMatchers.argThat(l -> l.size() == 2));
         verify(changeRequestFacade, never()).saveRequestItems(any(), any(), any(), any(), any());
     }
+
+    @Test
+    @DisplayName("회신 결과에 action이 있으면 추가·수정·철회로 반영한다 (대상 ID가 UUID가 아니면 추가)")
+    void appliesThreadActionsForReply() throws Exception {
+        when(mailIntakeFacade.isExternalReply(changeRequestId)).thenReturn(true);
+        UUID target = UUID.randomUUID();
+        JsonNode out = objectMapper.readTree("""
+                {"status":"READY","items":[
+                  {"item_type":"function","text":"영문 페이지를 언어 선택으로 전환","spans":[],"action":"update","target_item_id":"%s"},
+                  {"item_type":"function","text":"검색 필터 철회","spans":[],"action":"retract","target_item_id":"%s"},
+                  {"item_type":"function","text":"카카오 로그인 추가","spans":[],"action":"new"},
+                  {"item_type":"function","text":"이상한 대상","spans":[],"action":"update","target_item_id":"CR-1"}
+                ],"questions":[]}
+                """.formatted(target, target));
+
+        handler.onCompleted(aiAnalysisId, reviewVersionId, out);
+
+        ArgumentCaptor<List<com.weave.changerequest.dto.ThreadItemChange>> captor = ArgumentCaptor.forClass(List.class);
+        verify(mailIntakeFacade).applyThreadItems(eq(projectId), eq(changeRequestId), eq(reviewVersionId),
+                eq(requestedBy), eq(3L), eq(requestSourceId), any(), captor.capture());
+        var actions = captor.getValue().stream().map(c -> c.action() + ":" + (c.targetItemId() != null)).toList();
+        assertThat(actions).containsExactly("UPDATE:true", "RETRACT:true", "NEW:false", "NEW:false");
+        verify(mailIntakeFacade, never()).appendRequestItems(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyLong(), any(), any(), any());
+    }
 }

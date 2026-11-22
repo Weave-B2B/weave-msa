@@ -32,7 +32,10 @@ public record Agent1Response(
             List<SpanDto> spans,
             @JsonProperty("conditional_followup") String conditionalFollowup,
             Boolean inferred,
-            @JsonProperty("change_kind") String changeKind
+            @JsonProperty("change_kind") String changeKind,
+            // 회신 분석만: new·update·retract, 대상은 Agent1Request.existing_items의 item_id (그 외 null)
+            String action,
+            @JsonProperty("target_item_id") String targetItemId
     ) {}
 
     @JsonIgnoreProperties(ignoreUnknown = true)

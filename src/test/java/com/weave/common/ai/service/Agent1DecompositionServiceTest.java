@@ -10,6 +10,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.weave.changerequest.facade.ExternalMailIntakeFacade;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.weave.changerequest.dto.ChangeRequestSourceContext;
 import com.weave.changerequest.dto.DraftReviewContext;
@@ -35,6 +36,7 @@ import org.junit.jupiter.api.Test;
 class Agent1DecompositionServiceTest {
 
     private ChangeRequestFacade changeRequestFacade;
+    private ExternalMailIntakeFacade mailIntakeFacade;
     private Agent1Client agent1Client;
     private AiAnalysisFacade aiAnalysisFacade;
     private Agent1DecompositionService service;
@@ -48,10 +50,11 @@ class Agent1DecompositionServiceTest {
     @BeforeEach
     void setUp() {
         changeRequestFacade = mock(ChangeRequestFacade.class);
+        mailIntakeFacade = mock(ExternalMailIntakeFacade.class);   // 회신 아님 → Optional.empty()
         agent1Client = mock(Agent1Client.class);
         aiAnalysisFacade = mock(AiAnalysisFacade.class);
         service = new Agent1DecompositionService(changeRequestFacade, agent1Client, mock(CommonFacade.class),
-                aiAnalysisFacade, new ObjectMapper());
+                aiAnalysisFacade, new ObjectMapper(), mailIntakeFacade);
 
         when(changeRequestFacade.getLatestSourceContext(changeRequestId)).thenReturn(new ChangeRequestSourceContext(
                 changeRequestId, projectId, "검색 기능 개선", UUID.randomUUID(), "상품 리뷰 기능을 추가해주세요.",
@@ -112,5 +115,38 @@ class Agent1DecompositionServiceTest {
         assertThatThrownBy(() -> service.requestDecomposition(UUID.randomUUID(), changeRequestId, reviewVersionId, actorMemberId))
                 .isInstanceOf(BusinessException.class);
         verify(aiAnalysisFacade, never()).requestDecomposition(any(), any(), any(), anyBoolean());
+    }
+
+    @Test
+    @DisplayName("자동 수집 회신이면 이전 메일과 현재 항목을 thread_context·existing_items로 붙이고, 아니면 보내지 않는다")
+    void requestDecomposition_attachesThreadContextForReply() {
+        java.util.UUID itemId = UUID.randomUUID();
+        when(mailIntakeFacade.getThreadContext(changeRequestId, reviewVersionId)).thenReturn(java.util.Optional.of(
+                new com.weave.changerequest.dto.ExternalThreadContext(
+                        List.of(new com.weave.changerequest.dto.ExternalThreadContext.Message("m1",
+                                OffsetDateTime.parse("2026-11-20T00:00:00Z"), "영문 상세페이지를 추가해 주세요.")),
+                        List.of(new com.weave.changerequest.dto.ExternalThreadContext.Item(itemId, "function",
+                                "영문 상품 상세페이지 추가")))));
+
+        service.requestDecomposition(projectId, changeRequestId, reviewVersionId, actorMemberId);
+
+        var captor = org.mockito.ArgumentCaptor.forClass(com.weave.common.ai.dto.DecompositionInput.class);
+        verify(aiAnalysisFacade).requestDecomposition(eq(reviewVersionId), eq(actorMemberId), captor.capture(), eq(true));
+        var payload = captor.getValue().payload();
+        org.assertj.core.api.Assertions.assertThat(payload.path("thread_context").get(0).path("text").asText())
+                .isEqualTo("영문 상세페이지를 추가해 주세요.");
+        org.assertj.core.api.Assertions.assertThat(payload.path("existing_items").get(0).path("item_id").asText())
+                .isEqualTo(itemId.toString());
+    }
+
+    @Test
+    @DisplayName("회신이 아니면 thread_context·existing_items를 보내지 않는다 (맥락 미지원 AI 서버와 호환)")
+    void requestDecomposition_omitsThreadFieldsForFirstMail() {
+        service.requestDecomposition(projectId, changeRequestId, reviewVersionId, actorMemberId);
+
+        var captor = org.mockito.ArgumentCaptor.forClass(com.weave.common.ai.dto.DecompositionInput.class);
+        verify(aiAnalysisFacade).requestDecomposition(eq(reviewVersionId), eq(actorMemberId), captor.capture(), eq(true));
+        org.assertj.core.api.Assertions.assertThat(captor.getValue().payload().has("thread_context")).isFalse();
+        org.assertj.core.api.Assertions.assertThat(captor.getValue().payload().has("existing_items")).isFalse();
     }
 }

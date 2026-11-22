@@ -250,4 +250,80 @@ class ExternalMailIntakeFacadeTest {
         when(item.getContent()).thenReturn(content);
         return item;
     }
+
+    private RequestSource source(String messageId, String text) {
+        RequestSource s = mock(RequestSource.class);
+        when(s.getRequestSourceId()).thenReturn(UUID.randomUUID());
+        when(s.getExternalMessageId()).thenReturn(messageId);
+        when(s.getRequestOriginalText()).thenReturn(text);
+        when(s.getReceivedAt()).thenReturn(now);
+        return s;
+    }
+
+    @Test
+    @DisplayName("회신 맥락: 최신 원문을 뺀 이전 원문(최근 5통)과 Agent 1이 받는 유형의 현재 항목")
+    void buildsThreadContext() {
+        List<RequestSource> sources = new java.util.ArrayList<>();
+        for (int n = 1; n <= 7; n++) {
+            sources.add(source("m" + n, "메일" + n));
+        }
+        when(sourceRepo.findAllByChangeRequestId(crId)).thenReturn(sources);
+        RequestItem function = item(sources.get(0), "function", "feature_add", "영문 상세페이지 추가");
+        RequestItem other = item(sources.get(0), "memo", null, "메모 유형");
+        RequestItem fromLatest = item(sources.get(6), "function", "feature_add", "이 회신의 이전 분석 결과");
+        when(itemRepo.findAllForReview(reviewId)).thenReturn(List.of(function, other, fromLatest));
+
+        var ctx = facade.getThreadContext(crId, reviewId).orElseThrow();
+
+        assertThat(ctx.messages()).extracting(m -> m.messageId()).containsExactly("m2", "m3", "m4", "m5", "m6");
+        assertThat(ctx.items()).extracting(i -> i.content()).containsExactly("영문 상세페이지 추가");
+    }
+
+    @Test
+    @DisplayName("회신이 아니면(첫 메일·최신 원문이 수동) 맥락이 없다")
+    void noThreadContextForFirstMail() {
+        RequestSource first = source("m1", "첫 메일");
+        when(sourceRepo.findAllByChangeRequestId(crId)).thenReturn(List.of(first));
+        assertThat(facade.getThreadContext(crId, reviewId)).isEmpty();
+        RequestSource manual = source(null, "수동");
+        when(sourceRepo.findAllByChangeRequestId(crId)).thenReturn(List.of(first, manual));
+        assertThat(facade.getThreadContext(crId, reviewId)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("회신 반영: UPDATE는 대상을 잇는 새 항목, RETRACT는 제외, NEW는 추가, 언급 없는 항목은 유지")
+    void appliesThreadChanges() {
+        RequestSource older = source("m1", "첫 메일");
+        RequestItem english = item(older, "function", "feature_add", "영문 상세페이지 추가");
+        RequestItem filter = item(older, "function", "feature_change", "검색 필터 적용");
+        RequestItem manual = item(null, "constraint", null, "PM이 추가한 제약");
+        when(itemRepo.findAllForReview(reviewId)).thenReturn(List.of(english, filter, manual));
+        var updated = new SaveRequestItemsRequest.Item(null, "function", "영문 페이지는 언어 선택으로 전환", sourceId, 0, 5,
+                List.of(), "feature_change");
+        var added = new SaveRequestItemsRequest.Item(null, "function", "카카오 로그인 추가", sourceId, 6, 10, List.of(),
+                "feature_add");
+        var ignored = new SaveRequestItemsRequest.Item(null, "function", "없는 항목 철회", sourceId, null, null, List.of(), null);
+
+        facade.applyThreadItems(projectId, crId, reviewId, actor, 4L, sourceId, "회신", List.of(
+                new com.weave.changerequest.dto.ThreadItemChange(
+                        com.weave.changerequest.dto.ThreadItemChange.Action.UPDATE, english.getRequestItemId(), updated),
+                new com.weave.changerequest.dto.ThreadItemChange(
+                        com.weave.changerequest.dto.ThreadItemChange.Action.RETRACT, filter.getRequestItemId(), updated),
+                new com.weave.changerequest.dto.ThreadItemChange(
+                        com.weave.changerequest.dto.ThreadItemChange.Action.NEW, null, added),
+                new com.weave.changerequest.dto.ThreadItemChange(
+                        com.weave.changerequest.dto.ThreadItemChange.Action.RETRACT, UUID.randomUUID(), ignored)));
+
+        ArgumentCaptor<SaveRequestItemsRequest> captor = ArgumentCaptor.forClass(SaveRequestItemsRequest.class);
+        verify(itemService).save(eq(projectId), eq(crId), eq(reviewId), eq(actor), captor.capture());
+        List<SaveRequestItemsRequest.Item> saved = captor.getValue().items();
+        assertThat(saved).extracting(SaveRequestItemsRequest.Item::content)
+                .containsExactly("PM이 추가한 제약", "영문 페이지는 언어 선택으로 전환", "카카오 로그인 추가");
+        assertThat(saved.get(0).requestItemId()).isEqualTo(manual.getRequestItemId());     // 수동 항목 유지
+        assertThat(saved.get(1).requestItemId()).isNull();                                 // 수정 = 대상을 잇는 새 항목
+        assertThat(saved.get(1).predecessorItemIds()).containsExactly(english.getRequestItemId());
+        assertThat(saved.get(1).requestSourceId()).isEqualTo(sourceId);                    // 근거는 회신 원문
+        assertThat(saved.get(2).requestItemId()).isNull();                                 // 새 항목
+        assertThat(saved.get(2).predecessorItemIds()).isEmpty();
+    }
 }

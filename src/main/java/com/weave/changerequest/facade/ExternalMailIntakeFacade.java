@@ -5,6 +5,8 @@ import com.weave.changerequest.dto.CreateChangeRequestRequest;
 import com.weave.changerequest.dto.CreateReviewVersionRequest;
 import com.weave.changerequest.dto.ExternalMailIntakeResult;
 import com.weave.changerequest.dto.ExternalMailSource;
+import com.weave.changerequest.dto.ExternalThreadContext;
+import com.weave.changerequest.dto.ThreadItemChange;
 import com.weave.changerequest.dto.SaveRequestItemsRequest;
 import com.weave.changerequest.entity.ChangeRequest;
 import com.weave.changerequest.entity.RequestItem;
@@ -20,6 +22,9 @@ import com.weave.global.exception.BusinessException;
 import com.weave.project.facade.ProjectFacade;
 import com.weave.global.exception.GlobalErrorCode;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -40,6 +45,10 @@ public class ExternalMailIntakeFacade {
     public static final String CLOSED = "CLOSED";
     static final String DEFAULT_PRIORITY = "NORMAL";
     static final String NO_SUBJECT = "(제목 없음)";
+    /** 회신 맥락에 넣을 이전 메일 수 상한 (최근 것부터) */
+    static final int MAX_THREAD_MESSAGES = 5;
+    /** Agent 1이 받는 항목 유형 (그 외 유형은 맥락에서 뺀다) */
+    static final Set<String> AGENT_ITEM_TYPES = Set.of("function", "constraint", "deadline", "dependency", "question");
 
     private final ChangeRequestRepository changeRequestRepository;
     private final RequestSourceRepository requestSourceRepository;
@@ -167,6 +176,77 @@ public class ExternalMailIntakeFacade {
                     sourceId, item.getSourceStart(), item.getSourceEnd(), null, item.getChangeKind()));
         }
         merged.addAll(newItems);
+        requestItemService.getObject().save(projectId, changeRequestId, reviewVersionId, actorMemberId,
+                new SaveRequestItemsRequest(expectedItemRevision, reason, merged));
+    }
+
+    /**
+     * 회신이면 Agent 1에 줄 맥락: 최신 원문을 뺀 이전 외부 메일(최근 5통)과 검토 버전의 현재 유효 항목.
+     * 회신이 아니면 empty — 첫 메일·수동 원문은 지금처럼 원문만 분석한다.
+     */
+    public Optional<ExternalThreadContext> getThreadContext(UUID changeRequestId, UUID reviewVersionId) {
+        List<RequestSource> sources = requestSourceRepository.findAllByChangeRequestId(changeRequestId);
+        if (sources.size() < 2 || sources.get(sources.size() - 1).getExternalMessageId() == null) {
+            return Optional.empty();
+        }
+        List<RequestSource> previous = sources.subList(Math.max(0, sources.size() - 1 - MAX_THREAD_MESSAGES),
+                sources.size() - 1);
+        List<ExternalThreadContext.Message> messages = previous.stream()
+                .map(s -> new ExternalThreadContext.Message(
+                        s.getExternalMessageId() != null ? s.getExternalMessageId() : s.getRequestSourceId().toString(),
+                        s.getReceivedAt(), s.getRequestOriginalText()))
+                .toList();
+        UUID latestSourceId = sources.get(sources.size() - 1).getRequestSourceId();
+        // 최신 원문(분석 대상)에서 이미 나온 항목은 빼고 준다 — 반영할 때도 새 결과로 바뀐다
+        List<ExternalThreadContext.Item> items = requestItemRepository.findAllForReview(reviewVersionId).stream()
+                .filter(i -> i.getRequestSource() == null
+                        || !latestSourceId.equals(i.getRequestSource().getRequestSourceId()))
+                .filter(i -> i.getItemType() != null && AGENT_ITEM_TYPES.contains(i.getItemType().toLowerCase()))
+                .map(i -> new ExternalThreadContext.Item(i.getRequestItemId(), i.getItemType().toLowerCase(), i.getContent()))
+                .toList();
+        return Optional.of(new ExternalThreadContext(messages, items));
+    }
+
+    /**
+     * 회신 분석 결과 반영: NEW는 추가, UPDATE는 대상 항목을 이어받는 새 항목으로 교체(predecessor로 이력 연결),
+     * RETRACT는 대상 항목을 목록에서 뺀다(retire). 언급되지 않은 항목(수동 추가 포함)은 그대로 둔다.
+     * 최신 원문에 이미 연결된 항목(같은 회신의 이전 분석 결과)은 새 결과로 바뀐다. 대상이 없으면 NEW로 본다.
+     */
+    @Transactional
+    public void applyThreadItems(UUID projectId, UUID changeRequestId, UUID reviewVersionId, UUID actorMemberId,
+                                 long expectedItemRevision, UUID latestSourceId, String reason,
+                                 List<ThreadItemChange> changes) {
+        Map<UUID, SaveRequestItemsRequest.Item> kept = new LinkedHashMap<>();
+        for (RequestItem item : requestItemRepository.findAllForReview(reviewVersionId)) {
+            UUID sourceId = item.getRequestSource() == null ? null : item.getRequestSource().getRequestSourceId();
+            if (latestSourceId.equals(sourceId)) {
+                continue;
+            }
+            kept.put(item.getRequestItemId(), new SaveRequestItemsRequest.Item(item.getRequestItemId(),
+                    item.getItemType(), item.getContent(), sourceId, item.getSourceStart(), item.getSourceEnd(),
+                    null, item.getChangeKind()));
+        }
+        List<SaveRequestItemsRequest.Item> added = new ArrayList<>();
+        for (ThreadItemChange change : changes) {
+            boolean targetExists = change.targetItemId() != null && kept.containsKey(change.targetItemId());
+            switch (targetExists ? change.action() : ThreadItemChange.Action.NEW) {
+                case RETRACT -> kept.remove(change.targetItemId());
+                case UPDATE -> {
+                    // 대상 항목을 빼고 새 항목이 그 항목을 잇는다(predecessor) — 이력은 연결되고 항목 키는 새로 받는다
+                    kept.remove(change.targetItemId());
+                    SaveRequestItemsRequest.Item n = change.item();
+                    added.add(new SaveRequestItemsRequest.Item(null, n.itemType(), n.content(), n.requestSourceId(),
+                            n.sourceStart(), n.sourceEnd(), List.of(change.targetItemId()), n.changeKind()));
+                }
+                case NEW -> {
+                    if (change.action() != ThreadItemChange.Action.RETRACT) {
+                        added.add(change.item());
+                    }
+                }
+            }
+        }
+        List<SaveRequestItemsRequest.Item> merged = new ArrayList<>(kept.values());
+        merged.addAll(added);
         requestItemService.getObject().save(projectId, changeRequestId, reviewVersionId, actorMemberId,
                 new SaveRequestItemsRequest(expectedItemRevision, reason, merged));
     }
