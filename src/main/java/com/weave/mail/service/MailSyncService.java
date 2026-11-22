@@ -1,5 +1,7 @@
 package com.weave.mail.service;
 
+import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
 import com.weave.mail.client.GmailApiClient;
 import com.weave.mail.client.GmailApiClient.HistoryResult;
 import com.weave.mail.entity.MailConnection;
@@ -30,6 +32,8 @@ public class MailSyncService {
     /** historyId가 만료됐을 때 다시 훑을 범위 */
     static final String RECOVERY_QUERY = "newer_than:7d";
     static final long RECOVERY_MAX = 200;
+    /** 기간 재수집 허용 범위 (일) */
+    public static final int MAX_SINCE_DAYS = 30;
 
     private final MailConnectionRepository connectionRepository;
     private final GmailApiClient gmailApiClient;
@@ -76,9 +80,47 @@ public class MailSyncService {
         } catch (RuntimeException e) {               // GmailApiException 포함
             // historyId를 올리지 않는다. 다음 push 또는 보정 동기화에서 다시 시도
             log.warn("[Gmail] 동기화 중단(다음에 재시도). mailConnectionId={}, error={}",
-                    mailConnectionId, e.getClass().getSimpleName());
+                    mailConnectionId, describe(e));
             return new SyncSummary(mailConnectionId, "RETRY_LATER", outcomes);
         }
+    }
+
+    /**
+     * 최근 N일 메일을 다시 훑는다 (발신자 규칙을 나중에 등록한 경우 등). historyId는 바꾸지 않는다.
+     * 이미 수집한 메일은 중복으로 건너뛰고, 규칙에 없는 발신자는 다시 걸러진다. 최대 200건.
+     */
+    @Transactional
+    public SyncSummary resync(UUID mailConnectionId, int sinceDays) {
+        if (sinceDays < 1 || sinceDays > MAX_SINCE_DAYS) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT,
+                    "sinceDays는 1~" + MAX_SINCE_DAYS + " 사이여야 합니다.");
+        }
+        MailConnection connection = connectionRepository.findForSync(mailConnectionId).orElse(null);
+        Map<Outcome, Integer> outcomes = new EnumMap<>(Outcome.class);
+        if (connection == null || !connection.isActive()) {
+            return new SyncSummary(mailConnectionId, "SKIPPED_INACTIVE", outcomes);
+        }
+        String refreshToken = tokenCipher.decrypt(connection.getRefreshTokenEnc());
+        try {
+            for (String id : gmailApiClient.searchMessageIds(refreshToken, "newer_than:" + sinceDays + "d", RECOVERY_MAX)) {
+                outcomes.merge(ingestService.ingest(connection, refreshToken, id), 1, Integer::sum);
+            }
+            return new SyncSummary(mailConnectionId, "OK", outcomes);
+        } catch (GmailTokenRevokedException e) {
+            connection.revoke(now());
+            return new SyncSummary(mailConnectionId, "REVOKED", outcomes);
+        } catch (RuntimeException e) {
+            log.warn("[Gmail] 기간 재수집 중단. mailConnectionId={}, error={}", mailConnectionId, describe(e));
+            return new SyncSummary(mailConnectionId, "RETRY_LATER", outcomes);
+        }
+    }
+
+    /** 로그용 오류 요약: 업무 오류는 코드·메시지(메일 본문 없음), 그 외는 예외 이름 */
+    static String describe(RuntimeException e) {
+        if (e instanceof BusinessException be) {
+            return be.getErrorCode().getCode() + " " + be.getMessage();
+        }
+        return e.getClass().getSimpleName();
     }
 
     private OffsetDateTime now() {
