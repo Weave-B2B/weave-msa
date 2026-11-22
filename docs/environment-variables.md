@@ -40,6 +40,23 @@ cp src/main/resources/application-secret.example.yml src/main/resources/applicat
 | `MAIL_FROM_NAME` | `Weave` | 보내는 사람 이름 |
 | `APP_WEB_BASE_URL` | `http://localhost:5173` | 비밀번호 재설정 메일 링크(`<주소>/#/password-new?token=…`)에 쓰는 프론트 주소 |
 
+### Gmail 자동 수집 (선택, #111)
+
+`GMAIL_ENABLED=true`일 때만 쓴다. 흐름·GCP 준비는 [gmail-ingestion.md](gmail-ingestion.md).
+
+| 변수 | 기본값 | 용도 |
+|---|---|---|
+| `GMAIL_ENABLED` | `false` | 기능 전체 켜기. false면 연결·수집 API가 `MAIL_GMAIL_NOT_CONFIGURED`(503), 웹훅은 403 |
+| `GMAIL_CLIENT_ID` | `GOOGLE_CLIENT_ID` | Gmail 연결용 OAuth 웹 클라이언트 ID |
+| `GMAIL_CLIENT_SECRET` | (비어 있음) | 같은 클라이언트의 secret. **Secret으로 주입** |
+| `GMAIL_REDIRECT_URI` | `http://localhost:8080/api/v1/mail/gmail/callback` | OAuth 콜백. 환경별 도메인으로 바꾸고 GCP 클라이언트에 등록 |
+| `GMAIL_FRONTEND_REDIRECT_URL` | (비어 있음) | 연결 후 돌려보낼 프론트 화면. 비어 있으면 JSON 응답 |
+| `GMAIL_TOKEN_KEY_BASE64` | (비어 있음) | refresh token 암호화 키(32바이트, `openssl rand -base64 32`). **환경마다 새로 생성·Secret 주입**, 바꾸면 전원 재연결 |
+| `GMAIL_PUBSUB_TOPIC` | (비어 있음) | `projects/<id>/topics/<topic>`. 비어 있으면 watch 미등록(이벤트 수신 없음) |
+| `GMAIL_PUSH_AUDIENCE` | (비어 있음) | push 구독 OIDC audience = `https://<도메인>/api/v1/mail/gmail/webhook` |
+| `GMAIL_PUSH_SERVICE_ACCOUNT` | (비어 있음) | push 구독 인증 서비스 계정 이메일 |
+| `GMAIL_WATCH_LABEL` | `INBOX` | 감시할 라벨 |
+
 ### local 프로필 전용 (`application-local.yml`)
 
 | 변수 | 기본값 | 용도 |
@@ -83,5 +100,6 @@ Repo Variables는 Settings > Secrets and variables > Actions > Variables에서 �
 - [ ] `CORS_ALLOWED_ORIGINS`에 실제 프론트엔드 도메인을 넣었다.
 - [ ] `S3_BUCKET`을 실제 버킷 이름으로 지정했다. 지정하지 않으면 `weave-files`가 된다.
 - [ ] S3 접근 권한(IRSA 또는 인스턴스 역할)을 부여했다.
+- [ ] (Gmail 사용 시) `GMAIL_CLIENT_SECRET`·`GMAIL_TOKEN_KEY_BASE64`를 Secret으로 주입하고, OAuth 클라이언트와 같은 GCP 프로젝트에 Pub/Sub 토픽·push 구독(`/api/v1/mail/gmail/webhook`)을 만들었다.
 
 > 참고: 아직 `application-prod.yml`이 없다. Docker 이미지는 `prod` 프로필로 뜨지만 prod 전용 설정이 없어서 모든 값이 `application.yml` 기본값을 따른다.
