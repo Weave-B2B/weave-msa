@@ -97,4 +97,15 @@ class MailIngestServiceTest {
         assertThat(service.ingest(connection, "rt", "m1")).isEqualTo(Outcome.COLLECTED);
         verify(intake).markNeedsReanalysis(crId);
     }
+
+    @Test
+    void 프로젝트_기준선이_없으면_원문만_저장하고_분해는_보류한다() {
+        allowSender();
+        when(intake.register(any(), any(), any())).thenReturn(
+                new ExternalMailIntakeResult(projectId, crId, UUID.randomUUID(), null, false, "RECEIVED"));
+
+        assertThat(service.ingest(connection, "rt", "m1")).isEqualTo(Outcome.COLLECTED_NO_BASELINE);
+        verify(intake).markNeedsReanalysis(crId);
+        verify(agent1, never()).requestDecomposition(any(), any(), any(), any());
+    }
 }

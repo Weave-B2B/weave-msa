@@ -31,7 +31,8 @@ public class MailIngestService {
 
     public static final String CHANNEL = "GMAIL_AUTO";
 
-    public enum Outcome { COLLECTED, DUPLICATE, NOT_FOUND, SENDER_NOT_ALLOWED, EMPTY }
+    /** COLLECTED_NO_BASELINE: 원문만 저장(기준선 등록 후 분석), FAILED: 재시도해도 안 되는 업무 오류로 건너뜀 */
+    public enum Outcome { COLLECTED, COLLECTED_NO_BASELINE, DUPLICATE, NOT_FOUND, SENDER_NOT_ALLOWED, EMPTY, FAILED }
 
     private final GmailApiClient gmailApiClient;
     private final MailMessageParser parser;
@@ -64,6 +65,11 @@ public class MailIngestService {
                 connection.getCompanyMemberId(),
                 new ExternalMailSource(CHANNEL, mail.messageId(), mail.threadId(), mail.subject(), text,
                         mail.fromHeader(), mail.toHeader(), mail.receivedAt()));
+        if (result.reviewVersionId() == null) {
+            intakeFacade.markNeedsReanalysis(result.changeRequestId());
+            log.info("[Gmail] 수집(기준선 없음 — 분석 보류). changeRequestId={}", result.changeRequestId());
+            return Outcome.COLLECTED_NO_BASELINE;
+        }
         requestDecomposition(connection, result);
         log.info("[Gmail] 수집. changeRequestId={}, reply={}, mailConnectionId={}",
                 result.changeRequestId(), result.reply(), connection.getMailConnectionId());

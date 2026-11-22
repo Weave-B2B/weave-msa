@@ -54,4 +54,23 @@ class MailSyncServiceTest {
         assertThatThrownBy(() -> service.resync(UUID.randomUUID(), 0)).isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> service.resync(UUID.randomUUID(), 31)).isInstanceOf(BusinessException.class);
     }
+
+    @Test
+    void 재시도해도_안_되는_업무_오류는_건너뛰고_다음_메일을_계속_수집한다() {
+        UUID id = UUID.randomUUID();
+        MailConnection c = MailConnection.connect(UUID.randomUUID(), "pm@weave.io", "enc", OffsetDateTime.now(ZoneOffset.UTC));
+        c.synced(500L, OffsetDateTime.now(ZoneOffset.UTC));
+        when(repo.findForSync(id)).thenReturn(Optional.of(c));
+        when(cipher.decrypt("enc")).thenReturn("rt");
+        when(gmail.listAddedMessages("rt", 500L)).thenReturn(new GmailApiClient.HistoryResult(List.of("bad", "ok"), 510L));
+        when(ingest.ingest(any(), eq("rt"), eq("bad")))
+                .thenThrow(new BusinessException(com.weave.global.exception.GlobalErrorCode.FORBIDDEN));
+        when(ingest.ingest(any(), eq("rt"), eq("ok"))).thenReturn(Outcome.COLLECTED);
+
+        var summary = service.sync(id);
+
+        assertThat(summary.result()).isEqualTo("OK");
+        assertThat(summary.outcomes()).containsEntry(Outcome.FAILED, 1).containsEntry(Outcome.COLLECTED, 1);
+        assertThat(c.getLastHistoryId()).isEqualTo(510L);
+    }
 }

@@ -17,6 +17,7 @@ import com.weave.changerequest.service.RequestItemService;
 import com.weave.changerequest.service.RequestSourceService;
 import com.weave.changerequest.service.ReviewVersionService;
 import com.weave.global.exception.BusinessException;
+import com.weave.project.facade.ProjectFacade;
 import com.weave.global.exception.GlobalErrorCode;
 import java.util.ArrayList;
 import java.util.List;
@@ -47,6 +48,7 @@ public class ExternalMailIntakeFacade {
     private final ObjectProvider<RequestSourceService> requestSourceService;
     private final ObjectProvider<ReviewVersionService> reviewVersionService;
     private final ObjectProvider<RequestItemService> requestItemService;
+    private final ProjectFacade projectFacade;
     private final String initialProgressStatus;
 
     public ExternalMailIntakeFacade(
@@ -57,6 +59,7 @@ public class ExternalMailIntakeFacade {
             ObjectProvider<RequestSourceService> requestSourceService,
             ObjectProvider<ReviewVersionService> reviewVersionService,
             ObjectProvider<RequestItemService> requestItemService,
+            ProjectFacade projectFacade,
             @Value("${weave.changerequest.initial-progress-status:RECEIVED}") String initialProgressStatus
     ) {
         this.changeRequestRepository = changeRequestRepository;
@@ -66,6 +69,7 @@ public class ExternalMailIntakeFacade {
         this.requestSourceService = requestSourceService;
         this.reviewVersionService = reviewVersionService;
         this.requestItemService = requestItemService;
+        this.projectFacade = projectFacade;
         this.initialProgressStatus = initialProgressStatus;
     }
 
@@ -80,6 +84,7 @@ public class ExternalMailIntakeFacade {
     /**
      * 외부 메일을 원문으로 등록한다. 같은 스레드의 CR이 있으면 원문을 추가하고(회신), 없으면 CR을 새로 만든다.
      * 끝나면 Agent 1을 돌릴 초안 검토 버전을 함께 돌려준다.
+     * 프로젝트에 기준선(ACTIVE)이 아직 없으면 검토 버전을 만들 수 없으므로 원문만 저장하고 reviewVersionId는 null.
      */
     @Transactional
     public ExternalMailIntakeResult register(UUID projectId, UUID actorMemberId, ExternalMailSource mail) {
@@ -98,10 +103,12 @@ public class ExternalMailIntakeFacade {
                         truncate(mail.requester(), 500), truncate(mail.recipient(), 500), mail.channel(),
                         mail.receivedAt(), List.of()));
         link(created.requestSourceId(), mail);
-        var review = reviewVersionService.getObject().create(projectId, created.changeRequestId(), actorMemberId,
-                new CreateReviewVersionRequest(null));
+        UUID reviewVersionId = projectFacade.hasActiveBaseline(projectId)
+                ? reviewVersionService.getObject().create(projectId, created.changeRequestId(), actorMemberId,
+                        new CreateReviewVersionRequest(null)).reviewVersionId()
+                : null;
         return new ExternalMailIntakeResult(projectId, created.changeRequestId(), created.requestSourceId(),
-                review.reviewVersionId(), false, created.progressStatus());
+                reviewVersionId, false, created.progressStatus());
     }
 
     private ExternalMailIntakeResult addReply(ChangeRequest cr, UUID actorMemberId, ExternalMailSource mail) {
@@ -116,6 +123,8 @@ public class ExternalMailIntakeFacade {
         UUID reviewVersionId;
         if (current != null && current.getFrozenAt() == null && "DRAFT".equals(current.getReviewStatus())) {
             reviewVersionId = current.getReviewVersionId();
+        } else if (!projectFacade.hasActiveBaseline(projectId)) {
+            reviewVersionId = null;
         } else {
             reviewVersionId = reviewVersionService.getObject().create(projectId, cr.getChangeRequestId(), actorMemberId,
                     new CreateReviewVersionRequest(current == null ? null : current.getReviewVersionId()))

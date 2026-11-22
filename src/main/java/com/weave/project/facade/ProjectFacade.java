@@ -189,6 +189,12 @@ public class ProjectFacade {
 
     // ===== 기준선 =====
 
+    /** 현재(ACTIVE) 기준선이 있는지 — 예외 없이 확인 (자동 수집 #111: 기준선 전이면 원문만 저장) */
+    public boolean hasActiveBaseline(UUID projectId) {
+        return baselineRepository.findFirstByProjectProjectIdAndBaselineStatus(projectId, BaselineStatus.ACTIVE)
+                .isPresent();
+    }
+
     /** B: 현재(ACTIVE) 기준선 ID (CR-09). 프로젝트나 기준선이 없으면 오류 */
     public UUID getCurrentBaselineId(UUID projectId) {
         requireProject(projectId);

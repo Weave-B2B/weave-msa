@@ -69,7 +69,7 @@ public class MailSyncService {
                 ids = gmailApiClient.searchMessageIds(refreshToken, RECOVERY_QUERY, RECOVERY_MAX);
             }
             for (String id : ids) {
-                outcomes.merge(ingestService.ingest(connection, refreshToken, id), 1, Integer::sum);
+                outcomes.merge(ingestOne(connection, refreshToken, id), 1, Integer::sum);
             }
             connection.synced(latest, now());
             return new SyncSummary(mailConnectionId, "OK", outcomes);
@@ -103,7 +103,7 @@ public class MailSyncService {
         String refreshToken = tokenCipher.decrypt(connection.getRefreshTokenEnc());
         try {
             for (String id : gmailApiClient.searchMessageIds(refreshToken, "newer_than:" + sinceDays + "d", RECOVERY_MAX)) {
-                outcomes.merge(ingestService.ingest(connection, refreshToken, id), 1, Integer::sum);
+                outcomes.merge(ingestOne(connection, refreshToken, id), 1, Integer::sum);
             }
             return new SyncSummary(mailConnectionId, "OK", outcomes);
         } catch (GmailTokenRevokedException e) {
@@ -112,6 +112,23 @@ public class MailSyncService {
         } catch (RuntimeException e) {
             log.warn("[Gmail] 기간 재수집 중단. mailConnectionId={}, error={}", mailConnectionId, describe(e));
             return new SyncSummary(mailConnectionId, "RETRY_LATER", outcomes);
+        }
+    }
+
+    /**
+     * 메시지 1건. 재시도해도 같은 결과인 업무 오류(권한·검증 등)는 FAILED로 건너뛰어 뒤 메일이 막히지 않게 한다.
+     * 재시도 가능한 오류(Gmail 통신 등)는 그대로 던져 동기화를 멈추고 historyId를 유지한다.
+     */
+    private Outcome ingestOne(MailConnection connection, String refreshToken, String messageId) {
+        try {
+            return ingestService.ingest(connection, refreshToken, messageId);
+        } catch (BusinessException e) {
+            if (e.getErrorCode().isRetryable()) {
+                throw e;
+            }
+            log.warn("[Gmail] 메시지 건너뜀(업무 오류). mailConnectionId={}, error={}",
+                    connection.getMailConnectionId(), describe(e));
+            return Outcome.FAILED;
         }
     }
 
