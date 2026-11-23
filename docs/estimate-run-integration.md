@@ -182,6 +182,6 @@ E의 `proposedAmount`와 재승인 금액은 공급가액(VAT 별도)이다. 선
 
 ### 배포 전
 
-`src/main/resources/db/manual/V20261118__d_calculation_snapshot.sql`을 기존 D·E 스키마 뒤에 적용하고 CN의 ERD에 반영한다.
+계산 스냅샷 테이블과 협의안 해시 컬럼은 Flyway `src/main/resources/db/migration/V5__estimate_calculation_snapshot_and_impact_workbook.sql`이 만든다(앱 기동 시 자동 적용). `db/manual/V20261118__d_calculation_snapshot.sql`은 이력 참고용이다. CN의 ERD에는 별도로 반영한다.
 신규 엔티티/컬럼은 로컬 DB 통합 테스트로 검증했다. 운영 DDL·배포·커밋은 수행하지 않았다.
 기존 결과는 자동으로 확정 처리하지 않고 재계산을 요구한다. 백엔드 계산 API와 AI 스냅샷 계약을 함께 배포해야 한다.
