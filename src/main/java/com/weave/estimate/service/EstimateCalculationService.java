@@ -228,6 +228,66 @@ public class EstimateCalculationService {
         } catch (CalculationInputException e) { throw invalid(e.getMessage()); }
     }
 
+    /**
+     * 일정 계산(schedule-v1, 계산식 v1의 38~41번). 입력 전체와 해시를 스냅샷으로 돌려줘 같은 입력으로 재현할 수 있다.
+     * 상태를 저장하지 않는다. 결과는 엑셀에 적힌 가용 시간·선행 관계를 전제로 한 가정 일정이다.
+     */
+    public com.weave.estimate.dto.ScheduleDtos.ScheduleCalculationResult schedule(
+            com.weave.estimate.dto.ScheduleDtos.ScheduleCalculationRequest request) {
+        try {
+            var result = com.weave.estimate.calc.ScheduleCalculator.calculate(request);
+            var snapshot = new LinkedHashMap<String, Object>();
+            String hash = CalculationFingerprint.hash(request);
+            snapshot.put("inputs", request);
+            snapshot.put("input_hash", hash);
+            snapshot.put("snapshot_id", hash);
+            snapshot.put("result_hash", CalculationFingerprint.hash(withoutSnapshot(result)));
+            snapshot.put("calculated_at", java.time.OffsetDateTime.now(clock).toString());
+            snapshot.put("calculated_by", "backend");
+            return withSnapshot(result, snapshot);
+        } catch (CalculationInputException e) {
+            throw invalid(e.getMessage());
+        }
+    }
+
+    /** 저장된 일정 결과를 입력 스냅샷으로 다시 계산해 같은지 확인한다(변조·계산기 변경 감지). */
+    public ValidationResponse validateSchedule(JsonNode plan) {
+        if (plan == null || !plan.isObject() || !plan.path("snapshot").path("inputs").isObject()) {
+            throw invalid("일정 계산 스냅샷이 필요합니다.");
+        }
+        try {
+            JsonNode snapshot = plan.path("snapshot");
+            var request = JSON.treeToValue(snapshot.path("inputs"),
+                    com.weave.estimate.dto.ScheduleDtos.ScheduleCalculationRequest.class);
+            if (!CalculationFingerprint.hash(request).equals(snapshot.path("input_hash").asText())) {
+                throw invalid("일정 입력 스냅샷이 일치하지 않습니다.");
+            }
+            var expected = withoutSnapshot(com.weave.estimate.calc.ScheduleCalculator.calculate(request));
+            var submitted = withoutSnapshot(JSON.treeToValue(plan,
+                    com.weave.estimate.dto.ScheduleDtos.ScheduleCalculationResult.class));
+            if (!CalculationFingerprint.hash(expected).equals(CalculationFingerprint.hash(submitted))) {
+                throw invalid("일정 결과가 입력 스냅샷과 일치하지 않습니다. 재산정해주세요.");
+            }
+            return new ValidationResponse(true, snapshot.path("snapshot_id").asText());
+        } catch (java.io.IOException e) {
+            throw invalid("일정 결과 형식이 올바르지 않습니다.");
+        } catch (CalculationInputException e) {
+            throw invalid(e.getMessage());
+        }
+    }
+
+    private static com.weave.estimate.dto.ScheduleDtos.ScheduleCalculationResult withSnapshot(
+            com.weave.estimate.dto.ScheduleDtos.ScheduleCalculationResult r, Map<String, Object> snapshot) {
+        return new com.weave.estimate.dto.ScheduleDtos.ScheduleCalculationResult(r.formulaVersion(), r.startDate(),
+                r.plannedEnd(), r.baseline(), r.changed(), r.changeStartDate(), r.estimatedEndDate(),
+                r.impactBusinessDays(), r.impactVsBaselineBusinessDays(), r.changeHours(), r.assumptions(), snapshot);
+    }
+
+    private static com.weave.estimate.dto.ScheduleDtos.ScheduleCalculationResult withoutSnapshot(
+            com.weave.estimate.dto.ScheduleDtos.ScheduleCalculationResult r) {
+        return withSnapshot(r, null);
+    }
+
     private static UUID uuid(String value, String name) {
         try {
             return UUID.fromString(value);

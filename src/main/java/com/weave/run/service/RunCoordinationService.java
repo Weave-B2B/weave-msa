@@ -1032,6 +1032,16 @@ public class RunCoordinationService {
             output.putNull("pricing");
             output.putNull("schedule_detail");
         }
+        // 엑셀 기반 일정(schedule-v1)은 작업 행의 담당자·선행 관계 제안이 필요해 여기서 다시 만들 수 없다.
+        // 옛 완료일·일정 영향이 새 공수와 함께 남지 않도록 비우고 재산정을 안내한다.
+        if (output.path("plan_detail").path("plan").isObject()) {
+            ObjectNode stalePlan = objectMapper.createObjectNode();
+            stalePlan.put("formula_version", "schedule-v1");
+            stalePlan.putNull("plan");
+            stalePlan.put("unavailable_reason", "PM 공수 수정 후 일정은 다시 계산해야 합니다. 영향 산정을 재실행해주세요.");
+            stalePlan.putArray("unassigned");
+            output.set("plan_detail", stalePlan);
+        }
         estimateFacade.captureCalculation(reviewVersionId, output, actorMemberId);
         String resultId = "agent3-pm-" + UUID.randomUUID();
         if (!output.path("source").isObject()) throw invalid("산정 출처 정보가 없습니다.");

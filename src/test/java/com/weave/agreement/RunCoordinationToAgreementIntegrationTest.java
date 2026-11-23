@@ -565,6 +565,8 @@ class RunCoordinationToAgreementIntegrationTest {
                 actorId, runId, new AcquireExecutionRequest(AgentType.AGENT3, 4L, "c-acq-a3", 600, false));
         ObjectNode a3Initial = buildRealAgent3Output(5.0, 2500000L, 3500000L, "초기 제안 문안");
         a3Initial.put("contract_version", "agent3-run/2");
+        a3Initial.putObject("plan_detail").put("formula_version", "schedule-v1")
+                .putObject("plan").put("estimated_end_date", "2026-12-01").put("impact_business_days", 2);
 
         coordinationService.commitExecution(actorId, runId, new FencedCommitRequest(
                 AgentType.AGENT3, 5L, "c-com-a3", "a3-res", leaseA3.executionToken(),
@@ -597,6 +599,9 @@ class RunCoordinationToAgreementIntegrationTest {
         assertThat(edited.path("pricing").path("calculated_by").asText()).isEqualTo(actorId.toString());
         assertThat(edited.path("schedule_detail").path("work_business_days_by_role").path("BE").asInt()).isEqualTo(4);
         assertThat(edited.path("schedule_detail").path("estimated_end_date").isNull()).isTrue();
+        // 엑셀 기반 일정은 새 공수로 다시 만들 수 없으므로 비우고 재산정을 안내한다(옛 완료일이 남지 않음).
+        assertThat(edited.path("plan_detail").path("plan").isNull()).isTrue();
+        assertThat(edited.path("plan_detail").path("unavailable_reason").asText()).contains("다시 계산");
 
         // 문서 재생성 커밋에 옛 공급가액(350만 원)이 남아 있으면 최종 승인 단계에서 거부한다.
         long rev = afterEdit.state().stateRevision();
