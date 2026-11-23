@@ -1,6 +1,9 @@
 .git
 .gradle
 build
+# 모듈(shared-lib, *-service) 안의 빌드 결과물도 제외
+**/build
+**/.gradle
 out
 .idea
 *.iml
@@ -11,4 +14,4 @@ Dockerfile
 README.md
 
 # 비밀 설정은 이미지에 넣지 않는다 (운영은 환경 변수/Secret)
-src/main/resources/application-secret.yml
+**/src/main/resources/application-secret.yml

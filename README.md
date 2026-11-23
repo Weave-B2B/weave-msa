@@ -1,9 +1,106 @@
-# weave-backend
+# weave-msa
 
-B2B 변경 요청 수익성 누수 방어 서비스 백엔드 — **모듈형 모놀리스** (Spring Boot 3.5 / Java 25 / PostgreSQL).
-엔티티는 ERD v0.6(ERDCloud) 기준 43개.
+`weave-backend`(모듈형 모놀리스, Spring Boot 3.5 / Java 25 / PostgreSQL)를 **MSA로 나누는 레포**다.
+`weave-backend`를 커밋 이력째 복사해 만들었고(복사 시점 `042d968`), 서비스를 하나씩 Gradle 모듈로 떼어 낸다. 모놀리스(`weave-backend`)는 그대로 운영되며, 서비스가 하나씩 전환될 때마다 모놀리스에서 해당 코드를 지운다.
 
-## 파트별 모듈
+## 레포 구조
+
+```
+weave-msa/
+├─ settings.gradle      모듈 목록 (폴더가 있는 모듈만 등록)
+├─ build.gradle         루트 앱 설정 + 모듈 공통 설정(subprojects) + 모듈 의존 규칙
+├─ shared-lib/          공통 모듈 (라이브러리)
+├─ billing-service/     청구 서비스 (실행 앱, Dockerfile, billing 스키마)
+├─ src/                 루트 앱 = 아직 모듈로 나누지 않은 코드 (인증·조직, 프로젝트·문서, 변경 처리)
+├─ Dockerfile           루트 앱 이미지
+└─ docs/monolith-sync.md  모듈별로 모놀리스 변경을 어디까지 반영했는지 기록
+```
+
+| 모듈 | 서비스 | 원래 패키지 (모놀리스) | 상태 |
+| --- | --- | --- | --- |
+| `shared-lib` | 공통 | `global` (`global.storage`, `JwtCurrentMemberProvider`, `LocalCurrentMemberProvider` 제외) | 분리됨 |
+| `billing-service` | 청구 | `billing` | 분리됨. 다른 서비스 연결 전 (`NotConnectedBillingExternalGateway`) |
+| (루트 `src/`) | 변경 처리 | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common.ai` | 분리 전 |
+| (루트 `src/`) | 프로젝트·문서 | `project`, `global.storage` | 분리 전 |
+| (루트 `src/`) | 인증·조직 | `common` (`common.ai` 제외) | 분리 전 |
+
+Java 패키지 이름(`com.weave.billing` 등)은 모놀리스와 같다. 파일 위치만 모듈 아래로 옮겼다.
+
+## 모듈 의존 규칙
+
+| 규칙 | 어떻게 막나 |
+| --- | --- |
+| 서비스 모듈(`*-service`)은 `shared-lib`만 의존한다. 다른 서비스 모듈이나 루트(아직 안 나눈 코드)를 의존하지 않는다 | 루트 `build.gradle`이 빌드를 실패시킨다. 다른 서비스 클래스는 import 자체가 컴파일 오류 |
+| `shared-lib`는 어떤 모듈도 의존하지 않는다 | 위와 같음 |
+| 서비스끼리는 HTTP API·이벤트로만 주고받는다. 업무 DTO·enum은 공유하지 않고, 받는 쪽이 필요한 필드만 담은 자기 DTO를 만든다 (enum은 문자열로) | 위 규칙의 결과 + 리뷰 |
+| `shared-lib`에는 `com.weave.global` 패키지만, 엔티티·레포지토리 금지 | `SharedLibArchitectureTest` (ArchUnit) |
+| 서비스 안: controller는 repository를 직접 쓰지 않음, 다른 서비스를 부르는 HTTP 클라이언트는 `integration` 패키지에서만 | `BillingArchitectureTest` (ArchUnit) |
+| 서비스마다 DB 스키마가 따로다 (`billing` 등). 다른 서비스 스키마의 테이블을 읽지 않는다 | 서비스별 Flyway·`default_schema` 설정, 리뷰 |
+
+## 명령 (레포 루트에서)
+
+| 하고 싶은 것 | 명령 |
+| --- | --- |
+| 전체 빌드 + 테스트 | `./gradlew build` (루트 앱 테스트는 PostgreSQL 필요) |
+| 청구만 빌드 + 테스트 | `./gradlew :billing-service:build` (DB 필요 없음) |
+| 공통 모듈만 | `./gradlew :shared-lib:build` |
+| 루트 앱 테스트만 | `./gradlew :test` (앞의 `:` 필요. 없으면 모든 모듈에서 실행) |
+| 청구만 실행 | `./gradlew :billing-service:bootRun` (local 프로필, 포트 8082) |
+| 청구 이미지 | `docker build -f billing-service/Dockerfile -t weave-billing:local .` (반드시 레포 루트에서) |
+| 루트 앱 이미지 | `docker build -t weave-msa-root:local .` |
+
+### 청구 서비스 로컬 실행
+
+```bash
+docker compose up -d      # PostgreSQL (루트 앱과 같은 weave DB를 쓰고, 청구 테이블은 billing 스키마에 따로 만든다)
+DB_URL=jdbc:postgresql://localhost:5432/weave DB_USERNAME=weave DB_PASSWORD=weave \
+  ./gradlew :billing-service:bootRun
+
+# 지금은 개발용 헤더로만 호출할 수 있다 (JWT 처리는 아직 루트의 인증·조직 코드에 있음)
+curl -H "X-Dev-Company-Id: <UUID>" -H "X-Dev-Member-Id: <UUID>" -H "X-Dev-Member-Role: PM" \
+  http://localhost:8082/api/v1/billing/executions/<UUID>
+```
+
+- 처음 뜰 때 Flyway가 `billing` 스키마와 청구 테이블 11개를 만든다. dev처럼 앱 계정에 스키마 생성 권한이 없는 환경은 인프라에서 스키마를 미리 만들고 `FLYWAY_CREATE_SCHEMAS=false`로 띄운다.
+- 다른 서비스(합의·프로젝트·권한·감사)가 필요한 API는 아직 `503 BILLING_EXTERNAL_NOT_CONNECTED`를 응답한다. `BillingExternalGateway`의 HTTP 구현이 들어오면 연결된다.
+
+## DB·Flyway
+
+같은 Postgres DB를 모놀리스와 함께 쓰되, **서비스마다 자기 스키마와 자기 Flyway 기록표**를 갖는다.
+
+```
+weave DB
+├─ public 스키마   ← 모놀리스: flyway_schema_history (V0~V6, 모놀리스 파일 체크섬) + 기존 테이블·데이터
+└─ billing 스키마  ← 청구 서비스: flyway_schema_history (청구 V1~) + 청구 테이블
+```
+
+- 마이그레이션은 **서비스 모듈 안에** 둔다 (`billing-service/src/main/resources/db/migration`). 버전 번호도 서비스마다 따로다.
+- Flyway는 자기 기록표에 적힌 마이그레이션만 체크섬을 검사하므로, 서비스 스키마를 추가해도 모놀리스 쪽 체크섬은 깨지지 않는다 (2026-11-23 같은 DB에 모놀리스·청구 서비스를 차례로 띄워 모놀리스 `Successfully validated 7 migrations` 확인).
+- **모놀리스의 이미 적용된 마이그레이션 파일(`src/main/resources/db/migration/V*.sql`)은 절대 고치지 않는다.** 고치면 RDS 기록과 체크섬이 달라져 모놀리스가 뜨지 않는다. 지울 테이블이 있으면 새 버전 파일을 추가한다.
+- 새 서비스 스키마는 **빈 테이블로** 시작한다. 기존 데이터(`public`)는 서비스를 전환할 때 따로 옮긴다 (복사 → 검증 → 트래픽 전환 → 옛 테이블 읽기 전용 기간 → 새 버전 마이그레이션으로 정리).
+- dev처럼 앱 계정에 스키마 생성 권한이 없는 환경은 인프라에서 스키마를 미리 만들고 권한을 준 뒤 `FLYWAY_CREATE_SCHEMAS=false`로 띄운다.
+
+## 모놀리스 변경 반영
+
+모놀리스는 계속 개발되므로, 모듈을 작업할 때 복사 이후 모놀리스에 들어온 해당 패키지의 변경을 가져온다. 모듈별 기준 커밋과 절차는 [docs/monolith-sync.md](docs/monolith-sync.md)에 있다.
+
+```bash
+git remote add monolith https://github.com/Weave-B2B/weave-backend.git   # 처음 한 번 (clone하면 따라오지 않음)
+git fetch monolith
+```
+
+- `git merge monolith/dev`(통째로 합치기)는 하지 않는다. 해당 패키지의 변경만 패치로 가져와 모듈 아래에 적용한다.
+- 충돌을 줄이려면, 모놀리스에서 옮겨 온 파일은 되도록 고치지 말고 다른 서비스 호출 같은 새 코드는 새 클래스로 추가한다. 옮겨 온 파일의 정리 작업(포맷·이름·리팩터링)은 전환이 끝날 때까지 하지 않는다.
+
+## 이슈·커밋
+
+- MSA 작업 이슈는 이 레포에서 새로 만든다. 모놀리스 이슈는 `weave-backend`에 있다.
+- **복사 시점 이전 커밋 메시지의 `#번호`는 `weave-backend`의 이슈 번호**다 (이 레포 이슈와 번호가 겹칠 수 있음).
+- 브랜치 흐름은 `dev` → `main`.
+
+---
+
+## 루트 앱: 파트별 모듈 (아직 서비스 모듈로 나누지 않은 코드)
 
 | 파트 | 패키지 | 업무 | 엔티티 수 | 엔티티 |
 |---|---|---|---|---|
@@ -12,12 +109,12 @@ B2B 변경 요청 수익성 누수 방어 서비스 백엔드 — **모듈형 �
 | C | `scope` | 합의 근거 검색 및 범위 판단 | 3 | `pm_judgment`, `item_evidence`, `judgment_evidence` |
 | D | `estimate` | 영향 파악 및 내부 의사결정 | 2 | `estimate_line`, `internal_approval` |
 | E | `agreement` | 고객 협의 및 최종 합의 | 6 | `proposal_version`, `delivery_record`, `customer_response`, `response_evidence`, `change_agreement`, `agreement_item` |
-| F | `billing` | 실행·검수·청구 | 10 | `execution`, `actual_effort`, `acceptance_record`, `acceptance_evidence`, `billing_condition`, `billing_candidate`, `invoice_draft`, `invoice_item`, `billing_record`, `billing_evidence` |
+| F | `billing` (**`billing-service` 모듈로 분리됨**) | 실행·검수·청구 | 10 | `execution`, `actual_effort`, `acceptance_record`, `acceptance_evidence`, `billing_condition`, `billing_candidate`, `invoice_draft`, `invoice_item`, `billing_record`, `billing_evidence` |
 | G | `common` | 공통 (인증·회사/구성원·감사·AI 분석 상태) | 5 | `app_user`, `company`, `company_member`, `project_member`, `ai_analysis` |
 
 `common.ai` — G 안의 AI 분석 하위 패키지(G-12·G-13·G-17). 구조는 다른 모듈과 동일.
 
-`global` — 공통 예외(ErrorCode / ErrorResponse / GlobalExceptionHandler), 설정.
+`global` — 공통 예외(ErrorCode / ErrorResponse / GlobalExceptionHandler), 설정. **대부분 `shared-lib` 모듈로 옮겼다.** 루트에는 `global.storage`와 인증·조직 코드에 의존하는 `JwtCurrentMemberProvider`·`LocalCurrentMemberProvider`만 남아 있다.
 
 ## 모듈 내부 구조
 
@@ -36,12 +133,12 @@ com.weave.<module>
 1. 다른 파트의 `entity / repository / service / controller`는 import 금지. **`facade`와 `dto`만** 사용.
 2. 같은 파트 안의 FK는 `@ManyToOne(LAZY)`, **다른 파트의 FK는 `UUID xxxId` 필드**로만 보관.
 3. `created_by` 등 작성자 컬럼은 ERD 메모대로 관계선 없이 UUID만 보관.
-4. 위 1번은 `ModuleBoundaryTest`가 검사함 (DB 없이 `./gradlew test`).
+4. 위 1번은 루트의 `ModuleBoundaryTest`가 검사함 (DB 없이 `./gradlew :test --tests com.weave.ModuleBoundaryTest`). 모듈로 나눈 서비스 사이의 경계는 Gradle이 막는다 (위 "모듈 의존 규칙").
 
 ## 오류 코드
 
-- `global/exception/ErrorCode` — 모든 오류 코드 enum이 구현하는 interface
-- `global/exception/GlobalErrorCode` — 어느 파트에도 속하지 않는 오류 (`GLOBAL_INVALID_INPUT`, `GLOBAL_NOT_FOUND` …)
+- `global/exception/ErrorCode` (`shared-lib`) — 모든 오류 코드 enum이 구현하는 interface
+- `global/exception/GlobalErrorCode` (`shared-lib`) — 어느 파트에도 속하지 않는 오류 (`GLOBAL_INVALID_INPUT`, `GLOBAL_NOT_FOUND` …)
 - `<module>/exception/XxxErrorCode` — 파트 업무 오류, 해당 파트 소유
 
 | 파트 | enum | 접두어 |
@@ -51,10 +148,10 @@ com.weave.<module>
 | C | `scope.exception.ScopeErrorCode` | `SCOPE_` |
 | D | `estimate.exception.EstimateErrorCode` | `ESTIMATE_` |
 | E | `agreement.exception.AgreementErrorCode` | `AGREEMENT_` |
-| F | `billing.exception.BillingErrorCode` | `BILLING_` |
+| F | `billing.exception.BillingErrorCode` (`billing-service`) | `BILLING_` |
 | G | `common.exception.CommonErrorCode` | `COMMON_` |
 
-규칙 (`ErrorCodeConventionTest`가 검사)
+규칙 (루트의 `ErrorCodeConventionTest`가 검사. 루트 코드만 보므로 `billing-service`의 오류 코드는 검사 대상이 아니다)
 1. 코드는 **의미로 구분**: `파트접두어_상수이름` = `접두어_대상_상황` (예: `COMMON_MEMBER_NOT_FOUND`, `PROJECT_BASELINE_NOT_FOUND`, `CR_ALREADY_FROZEN`)
 2. HTTP 상태는 응답 상태 줄에 있으므로 code에 숫자를 넣지 않음 (`COMMON_404` ✗)
 3. 프론트 분기·로그 검색은 `code`로 함 (`message` 문구는 바뀔 수 있음)
@@ -62,11 +159,11 @@ com.weave.<module>
 5. GLOBAL에 있는 오류를 파트에 다시 만들지 않음 (`PROJECT_INVALID_INPUT` ✗ → `GLOBAL_INVALID_INPUT` 사용)
 6. 다른 파트의 `exception` 패키지는 import하지 않음 (`ModuleBoundaryTest`)
 
-## 로컬 실행
+## 루트 앱 로컬 실행
 
 ```bash
 docker compose up -d      # PostgreSQL 16 + pgvector
-./gradlew bootRun         # local 프로필: schema는 Flyway(db/migration)가 만들고 앱은 validate만 한다
+./gradlew :bootRun        # 루트 앱. local 프로필: schema는 Flyway(db/migration)가 만들고 앱은 validate만 한다
 ```
 
 스키마 변경은 `db/manual`이 아니라 `src/main/resources/db/migration/V<번호>__<설명>.sql`로 추가한다. 자세한 절차와 기존 DB 적용 방법은 [docs/migrations/README.md](docs/migrations/README.md)를 참고한다.

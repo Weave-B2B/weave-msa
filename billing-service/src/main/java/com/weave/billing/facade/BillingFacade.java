@@ -1,8 +1,8 @@
 package com.weave.billing.facade;
 
-import com.weave.agreement.facade.AgreementFacade;
 import com.weave.billing.dto.AgreementBillingSummary;
 import com.weave.billing.dto.ExecutionStatusView;
+import com.weave.billing.integration.BillingExternalGateway;
 import com.weave.billing.repository.BillingCandidateRepository;
 import com.weave.billing.repository.ExecutionRepository;
 import com.weave.billing.repository.InvoiceItemRepository;
@@ -28,7 +28,7 @@ public class BillingFacade {
     private final ExecutionRepository executionRepository;
     private final BillingCandidateRepository candidateRepository;
     private final InvoiceItemRepository invoiceItemRepository;
-    private final AgreementFacade agreementFacade;
+    private final BillingExternalGateway externalGateway;
 
     /** 다른 파트: 합의 항목에 실행이 등록된 경우 현재 상태를 반환한다. */
     public Optional<ExecutionStatusView> findExecutionStatus(UUID agreementItemId) {
@@ -40,7 +40,7 @@ public class BillingFacade {
 
     /** 다른 파트: 합의액 대비 실제 발행액과 잔액을 조회한다. 청구서 초안은 발행액에서 제외한다. */
     public AgreementBillingSummary getAgreementBillingSummary(UUID agreementItemId) {
-        var agreementItem = agreementFacade.getAgreementItem(agreementItemId);
+        var agreementItem = externalGateway.getAgreementItem(agreementItemId);
         var candidate = candidateRepository.findByAgreementItemId(agreementItemId);
         BigDecimal issued = candidate
                 .map(value -> invoiceItemRepository.sumIssuedByCandidateId(value.getBillingCandidateId()))

@@ -23,7 +23,8 @@ public enum BillingErrorCode implements ErrorCode {
     INVOICE_NOT_FOUND(HttpStatus.NOT_FOUND, "BILLING_INVOICE_NOT_FOUND", "청구서 초안을 찾을 수 없습니다.", false),
     INVOICE_ALREADY_ISSUED(HttpStatus.CONFLICT, "BILLING_INVOICE_ALREADY_ISSUED", "이미 발행된 청구서는 수정할 수 없습니다.", false),
     AMOUNT_EXCEEDED(HttpStatus.CONFLICT, "BILLING_AMOUNT_EXCEEDED", "누적 청구액이 최종 합의액을 초과합니다.", false),
-    DUPLICATE_ISSUE(HttpStatus.CONFLICT, "BILLING_DUPLICATE_ISSUE", "중복 발행 요청입니다.", false);
+    DUPLICATE_ISSUE(HttpStatus.CONFLICT, "BILLING_DUPLICATE_ISSUE", "중복 발행 요청입니다.", false),
+    EXTERNAL_NOT_CONNECTED(HttpStatus.SERVICE_UNAVAILABLE, "BILLING_EXTERNAL_NOT_CONNECTED", "다른 서비스와 아직 연결되지 않았습니다.", false);
 
     private final HttpStatus status;
     private final String code;
