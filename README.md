@@ -64,6 +64,22 @@ curl -H "X-Dev-Company-Id: <UUID>" -H "X-Dev-Member-Id: <UUID>" -H "X-Dev-Member
 - 처음 뜰 때 Flyway가 `billing` 스키마와 청구 테이블 11개를 만든다. dev처럼 앱 계정에 스키마 생성 권한이 없는 환경은 인프라에서 스키마를 미리 만들고 `FLYWAY_CREATE_SCHEMAS=false`로 띄운다.
 - 다른 서비스(합의·프로젝트·권한·감사)가 필요한 API는 아직 `503 BILLING_EXTERNAL_NOT_CONNECTED`를 응답한다. `BillingExternalGateway`의 HTTP 구현이 들어오면 연결된다.
 
+## DB·Flyway
+
+같은 Postgres DB를 모놀리스와 함께 쓰되, **서비스마다 자기 스키마와 자기 Flyway 기록표**를 갖는다.
+
+```
+weave DB
+├─ public 스키마   ← 모놀리스: flyway_schema_history (V0~V6, 모놀리스 파일 체크섬) + 기존 테이블·데이터
+└─ billing 스키마  ← 청구 서비스: flyway_schema_history (청구 V1~) + 청구 테이블
+```
+
+- 마이그레이션은 **서비스 모듈 안에** 둔다 (`billing-service/src/main/resources/db/migration`). 버전 번호도 서비스마다 따로다.
+- Flyway는 자기 기록표에 적힌 마이그레이션만 체크섬을 검사하므로, 서비스 스키마를 추가해도 모놀리스 쪽 체크섬은 깨지지 않는다 (2026-11-23 같은 DB에 모놀리스·청구 서비스를 차례로 띄워 모놀리스 `Successfully validated 7 migrations` 확인).
+- **모놀리스의 이미 적용된 마이그레이션 파일(`src/main/resources/db/migration/V*.sql`)은 절대 고치지 않는다.** 고치면 RDS 기록과 체크섬이 달라져 모놀리스가 뜨지 않는다. 지울 테이블이 있으면 새 버전 파일을 추가한다.
+- 새 서비스 스키마는 **빈 테이블로** 시작한다. 기존 데이터(`public`)는 서비스를 전환할 때 따로 옮긴다 (복사 → 검증 → 트래픽 전환 → 옛 테이블 읽기 전용 기간 → 새 버전 마이그레이션으로 정리).
+- dev처럼 앱 계정에 스키마 생성 권한이 없는 환경은 인프라에서 스키마를 미리 만들고 권한을 준 뒤 `FLYWAY_CREATE_SCHEMAS=false`로 띄운다.
+
 ## 모놀리스 변경 반영
 
 모놀리스는 계속 개발되므로, 모듈을 작업할 때 복사 이후 모놀리스에 들어온 해당 패키지의 변경을 가져온다. 모듈별 기준 커밋과 절차는 [docs/monolith-sync.md](docs/monolith-sync.md)에 있다.
