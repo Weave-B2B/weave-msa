@@ -1,7 +1,9 @@
-# 백엔드 CI/CD
-#   CI : [시크릿 스캔] + [빌드·테스트] 동시 실행 → 둘 다 통과하면 → [Docker 이미지 빌드]
-#   CD : dev/main에 머지된 경우에만 이미지를 ECR에 푸시 (태그: dev-<SHA>, main-<SHA>)
+# 백엔드 CI/CD (weave-msa: 루트 앱 + 모듈)
+#   CI : [시크릿 스캔] + [빌드·테스트] 동시 실행 → 둘 다 통과하면 → [Docker 이미지 빌드: 루트 앱 + 서비스마다]
+#   CD : ECR 푸시는 지금 꺼 둠 (ECR 저장소가 준비되면 이미지 작업의 주석을 풀어 켬). 지금 CI는 테스트와 이미지 빌드만 확인한다
 #   문서(docs/**, *.md)만 바뀐 경우: 시크릿 스캔만 실행하고 빌드·테스트와 이미지는 건너뜀
+#   새 서비스 모듈을 추가해도 이 파일은 고치지 않는다: 빌드·테스트는 settings.gradle을,
+#   이미지는 <서비스>-service/Dockerfile을 자동으로 따라간다
 name: Backend CI/CD
 
 on:
@@ -132,33 +134,69 @@ jobs:
       - name: 빌드 + 테스트
         run: ./gradlew build --no-daemon
 
+      # 루트 앱과 모든 모듈(shared-lib, *-service)의 리포트. 새 모듈도 자동 포함
       - name: 테스트 리포트 업로드
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: test-report
-          path: build/reports/tests/test
+          path: '**/build/reports/tests/test'
           retention-days: 7
 
-  # ── CI 3) Docker 이미지 빌드 → CD) dev/main 머지일 때만 ECR 푸시 ───────────
+  # ── 이미지 대상 찾기 ──────────────────────────────────────────────────────────
+  # 루트 앱 + Dockerfile이 있는 서비스 모듈(<이름>-service/Dockerfile) 목록을 만든다.
+  # 서비스를 새로 떼어 Dockerfile을 두면 여기서 자동으로 잡힌다 (이 파일 수정 불필요)
+  image-targets:
+    name: 이미지 대상 찾기
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      images: ${{ steps.find.outputs.images }}
+    steps:
+      - name: 코드 받기
+        uses: actions/checkout@v4
+
+      - name: 루트 앱과 서비스 Dockerfile 찾기
+        id: find
+        run: |
+          services=$(find . -mindepth 2 -maxdepth 2 -path './*-service/Dockerfile' | cut -d/ -f2 | sort)
+          images=$(jq -nc --arg services "$services" '
+            [{name: "root", dockerfile: "Dockerfile"}]
+            + ($services | split("\n") | map(select(length > 0))
+               | map({name: ., dockerfile: (. + "/Dockerfile")}))')
+          echo "images=${images}" >> "$GITHUB_OUTPUT"
+          echo "이미지 대상: ${images}"
+
+  # ── CI 3) Docker 이미지 빌드 (대상마다 따로) → CD) ECR 푸시는 지금 꺼 둠 ─────
   # 시크릿 스캔과 빌드·테스트가 모두 통과해야 실행된다
   # 같은 작업 안에서 빌드한 이미지를 그대로 푸시해서 두 번 빌드하지 않는다
   image:
-    name: 이미지 빌드 / ECR 푸시
-    needs: [secret-scan, build-and-test]
+    name: 이미지 빌드 (${{ matrix.name }})
+    needs: [secret-scan, build-and-test, image-targets]
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false       # 한 이미지가 실패해도 나머지 이미지 결과는 본다
+      matrix:
+        include: ${{ fromJSON(needs.image-targets.outputs.images) }}
     permissions:
       contents: read
-      id-token: write        # GitHub OIDC로 AWS 임시 권한을 받기 위해 필요
+      # ECR 푸시를 켤 때 주석 해제: GitHub OIDC로 AWS 임시 권한을 받기 위해 필요
+      # id-token: write
     env:
-      ECR_REPOSITORY: weave-backend
-      AWS_REGION: ap-northeast-2
+      # ECR 푸시를 켤 때 주석 해제: 이미지별 ECR 저장소 이름 (weave-backend로 올리지 않는다)
+      # ECR_REPOSITORY: <이미지별 ECR 저장소 이름>
+      # AWS_REGION: ap-northeast-2
       # 레포 변수(Settings > Secrets and variables > Actions > Variables)로 설정
-      #   AWS_ROLE_ARN   : GitHub Actions용 IAM 역할 ARN (설정 전에는 푸시를 건너뜀)
+      #   AWS_ROLE_ARN   : GitHub Actions용 IAM 역할 ARN (푸시를 켤 때)
       #   IMAGE_PLATFORM : 노드 아키텍처 (linux/amd64 또는 linux/arm64, 기본 linux/amd64)
       IMAGE_PLATFORM: ${{ vars.IMAGE_PLATFORM || 'linux/amd64' }}
-      SHOULD_PUSH: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && vars.AWS_ROLE_ARN != '' }}
+      IMAGE_NAME: ${{ matrix.name }}
+      # ECR 푸시는 지금 꺼 둠. 켤 때 아래 줄을 지우고 원래 조건의 주석을 푼다
+      SHOULD_PUSH: 'false'
+      # SHOULD_PUSH: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && vars.AWS_ROLE_ARN != '' }}
     steps:
       - name: 코드 받기
         uses: actions/checkout@v4
@@ -184,37 +222,44 @@ jobs:
       - name: Buildx 설정
         uses: docker/setup-buildx-action@v3
 
-      - name: AWS 인증 (OIDC, 액세스 키 저장 없음)
-        if: env.SHOULD_PUSH == 'true'
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
+      # ECR 푸시를 켤 때 아래 두 단계의 주석을 푼다
+      # - name: AWS 인증 (OIDC, 액세스 키 저장 없음)
+      #   if: env.SHOULD_PUSH == 'true'
+      #   uses: aws-actions/configure-aws-credentials@v4
+      #   with:
+      #     role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+      #     aws-region: ${{ env.AWS_REGION }}
+      #
+      # - name: ECR 로그인
+      #   if: env.SHOULD_PUSH == 'true'
+      #   id: ecr
+      #   uses: aws-actions/amazon-ecr-login@v2
 
-      - name: ECR 로그인
-        if: env.SHOULD_PUSH == 'true'
-        id: ecr
-        uses: aws-actions/amazon-ecr-login@v2
-
-      - name: 이미지 빌드 (dev/main 머지 시 ECR 푸시)
+      # 서비스 이미지도 레포 루트를 context로 빌드한다 (shared-lib와 gradlew가 필요하기 때문)
+      - name: 이미지 빌드 (ECR 푸시는 지금 꺼 둠)
         uses: docker/build-push-action@v6
         with:
           context: .
+          file: ${{ matrix.dockerfile }}
           platforms: ${{ env.IMAGE_PLATFORM }}
           push: ${{ env.SHOULD_PUSH == 'true' }}
           provenance: false   # 빌드 증명서 생성 안 함 → 이미지 1개만 푸시
           sbom: false         # 구성 요소 목록(SBOM)도 생성 안 함
-          tags: ${{ env.SHOULD_PUSH == 'true' && format('{0}/{1}:{2}', steps.ecr.outputs.registry, env.ECR_REPOSITORY, steps.meta.outputs.tag) || format('{0}:{1}', env.ECR_REPOSITORY, steps.meta.outputs.tag) }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # ECR 푸시를 켤 때 아래 줄을 지우고 그 아래 주석(ECR 주소를 붙이는 태그)을 푼다
+          tags: ${{ format('{0}:{1}', matrix.name, steps.meta.outputs.tag) }}
+          # tags: ${{ env.SHOULD_PUSH == 'true' && format('{0}/{1}:{2}', steps.ecr.outputs.registry, env.ECR_REPOSITORY, steps.meta.outputs.tag) || format('{0}:{1}', env.ECR_REPOSITORY, steps.meta.outputs.tag) }}
+          # 이미지마다 빌드 캐시를 따로 둔다 (서로 덮어쓰지 않게)
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
       - name: 결과 요약
         env:
           TAG: ${{ steps.meta.outputs.tag }}
-          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          # ECR 푸시를 켤 때 주석 해제 (ECR 로그인 단계의 결과)
+          # REGISTRY: ${{ steps.ecr.outputs.registry }}
         run: |
           if [ "$SHOULD_PUSH" = "true" ]; then
             echo "ECR 푸시 완료: ${REGISTRY}/${ECR_REPOSITORY}:${TAG} (${IMAGE_PLATFORM})" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "이미지 빌드 확인만 함 (푸시 안 함): ${ECR_REPOSITORY}:${TAG} (${IMAGE_PLATFORM})" >> "$GITHUB_STEP_SUMMARY"
+            echo "이미지 빌드 확인만 함 (푸시 안 함): ${IMAGE_NAME}:${TAG} (${IMAGE_PLATFORM})" >> "$GITHUB_STEP_SUMMARY"
           fi
