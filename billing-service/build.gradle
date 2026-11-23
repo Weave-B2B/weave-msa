@@ -1,0 +1,20 @@
+// 청구 서비스: 실행·검수·실제 투입·청구 후보·청구서 (모놀리스의 billing 패키지)
+// 의존할 수 있는 모듈은 shared-lib 하나뿐이다. 다른 서비스와는 HTTP API·이벤트로 주고받는다.
+// Spring Security는 아직 넣지 않는다. 보안 설정이 인증·조직 코드(루트)에 있어서, 의존성만 넣으면 기본값이 모든 API를 막는다.
+plugins {
+    id 'org.springframework.boot'
+}
+
+dependencies {
+    implementation project(':shared-lib')
+
+    implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
+    implementation 'org.springframework.boot:spring-boot-starter-validation'
+    implementation 'org.springframework.boot:spring-boot-starter-actuator'
+    runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
+    runtimeOnly 'org.postgresql:postgresql'
+    // 청구 스키마(billing) 마이그레이션
+    implementation 'org.flywaydb:flyway-core'
+    implementation 'org.flywaydb:flyway-database-postgresql'
+}

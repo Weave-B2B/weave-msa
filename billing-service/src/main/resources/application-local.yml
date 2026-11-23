@@ -1,0 +1,12 @@
+# 로컬 개발용
+# 모놀리스(루트 앱)와 같은 로컬 Postgres(weave DB)를 쓰되, 청구 테이블은 billing 스키마에 따로 만든다.
+# 모놀리스와 동시에 띄울 수 있게 포트를 8082로 둔다 (모놀리스 8080, 관리 포트 8081).
+spring:
+  jpa:
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
+
+server:
+  port: ${SERVER_PORT:8082}
