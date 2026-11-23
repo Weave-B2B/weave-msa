@@ -33,6 +33,8 @@ dependencies {
     // 인증번호·비밀번호 재설정 메일 (SMTP)
     implementation 'org.springframework.boot:spring-boot-starter-mail'
     implementation 'com.google.api-client:google-api-client:2.9.2'
+    // Gmail 자동 수집(#111): users.watch / history / messages 조회
+    implementation 'com.google.apis:google-api-services-gmail:v1-rev20240520-2.0.0'
     implementation 'io.jsonwebtoken:jjwt-api:0.13.0'
     runtimeOnly 'io.jsonwebtoken:jjwt-impl:0.13.0'
     runtimeOnly 'io.jsonwebtoken:jjwt-jackson:0.13.0'

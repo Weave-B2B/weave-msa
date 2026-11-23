@@ -78,6 +78,20 @@ app:
     # Backend → AI Server 분석 요청 주소 (같은 서비스 토큰 사용). 비우면 요청을 보내지 않고 QUEUED로 남긴다
     base-url: ${AI_SERVER_BASE_URL:}
     timeout: ${AI_SERVER_TIMEOUT:5s}
+  # Gmail 자동 수집 (#111). enabled=false(기본)면 연결·수집 API를 거절한다
+  # 지정 발신자 메일 → 변경 요청 원문(GMAIL_AUTO) → Agent 1 자동 분해. Pub/Sub 토픽이 없으면 watch 없이 수동 동기화만 가능
+  gmail:
+    enabled: ${GMAIL_ENABLED:false}
+    client-id: ${GMAIL_CLIENT_ID:${GOOGLE_CLIENT_ID:}}
+    client-secret: ${GMAIL_CLIENT_SECRET:}
+    redirect-uri: ${GMAIL_REDIRECT_URI:http://localhost:8080/api/v1/mail/gmail/callback}
+    frontend-redirect-url: ${GMAIL_FRONTEND_REDIRECT_URL:}
+    pubsub-topic: ${GMAIL_PUBSUB_TOPIC:}
+    push-audience: ${GMAIL_PUSH_AUDIENCE:}
+    push-service-account: ${GMAIL_PUSH_SERVICE_ACCOUNT:}
+    # refresh token 암호화 키: 32바이트 Base64 (openssl rand -base64 32). 바꾸면 기존 연결은 재연결해야 한다
+    token-key-base64: ${GMAIL_TOKEN_KEY_BASE64:}
+    watch-label: ${GMAIL_WATCH_LABEL:INBOX}
   # 백엔드 ↔ AI 비동기 연동 (SQS). false면 위 HTTP로 요청하고 결과는 /internal/** 로 받는다
   # true면 요청 큐에 발행하고 결과 큐를 받는다 (AI 쪽도 RESULT_TRANSPORT=sqs + 워커 필요). 배포는 Pod IAM 역할로 접근
   sqs:

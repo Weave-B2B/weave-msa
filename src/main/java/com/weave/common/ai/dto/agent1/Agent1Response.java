@@ -14,7 +14,9 @@ public record Agent1Response(
         String status,
         List<ItemDto> items,
         List<QuestionDto> questions,
-        MetaDto meta
+        MetaDto meta,
+        // 원문 요약 1~3문장 (#111). 맥락 미지원 AI 서버는 null
+        String summary
 ) {
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record SpanDto(
@@ -32,7 +34,10 @@ public record Agent1Response(
             List<SpanDto> spans,
             @JsonProperty("conditional_followup") String conditionalFollowup,
             Boolean inferred,
-            @JsonProperty("change_kind") String changeKind
+            @JsonProperty("change_kind") String changeKind,
+            // 회신 분석만: new·update·retract, 대상은 Agent1Request.existing_items의 item_id (그 외 null)
+            String action,
+            @JsonProperty("target_item_id") String targetItemId
     ) {}
 
     @JsonIgnoreProperties(ignoreUnknown = true)

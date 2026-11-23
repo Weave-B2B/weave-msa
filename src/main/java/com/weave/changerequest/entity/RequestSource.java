@@ -60,6 +60,18 @@ public class RequestSource {
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
 
+    // 자동 수집 원문의 외부 메시지 ID(Gmail message id). 중복 수집 방지용, 수동 등록 원문은 null
+    @Column(name = "external_message_id", length = 255, unique = true)
+    private String externalMessageId;
+
+    // 자동 수집 원문의 외부 스레드 ID(Gmail thread id). 회신을 기존 변경 요청에 붙일 때 사용
+    @Column(name = "external_thread_id", length = 255)
+    private String externalThreadId;
+
+    // Agent 1이 만든 원문 요약. 원문(request_original_text)은 바꾸지 않고 요약만 갱신한다
+    @Column(name = "summary", columnDefinition = "text")
+    private String summary;
+
     //원문을 가공하지 않고 저장할 객체를 생성한다.
     //sourceContentHash는 originalText의 UTF-8 바이트를 기준으로 계산한 SHA-256 해시를 전달.
 
@@ -86,5 +98,27 @@ public class RequestSource {
         source.createdBy = createdBy;
 
         return source;
+    }
+
+    /**
+     * 자동 수집한 원문에 외부 메시지·스레드 ID를 한 번만 기록한다.
+     * 이미 기록된 원문을 다른 메시지로 바꾸지 않는다 (원문 보존 원칙).
+     */
+    public void linkExternalMessage(String messageId, String threadId) {
+        if (messageId == null || messageId.isBlank()) {
+            throw new IllegalArgumentException("외부 메시지 ID가 비어 있습니다.");
+        }
+        if (this.externalMessageId != null) {
+            throw new IllegalStateException("이미 외부 메시지가 연결된 원문입니다.");
+        }
+        this.externalMessageId = messageId;
+        this.externalThreadId = threadId;
+    }
+
+    /** Agent 1 요약 갱신 (재분석하면 최신 요약으로 바뀐다). 빈 값은 저장하지 않는다 */
+    public void updateSummary(String summary) {
+        if (summary != null && !summary.isBlank()) {
+            this.summary = summary.strip();
+        }
     }
 }

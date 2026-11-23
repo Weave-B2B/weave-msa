@@ -5,6 +5,7 @@ import com.weave.changerequest.dto.ChangeRequestSourceContext;
 import com.weave.changerequest.dto.DraftReviewContext;
 import com.weave.changerequest.dto.ReviewDetailResponse;
 import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.changerequest.facade.ExternalMailIntakeFacade;
 import com.weave.common.ai.client.Agent1Client;
 import com.weave.common.ai.dto.AiJobView;
 import com.weave.common.ai.dto.DecompositionInput;
@@ -44,6 +45,7 @@ public class Agent1DecompositionService {
     private final CommonFacade commonFacade;
     private final AiAnalysisFacade aiAnalysisFacade;
     private final ObjectMapper objectMapper;
+    private final ExternalMailIntakeFacade mailIntakeFacade;
 
     /** 비동기 항목 분해 요청. 같은 검토 버전에 진행 중인 분해가 있으면 409 */
     @Transactional
@@ -107,7 +109,7 @@ public class Agent1DecompositionService {
         if (!cr.hasSource()) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "분석할 변경 요청 원문(RequestSource)이 없습니다.");
         }
-        return Agent1Request.of(
+        Agent1Request request = Agent1Request.of(
                 changeRequestId.toString(),
                 projectId.toString(),
                 cr.changeRequestTitle(),
@@ -116,6 +118,14 @@ public class Agent1DecompositionService {
                 cr.receivedAt().toString(),
                 List.of()
         );
+        // 자동 수집 회신(#111): 이전 메일과 현재 항목을 맥락으로 붙여 Agent 1이 수정·철회·추가를 구분하게 한다
+        return mailIntakeFacade.getThreadContext(changeRequestId, reviewVersionId)
+                .map(thread -> request.withThread(
+                        thread.messages().stream().map(m -> new Agent1Request.ThreadMessageDto(
+                                m.messageId(), m.receivedAt().toString(), "고객", m.text())).toList(),
+                        thread.items().stream().map(i -> new Agent1Request.ExistingItemDto(
+                                i.requestItemId().toString(), i.itemType(), i.content())).toList()))
+                .orElse(request);
     }
 
     private LatestAnalysisView latest(UUID reviewVersionId) {

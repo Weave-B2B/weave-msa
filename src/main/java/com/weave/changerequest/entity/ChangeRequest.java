@@ -137,4 +137,12 @@ public class ChangeRequest {
     public void markNeedsReanalysis() {
         needsReanalysis = true;
     }
+
+    /** 진행 상태 변경 (자동 수집 CR의 종결·재개 등). 값 검증은 호출하는 쪽에서 한다 */
+    public void changeProgressStatus(String progressStatus) {
+        if (progressStatus == null || progressStatus.isBlank() || progressStatus.length() > 30) {
+            throw new IllegalArgumentException("진행 상태가 올바르지 않습니다.");
+        }
+        this.progressStatus = progressStatus;
+    }
 }
