@@ -26,6 +26,11 @@ repositories {
 dependencies {
     // 공통 모듈 (global.storage, 인증·조직 코드에 의존하는 현재 사용자 구현은 아직 루트에 있다)
     implementation project(':shared-lib')
+    // 전환 기간의 조립 앱: 기존 동기 트랜잭션과 프로젝트·메일의 역방향 호출을 유지한다.
+    // 청구 Docker 빌드처럼 일부 모듈만 복사한 환경에서는 변경 처리가 등록되지 않는다.
+    if (findProject(':change-service') != null) {
+        implementation project(':change-service')
+    }
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
     runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
     implementation 'org.springframework.boot:spring-boot-starter-web'
@@ -52,6 +57,7 @@ dependencies {
     annotationProcessor 'org.projectlombok:lombok'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testImplementation 'com.tngtech.archunit:archunit-junit5:1.5.1'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
@@ -60,7 +66,7 @@ tasks.named('test') {
 }
 
 // ── 모듈 공통 설정 ────────────────────────────────────────────────────────────
-// 루트는 아직 모듈로 나누지 않은 코드(인증·조직, 프로젝트·문서, 변경 처리)를 담은 앱이기도 하다.
+// 루트는 인증·조직·프로젝트·메일과 변경 처리의 로컬 연결 계층을 조립하는 앱이기도 하다.
 // 아래는 shared-lib와 서비스 모듈(*-service)에만 적용하고, 위의 루트 앱 설정과 섞지 않는다.
 ext {
     archunitVersion = '1.5.1'   // 구조 규칙 테스트 (테스트 전용, 이미지에는 들어가지 않음)
@@ -129,9 +135,12 @@ subprojects {
 
 // Offline AI test-fixture authoring; production calculators remain the only formula implementation.
 tasks.register('calculationFixtureClasspath') {
-    dependsOn testClasses
+    dependsOn ':change-service:testClasses'
     doLast {
         def output = layout.buildDirectory.file('calculation-fixture-classpath.txt').get().asFile
-        output.text = sourceSets.test.runtimeClasspath.asPath
+        output.text = project(':change-service').sourceSets.test.runtimeClasspath.asPath
     }
 }
+
+// 루트 통합 테스트도 변경 처리 소유 fixture를 재사용한다. 복사본은 만들지 않는다.
+sourceSets.test.resources.srcDir('change-service/src/test/resources')

@@ -11,7 +11,8 @@ weave-msa/
 ├─ build.gradle         루트 앱 설정 + 모듈 공통 설정(subprojects) + 모듈 의존 규칙
 ├─ shared-lib/          공통 모듈 (라이브러리)
 ├─ billing-service/     청구 서비스 (실행 앱, Dockerfile, billing 스키마)
-├─ src/                 루트 앱 = 아직 모듈로 나누지 않은 코드 (인증·조직, 프로젝트·문서, 변경 처리)
+├─ change-service/      변경 처리 코드 모듈 (루트 앱이 동기 연결·실행·DB 설정을 조립)
+├─ src/                 루트 앱 (인증·조직, 프로젝트·문서, 메일, 로컬 연결 계층·통합 테스트)
 ├─ Dockerfile           루트 앱 이미지
 └─ docs/monolith-sync.md  모듈별로 모놀리스 변경을 어디까지 반영했는지 기록
 ```
@@ -20,11 +21,18 @@ weave-msa/
 | --- | --- | --- | --- |
 | `shared-lib` | 공통 | `global` (`global.storage`, `JwtCurrentMemberProvider`, `LocalCurrentMemberProvider` 제외) | 분리됨 |
 | `billing-service` | 청구 | `billing` | 분리됨. 다른 서비스 연결 전 (`NotConnectedBillingExternalGateway`) |
-| (루트 `src/`) | 변경 처리 | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common.ai` | 분리 전 |
+| `change-service` | 변경 처리 | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common.ai` + 소유 계약 `change.integration` | 코드·단위 테스트 분리됨. 실행·DB·동기 연결은 루트 앱에서 유지 |
 | (루트 `src/`) | 프로젝트·문서 | `project`, `global.storage` | 분리 전 |
 | (루트 `src/`) | 인증·조직 | `common` (`common.ai` 제외) | 분리 전 |
 
 Java 패키지 이름(`com.weave.billing` 등)은 모놀리스와 같다. 파일 위치만 모듈 아래로 옮겼다.
+
+`change-service`는 현재 라이브러리 JAR다. `./gradlew :change-service:build`는 루트 소스 없이도
+통과하지만, 실행은 기존 루트 `:bootRun`으로 한다. 루트가 `change-service`를 포함하고
+`src/main/java/com/weave/integration/change`의 어댑터로 기존 Facade를 연결한다.
+이 단계에서는 합의 확정→기준선→재분석 표시와 감사 저장의 기존 트랜잭션을 유지한다.
+독립 Boot 앱·전용 DB·HTTP/이벤트 연동은 후속 전환 범위다.
+작업 내용과 검증은 [#3 작업 기록](docs/issue-3-change-service.md)에 있다.
 
 ## 모듈 의존 규칙
 
@@ -32,10 +40,10 @@ Java 패키지 이름(`com.weave.billing` 등)은 모놀리스와 같다. 파일
 | --- | --- |
 | 서비스 모듈(`*-service`)은 `shared-lib`만 의존한다. 다른 서비스 모듈이나 루트(아직 안 나눈 코드)를 의존하지 않는다 | 루트 `build.gradle`이 빌드를 실패시킨다. 다른 서비스 클래스는 import 자체가 컴파일 오류 |
 | `shared-lib`는 어떤 모듈도 의존하지 않는다 | 위와 같음 |
-| 서비스끼리는 HTTP API·이벤트로만 주고받는다. 업무 DTO·enum은 공유하지 않고, 받는 쪽이 필요한 필드만 담은 자기 DTO를 만든다 (enum은 문자열로) | 위 규칙의 결과 + 리뷰 |
+| 독립 배포 서비스는 HTTP API·이벤트로 연결한다. 변경 처리 코드 모듈은 소유 Gateway·DTO를 사용하고, 전환 기간 루트에서 동기 구현을 제공한다 | Gradle 경계 + `ChangeServiceArchitectureTest`, 루트 연결 계층 리뷰 |
 | `shared-lib`에는 `com.weave.global` 패키지만, 엔티티·레포지토리 금지 | `SharedLibArchitectureTest` (ArchUnit) |
 | 서비스 안: controller는 repository를 직접 쓰지 않음, 다른 서비스를 부르는 HTTP 클라이언트는 `integration` 패키지에서만 | `BillingArchitectureTest` (ArchUnit) |
-| 서비스마다 DB 스키마가 따로다 (`billing` 등). 다른 서비스 스키마의 테이블을 읽지 않는다 | 서비스별 Flyway·`default_schema` 설정, 리뷰 |
+| 독립 실행하는 청구는 billing 스키마를 사용한다. 변경 처리는 아직 루트 public 스키마·Flyway를 유지한다 | 서비스별 전환 상태와 설정, 리뷰 |
 
 ## 명령 (레포 루트에서)
 
@@ -43,11 +51,18 @@ Java 패키지 이름(`com.weave.billing` 등)은 모놀리스와 같다. 파일
 | --- | --- |
 | 전체 빌드 + 테스트 | `./gradlew build` (루트 앱 테스트는 PostgreSQL 필요) |
 | 청구만 빌드 + 테스트 | `./gradlew :billing-service:build` (DB 필요 없음) |
+| 변경 처리만 빌드 + 테스트 | `./gradlew :change-service:build` (DB 필요 없음) |
 | 공통 모듈만 | `./gradlew :shared-lib:build` |
 | 루트 앱 테스트만 | `./gradlew :test` (앞의 `:` 필요. 없으면 모든 모듈에서 실행) |
 | 청구만 실행 | `./gradlew :billing-service:bootRun` (local 프로필, 포트 8082) |
 | 청구 이미지 | `docker build -f billing-service/Dockerfile -t weave-billing:local .` (반드시 레포 루트에서) |
 | 루트 앱 이미지 | `docker build -t weave-msa-root:local .` |
+
+변경 처리의 DB·전체 앱 통합 테스트는 루트 `src/test`에 남아 있다.
+`WEAVE_DB_TEST=true`와 테스트 전용 DB 설정으로 활성화한다. 계산·범위 fixture는
+`change-service/src/test/resources`가 원본이며 루트 테스트도 이 경로를 재사용한다.
+이동 스크립트는 `python3 scripts/move-change-module.py`로 계획을 보고 `--apply`로 실행한다.
+현재 이동 완료 상태에서 다시 조회하면 0개다.
 
 ### 청구 서비스 로컬 실행
 
@@ -100,7 +115,10 @@ git fetch monolith
 
 ---
 
-## 루트 앱: 파트별 모듈 (아직 서비스 모듈로 나누지 않은 코드)
+## 업무 패키지 참고
+
+아래는 기존 파트 구분이다. B~E 및 run·common.ai 코드는 `change-service`에 있고,
+F는 `billing-service`, A와 common.ai를 제외한 G는 루트에 남아 있다.
 
 | 파트 | 패키지 | 업무 | 엔티티 수 | 엔티티 |
 |---|---|---|---|---|
@@ -112,7 +130,7 @@ git fetch monolith
 | F | `billing` (**`billing-service` 모듈로 분리됨**) | 실행·검수·청구 | 10 | `execution`, `actual_effort`, `acceptance_record`, `acceptance_evidence`, `billing_condition`, `billing_candidate`, `invoice_draft`, `invoice_item`, `billing_record`, `billing_evidence` |
 | G | `common` | 공통 (인증·회사/구성원·감사·AI 분석 상태) | 5 | `app_user`, `company`, `company_member`, `project_member`, `ai_analysis` |
 
-`common.ai` — G 안의 AI 분석 하위 패키지(G-12·G-13·G-17). 구조는 다른 모듈과 동일.
+`common.ai` — Java 패키지는 유지하며 실제 파일은 `change-service`에 있다.
 
 `global` — 공통 예외(ErrorCode / ErrorResponse / GlobalExceptionHandler), 설정. **대부분 `shared-lib` 모듈로 옮겼다.** 루트에는 `global.storage`와 인증·조직 코드에 의존하는 `JwtCurrentMemberProvider`·`LocalCurrentMemberProvider`만 남아 있다.
 
@@ -131,6 +149,7 @@ com.weave.<module>
 ## 모듈 경계 규칙
 
 1. 다른 파트의 `entity / repository / service / controller`는 import 금지. **`facade`와 `dto`만** 사용.
+   서비스 소유 Gateway 계약(`change.integration` 및 각 파트의 `integration`)은 외부 호출을 위한 공개 계약이다.
 2. 같은 파트 안의 FK는 `@ManyToOne(LAZY)`, **다른 파트의 FK는 `UUID xxxId` 필드**로만 보관.
 3. `created_by` 등 작성자 컬럼은 ERD 메모대로 관계선 없이 UUID만 보관.
 4. 위 1번은 루트의 `ModuleBoundaryTest`가 검사함 (DB 없이 `./gradlew :test --tests com.weave.ModuleBoundaryTest`). 모듈로 나눈 서비스 사이의 경계는 Gradle이 막는다 (위 "모듈 의존 규칙").
@@ -170,7 +189,7 @@ docker compose up -d      # PostgreSQL 16 + pgvector
 
 ## 메모
 
-- `ai_analysis`: 공통 관리 담당 미정 → `common.ai` 하위 패키지(G). B·C·D는 `AiAnalysisFacade`로만 분석 요청·결과 조회, 결과를 업무 데이터에 반영하는 건 각 파트 담당. 추후 별도 `aianalysis` 모듈로 분리 가능.
+- `ai_analysis`: `change-service`의 `common.ai` 소유. 각 업무 파트는 `AiAnalysisFacade`로 요청·결과를 조회한다.
 - `agreement_item`: E(`agreement`) 소유로 가정.
 - 상태 컬럼(`*_status` 등)은 값 목록 확정 전이라 `String`. 확정되면 enum으로 교체.
 - ERDCloud가 정보 우선. ERD 변경 시 엔티티도 같이 수정.

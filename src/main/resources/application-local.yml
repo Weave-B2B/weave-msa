@@ -29,6 +29,8 @@ weave:
 
 # 메일: MAIL_HOST가 없으면 인증번호·재설정 링크를 메일 대신 로그(WARN)에 출력한다. 실제로 보내려면 application-secret.yml에 MAIL_* 설정
 app:
+  calc:
+    require-confirmed-policy: ${CALC_REQUIRE_CONFIRMED_POLICY:false}
   mail:
     log-when-unconfigured: true
   # LocalStack SQS (weave-infra docker compose). SQS_ENABLED=true로 켜면 AI 서버와 큐로 주고받는다 (AI 워커 필요)

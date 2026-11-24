@@ -99,7 +99,10 @@ import static org.mockito.Mockito.verify;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
-@Import({
+@Import({com.weave.integration.change.FacadeChangeIdentityGateway.class,
+        com.weave.integration.change.FacadeChangeProjectGateway.class, com.weave.integration.change.FacadeEstimateAuthorizationGateway.class,
+        com.weave.integration.change.FacadeRunAuthorizationGateway.class,
+        com.weave.integration.change.FacadeEstimateProjectGateway.class,
         RunStateService.class, RunCoordinationService.class,
         EstimateService.class, EstimateFacade.class, com.weave.estimate.service.EstimateCalculationService.class,
         AgreementService.class, AgreementFacade.class,

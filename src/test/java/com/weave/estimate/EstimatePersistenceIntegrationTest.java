@@ -55,7 +55,9 @@ import static org.mockito.BDDMockito.given;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
-@Import({EstimateService.class, EstimateFacade.class,
+@Import({com.weave.integration.change.FacadeEstimateAuthorizationGateway.class,
+        com.weave.integration.change.FacadeEstimateProjectGateway.class,
+        com.weave.integration.change.FacadeRunAuthorizationGateway.class, EstimateService.class, EstimateFacade.class,
         com.weave.run.service.RunStateService.class, com.weave.run.service.RunCoordinationService.class,
         com.weave.run.service.EstimateChangedListener.class,
         EstimatePersistenceIntegrationTest.Config.class})

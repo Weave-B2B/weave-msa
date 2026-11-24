@@ -44,7 +44,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
-@Import({RunStateService.class, RunStateServicePersistenceTest.Config.class})
+@Import({com.weave.integration.change.FacadeRunAuthorizationGateway.class, RunStateService.class, RunStateServicePersistenceTest.Config.class})
 class RunStateServicePersistenceTest {
 
     @TestConfiguration
