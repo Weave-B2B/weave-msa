@@ -9,12 +9,14 @@
 | --- | --- | --- | --- | --- |
 | `billing-service` | `src/{main,test}/java/com/weave/billing` | `2b19794` | 2026-11-23 | 모듈 분리됨, 다른 서비스 연결 전. `042d968..2b19794`(#113) 확인, 해당 변경 없음 |
 | `shared-lib` | `src/{main,test}/java/com/weave/global` (`global/storage`, `JwtCurrentMemberProvider`, `LocalCurrentMemberProvider` 제외) | `2b19794` | 2026-11-23 | 모듈 분리됨. `042d968..2b19794`(#113) 확인, 해당 변경 없음 |
+| `identity-service` | `src/{main,test}/java/com/weave/common` (`common/ai` 제외), `global/auth`의 현재 사용자 구현 | `97d74fb` | 2026-11-25 | 모듈 분리됨. `042d968..97d74fb` 확인, 해당 패키지 변경 없음 |
 | (루트) 변경 처리 | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common/ai` | `042d968` | 2026-11-23 | 작업 전 (루트 `src/`에 그대로) |
 | (루트) 프로젝트·문서 | `project`, `global/storage` | `042d968` | 2026-11-23 | 작업 전 (루트 `src/`에 그대로) |
-| (루트) 인증·조직 | `common` (`common/ai` 제외), `global/auth`의 `JwtCurrentMemberProvider`·`LocalCurrentMemberProvider` | `042d968` | 2026-11-23 | 작업 전 (루트 `src/`에 그대로) |
 
 `042d968` = `042d968b54e772ab5e2ba672004342c4cca1317b` (복사 시점의 모놀리스 `dev`)
 `2b19794` = 모놀리스 `dev`에 #113(`feat/#59-workbook-rate-card-and-run-sync`)이 머지된 커밋. 바뀐 곳은 `project`, `run`, `estimate`, 마이그레이션 `V7`(`run_input` 변경, 단가표 가져오기 이력 테이블), 로컬 설정으로, 모두 루트(아직 안 나눈 코드)에 해당한다. 루트 서비스들은 그 서비스를 모듈로 뗄 때 `042d968`부터 한 번에 맞춘다.
+
+`97d74fb` = 모놀리스 `dev`에 #93(`feat/#92-project-unbilled-summary`)이 머지된 커밋. 이 범위에서 바뀐 곳은 `common/ai`와 마이그레이션 `V7~V9`이며 인증·조직 대상이 아니다.
 
 **곧 들어올 변경:** 모놀리스 `feat/#92-project-unbilled-summary`(아직 `dev` 머지 전)가 `BillingFacade`·`BillingFacadeTest`(`billing-service`에서 고친 파일)를 바꾸고, 프로젝트 목록(`ProjectListService`)이 `BillingFacade`를 부르게 한다. 머지되면 ① `billing-service`로 가져올 때 import 줄이 충돌하고 새 메서드가 쓰는 `agreementFacade`를 `externalGateway`로 바꿔야 하며, ② 프로젝트·문서 → 청구 호출은 MSA에서 계약(청구 API를 화면에서 조합 등)으로 바꿔야 한다.
 
