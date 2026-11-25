@@ -24,8 +24,10 @@ repositories {
 }
 
 dependencies {
-    // 공통 모듈 (global.storage, 인증·조직 코드에 의존하는 현재 사용자 구현은 아직 루트에 있다)
+    // 공통 모듈
     implementation project(':shared-lib')
+    // 임시: 루트 코드(변경 처리·프로젝트·문서)가 CommonFacade 등 인증·조직 코드를 계속 쓰므로 모듈을 의존한다. 루트가 비면 제거한다
+    implementation project(':identity-service')
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
     runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
     implementation 'org.springframework.boot:spring-boot-starter-web'
