@@ -131,6 +131,18 @@ public class SharedSecurityAutoConfiguration {
         return new JwtMemberProvider(lookup);
     }
 
+    /**
+     * local 개발용 헤더(X-Dev-*) 구현. 앱이 컴포넌트 스캔으로 이미 등록했으면(메인 클래스가 com.weave) 그것을 쓰고,
+     * 스캔에 걸리지 않는 앱(메인 클래스 패키지가 다르거나 필요한 것만 고른 테스트 앱)에는 여기서 등록한다.
+     * localMemberProvider가 이 빈을 필수로 받으므로, local이면 항상 있게 한다.
+     */
+    @Bean
+    @Profile("local")
+    @ConditionalOnMissingBean
+    DevHeaderCurrentMemberProvider devHeaderCurrentMemberProvider() {
+        return new DevHeaderCurrentMemberProvider();
+    }
+
     @Bean
     @ConditionalOnBean(MemberLookup.class)
     @Profile("local")

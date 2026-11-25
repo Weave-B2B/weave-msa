@@ -30,8 +30,9 @@ class SharedSecurityAutoConfigurationTest {
                     SecurityAutoConfiguration.class,
                     OAuth2ResourceServerAutoConfiguration.class,
                     SharedSecurityAutoConfiguration.class))
-            .withPropertyValues("app.security.jwt.secret-base64=" +
-                    Base64.getEncoder().encodeToString(new byte[32]));
+            // CI는 SPRING_PROFILES_ACTIVE=local로 돈다. 프로필을 직접 정해 환경에 따라 결과가 바뀌지 않게 한다
+            .withPropertyValues("spring.profiles.active=default",
+                    "app.security.jwt.secret-base64=" + Base64.getEncoder().encodeToString(new byte[32]));
 
     @Test
     @DisplayName("MemberLookup이 없으면 현재 사용자 구현을 만들지 않고 공통 보안 체인·CORS를 쓴다")
@@ -79,6 +80,19 @@ class SharedSecurityAutoConfigurationTest {
                     assertThat(context.getBean("corsConfigurationSource", CorsConfigurationSource.class)
                             .getCorsConfiguration(new org.springframework.mock.web.MockHttpServletRequest()))
                             .isNull();
+                });
+    }
+
+    @Test
+    @DisplayName("local에서 앱에 개발용 헤더 구현이 없으면 자동설정이 등록해 시작에 실패하지 않는다")
+    void localRegistersDevHeaderProviderWhenAppHasNone() {
+        runner.withPropertyValues("spring.profiles.active=local")
+                .withUserConfiguration(LookupConfiguration.class)
+                .run(context -> {
+                    assertThat(context).hasNotFailed();
+                    assertThat(context).hasSingleBean(DevHeaderCurrentMemberProvider.class);
+                    assertThat(context.getBeanProvider(CurrentMemberProvider.class).getIfAvailable())
+                            .isSameAs(context.getBean("localMemberProvider"));
                 });
     }
 
