@@ -1,0 +1,15 @@
+server:
+  # 로컬 identity-service 포트. 루트 앱의 기본 포트 8080과 분리한다.
+  port: ${SERVER_PORT:8084}
+
+spring:
+  jpa:
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
+
+app:
+  mail:
+    # MAIL_HOST가 없으면 인증번호·재설정 링크를 로그(WARN)에 출력한다.
+    log-when-unconfigured: true
