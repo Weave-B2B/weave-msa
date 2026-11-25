@@ -8,8 +8,7 @@ import com.weave.common.exception.CommonErrorCode;
 import com.weave.common.repository.CompanyMemberRepository;
 import com.weave.common.repository.ProjectMemberRepository;
 import com.weave.global.exception.BusinessException;
-import com.weave.project.dto.ProjectMembershipContext;
-import com.weave.project.facade.ProjectFacade;
+import com.weave.common.integration.ProjectMembershipGateway;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -23,16 +22,16 @@ import org.springframework.util.StringUtils;
 /** G-08~G-10: 프로젝트 구성원 조회·추가·제거. 제거는 ERD의 removed_at을 사용하는 soft delete다. */
 @Service
 public class ProjectMembershipService {
-    private final ProjectFacade projectFacade;
+    private final ProjectMembershipGateway projectMembershipGateway;
     private final CompanyMemberRepository companyMemberRepository;
     private final ProjectMemberRepository projectMemberRepository;
     private final AuditEventService auditEventService;
 
-    public ProjectMembershipService(ProjectFacade projectFacade,
+    public ProjectMembershipService(ProjectMembershipGateway projectMembershipGateway,
                                     CompanyMemberRepository companyMemberRepository,
                                     ProjectMemberRepository projectMemberRepository,
                                     AuditEventService auditEventService) {
-        this.projectFacade = projectFacade;
+        this.projectMembershipGateway = projectMembershipGateway;
         this.companyMemberRepository = companyMemberRepository;
         this.projectMemberRepository = projectMemberRepository;
         this.auditEventService = auditEventService;
@@ -40,8 +39,8 @@ public class ProjectMembershipService {
 
     @Transactional(readOnly = true)
     public List<ProjectMemberResponse> list(UUID projectId, UUID currentUserId, String roleFilter) {
-        ProjectMembershipContext project = requireProject(projectId);
-        CompanyMember caller = requireActiveCompanyMembership(project.companyId(), currentUserId);
+        UUID projectCompanyId = requireProject(projectId);
+        CompanyMember caller = requireActiveCompanyMembership(projectCompanyId, currentUserId);
         authorizeProjectRead(projectId, caller);
 
         List<ProjectMember> members = StringUtils.hasText(roleFilter)
@@ -58,13 +57,13 @@ public class ProjectMembershipService {
 
     @Transactional
     public ProjectMemberResponse add(UUID projectId, UUID currentUserId, ProjectMemberCreateRequest request) {
-        ProjectMembershipContext project = requireProject(projectId);
-        CompanyMember caller = requireActiveCompanyMembership(project.companyId(), currentUserId);
+        UUID projectCompanyId = requireProject(projectId);
+        CompanyMember caller = requireActiveCompanyMembership(projectCompanyId, currentUserId);
         authorizeProjectManagement(projectId, caller);
 
         CompanyMember target = companyMemberRepository.findByCompanyMemberId(request.companyMemberId())
                 .orElseThrow(() -> new BusinessException(CommonErrorCode.MEMBER_NOT_FOUND));
-        if (!target.getCompany().getCompanyId().equals(project.companyId())) {
+        if (!target.getCompany().getCompanyId().equals(projectCompanyId)) {
             throw new BusinessException(CommonErrorCode.PROJECT_MEMBER_COMPANY_MISMATCH);
         }
         if (!"ACTIVE".equalsIgnoreCase(target.getMemberStatus())) {
@@ -87,7 +86,7 @@ public class ProjectMembershipService {
             member.reactivate(role);
         }
         ProjectMember saved = projectMemberRepository.save(member);
-        auditEventService.record(currentUserId, caller.getCompanyMemberId(), project.companyId(), projectId,
+        auditEventService.record(currentUserId, caller.getCompanyMemberId(), projectCompanyId, projectId,
                 "PROJECT_MEMBER_ADDED", "PROJECT_MEMBER", saved.getProjectMemberId(),
                 Map.of("companyMemberId", target.getCompanyMemberId().toString(), "projectRole", role));
         return toResponse(saved);
@@ -95,8 +94,8 @@ public class ProjectMembershipService {
 
     @Transactional
     public void remove(UUID projectId, UUID projectMemberId, UUID currentUserId) {
-        ProjectMembershipContext project = requireProject(projectId);
-        CompanyMember caller = requireActiveCompanyMembership(project.companyId(), currentUserId);
+        UUID projectCompanyId = requireProject(projectId);
+        CompanyMember caller = requireActiveCompanyMembership(projectCompanyId, currentUserId);
         authorizeProjectManagement(projectId, caller);
 
         ProjectMember member = projectMemberRepository.findByProjectMemberIdAndProjectId(projectMemberId, projectId)
@@ -107,13 +106,13 @@ public class ProjectMembershipService {
         UUID companyMemberId = member.getCompanyMember().getCompanyMemberId();
         member.remove(caller.getCompanyMemberId());
         projectMemberRepository.save(member);
-        auditEventService.record(currentUserId, caller.getCompanyMemberId(), project.companyId(), projectId,
+        auditEventService.record(currentUserId, caller.getCompanyMemberId(), projectCompanyId, projectId,
                 "PROJECT_MEMBER_REMOVED", "PROJECT_MEMBER", member.getProjectMemberId(),
                 Map.of("companyMemberId", companyMemberId.toString(), "projectRole", member.getProjectRole()));
     }
 
-    private ProjectMembershipContext requireProject(UUID projectId) {
-        return projectFacade.findMembershipContext(projectId)
+    private UUID requireProject(UUID projectId) {
+        return projectMembershipGateway.findCompanyId(projectId)
                 .orElseThrow(() -> new BusinessException(CommonErrorCode.PROJECT_NOT_FOUND));
     }
 

@@ -18,7 +18,7 @@ import com.weave.common.entity.ProjectMember;
 import com.weave.common.repository.CompanyMemberRepository;
 import com.weave.common.repository.ProjectMemberRepository;
 import com.weave.common.service.AuditEventService;
-import com.weave.project.facade.ProjectFacade;
+import com.weave.common.integration.ProjectMembershipGateway;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -37,7 +37,7 @@ class CommonFacadeTest {
         companyMembers = mock(CompanyMemberRepository.class);
         projectMembers = mock(ProjectMemberRepository.class);
         auditEvents = mock(AuditEventService.class);
-        facade = new CommonFacade(companyMembers, projectMembers, auditEvents, mock(ProjectFacade.class));
+        facade = new CommonFacade(companyMembers, projectMembers, auditEvents, mock(ProjectMembershipGateway.class));
     }
 
     @Test

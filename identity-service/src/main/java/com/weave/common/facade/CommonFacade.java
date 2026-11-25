@@ -12,7 +12,7 @@ import com.weave.common.repository.ProjectMemberRepository;
 import com.weave.common.service.AuditEventService;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
-import com.weave.project.facade.ProjectFacade;
+import com.weave.common.integration.ProjectMembershipGateway;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -35,7 +35,7 @@ public class CommonFacade {
     private final CompanyMemberRepository companyMemberRepository;
     private final ProjectMemberRepository projectMemberRepository;
     private final AuditEventService auditEventService;
-    private final ProjectFacade projectFacade;
+    private final ProjectMembershipGateway projectMembershipGateway;
 
     /** An active company member must have a current, non-removed project assignment. */
     @Transactional(readOnly = true)
@@ -79,8 +79,8 @@ public class CommonFacade {
                                  ProjectRole projectRole, UUID addedBy) {
         require(companyId, "companyId"); require(projectId, "projectId"); require(companyMemberId, "companyMemberId"); require(addedBy, "addedBy");
         if (projectRole == null) throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "projectRole은 필수입니다.");
-        UUID projectCompanyId = projectFacade.findMembershipContext(projectId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "프로젝트를 찾을 수 없습니다.")).companyId();
+        UUID projectCompanyId = projectMembershipGateway.findCompanyId(projectId)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "프로젝트를 찾을 수 없습니다."));
         if (!companyId.equals(projectCompanyId)) throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "프로젝트 회사가 일치하지 않습니다.");
         CompanyMember target = companyMemberRepository.findByCompanyMemberIdAndCompany_CompanyId(companyMemberId, companyId)
                 .filter(member -> isActive(member.getMemberStatus()))

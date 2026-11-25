@@ -6,14 +6,16 @@ FROM eclipse-temurin:${JAVA_VERSION}-jdk AS build
 WORKDIR /workspace
 
 # 의존성 레이어 캐시: 빌드 설정이 바뀌지 않으면 재다운로드하지 않음
-# 루트 앱(아직 모듈로 나누지 않은 코드)은 shared-lib를 의존한다.
-# settings.gradle은 폴더가 있는 모듈만 등록하므로, 의존성 캐시 단계에서도 shared-lib 폴더(build.gradle)가 있어야 한다
+# 루트 앱(아직 모듈로 나누지 않은 코드)은 shared-lib와 identity-service(임시)를 의존한다.
+# settings.gradle은 폴더가 있는 모듈만 등록하므로, 의존성 캐시 단계에서도 두 모듈 폴더(build.gradle)가 있어야 한다
 COPY gradlew settings.gradle build.gradle ./
 COPY gradle gradle
 COPY shared-lib/build.gradle shared-lib/
+COPY identity-service/build.gradle identity-service/
 RUN chmod +x gradlew && ./gradlew dependencies --no-daemon > /dev/null
 
 COPY shared-lib/src shared-lib/src
+COPY identity-service/src identity-service/src
 COPY src src
 RUN ./gradlew bootJar -x test --no-daemon \
     && java -Djarmode=tools -jar build/libs/*.jar extract --layers --application-filename app.jar --destination extracted
