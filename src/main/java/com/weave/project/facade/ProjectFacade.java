@@ -14,6 +14,7 @@ import com.weave.project.dto.JobRoleResponse;
 import com.weave.project.dto.ProjectBillingInfo;
 import com.weave.project.dto.ProjectMembershipContext;
 import com.weave.project.dto.RateCardResponse;
+import com.weave.project.dto.ImpactWorkbookReference;
 import com.weave.project.entity.Baseline;
 import com.weave.project.entity.Document;
 import com.weave.project.entity.DocumentChunk;
@@ -73,15 +74,21 @@ public class ProjectFacade {
     private final RateCardVersionRepository rateCardVersionRepository;
     private final RoleRateRepository roleRateRepository;
 
-    /** 승인 직전: 일정·공수 원본의 승인 철회·교체·적용일 변경도 오래된 산정을 무효화한다. */
-    public void assertImpactWorkbookCurrent(UUID projectId, UUID sourceVersionId, String sourceHash) {
+    public Optional<ImpactWorkbookReference> findCurrentImpactWorkbook(UUID projectId) {
         var current = documentVersionRepository.findImpactWorkbooks(projectId,
                 com.weave.project.entity.enums.DocumentType.IMPACT_WORKBOOK,
                 com.weave.project.entity.enums.DocumentApprovalStatus.APPROVED,
                 com.weave.project.entity.enums.ProcessingStatus.STORED, BusinessTime.today(),
                 org.springframework.data.domain.PageRequest.of(0, 1));
-        UUID versionId = current.isEmpty() ? null : current.getFirst().getDocumentVersionId();
-        String hash = current.isEmpty() ? null : current.getFirst().getFileObject().getSha256();
+        return current.isEmpty() ? Optional.empty() : Optional.of(new ImpactWorkbookReference(
+                current.getFirst().getDocumentVersionId(), current.getFirst().getFileObject().getSha256()));
+    }
+
+    /** 승인 직전: 일정·공수 원본의 승인 철회·교체·적용일 변경도 오래된 산정을 무효화한다. */
+    public void assertImpactWorkbookCurrent(UUID projectId, UUID sourceVersionId, String sourceHash) {
+        var current = findCurrentImpactWorkbook(projectId).orElse(null);
+        UUID versionId = current == null ? null : current.documentVersionId();
+        String hash = current == null ? null : current.sha256();
         if (!Objects.equals(versionId, sourceVersionId) || !Objects.equals(hash, sourceHash)) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "일정·공수 자료가 변경되었습니다. 재산정 후 검토해주세요.");
         }

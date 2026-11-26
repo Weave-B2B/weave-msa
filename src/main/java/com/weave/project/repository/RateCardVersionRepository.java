@@ -23,6 +23,8 @@ public interface RateCardVersionRepository extends JpaRepository<RateCardVersion
 
     Page<RateCardVersion> findByProject(Project project, Pageable pageable);
 
+    java.util.List<RateCardVersion> findByProjectOrderByRateCardVersionNoDesc(Project project);
+
     Optional<RateCardVersion> findByRateCardVersionIdAndProject(UUID rateCardVersionId, Project project);
 
     Optional<RateCardVersion> findByProjectAndRateCardVersionNo(Project project, Integer rateCardVersionNo);

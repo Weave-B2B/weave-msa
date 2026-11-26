@@ -54,7 +54,12 @@ public class RateCardService {
     public RateCardCreateResponse create(UUID projectId, CurrentMember member, RateCardCreateRequest request) {
         accessChecker.requireCompanyRole(member, CompanyRole.ADMIN);
         Project project = accessChecker.getProjectForUpdate(projectId, member);
+        RateCardVersion version = createForLockedProject(project, member, request);
+        return new RateCardCreateResponse(version.getRateCardVersionId(), version.getRateCardVersionNo());
+    }
 
+    /** 이미 잠긴 프로젝트에 공식 단가표 버전을 생성한다(직접 등록·엑셀 확인 등록 공용). */
+    RateCardVersion createForLockedProject(Project project, CurrentMember member, RateCardCreateRequest request) {
         List<UUID> jobRoleIds = request.roleRates().stream().map(RateCardCreateRequest.RoleRateRequest::jobRoleId).toList();
         if (new HashSet<>(jobRoleIds).size() != jobRoleIds.size()) {
             throw new BusinessException(ProjectErrorCode.RATE_CARD_ROLE_DUPLICATED);
@@ -81,7 +86,7 @@ public class RateCardService {
         roleRateRepository.saveAll(request.roleRates().stream()
                 .map(r -> RoleRate.create(version, jobRoles.get(r.jobRoleId()), r.internalRate(), r.sellingRate()))
                 .toList());
-        return new RateCardCreateResponse(version.getRateCardVersionId(), version.getRateCardVersionNo());
+        return version;
     }
 
     /** A-30 현재 단가표 (프로젝트 멤버) */

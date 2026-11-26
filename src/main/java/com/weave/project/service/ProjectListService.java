@@ -76,12 +76,11 @@ public class ProjectListService {
         long openProjects = counts.values().stream().filter(c -> c.openCount() > 0).count();
         // TODO(B·C 연결): 확인 필요(AI 검토·승인) — B 요약 메서드에 상태별 건수가 생기면 연결
         // TODO(E 연결): 고객 협의 중(답변 대기)
-        // TODO(F 연결): 미청구 금액·청구 가능 건수 — F 프로젝트 단위 요약 메서드가 생기면 연결
         return new ProjectListSummaryResponse(
                 new ProjectListSummaryResponse.NeedsReview(null, null, null),
                 new ProjectListSummaryResponse.InProgress(openCount, openProjects),
                 new ProjectListSummaryResponse.Negotiating(null, null),
-                List.of());
+                List.of()); // TODO(F 연결): 모놀리스 #92(미청구 합산) 미반영. 청구(billing-service) 연결 방식이 정해진 뒤 반영
     }
 
     /** 고객사 필터 목록 — 조회 범위 안 프로젝트의 고객사 */

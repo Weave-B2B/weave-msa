@@ -34,6 +34,9 @@ public enum ProjectErrorCode implements ErrorCode {
     RATE_CARD_ROLE_DUPLICATED(HttpStatus.BAD_REQUEST, "PROJECT_RATE_CARD_ROLE_DUPLICATED", "같은 직무가 두 번 들어 있습니다.", false),
     RATE_CARD_ROLE_MISSING(HttpStatus.BAD_REQUEST, "PROJECT_RATE_CARD_ROLE_MISSING", "PM, UX, FE, BE, QA 직무 단가가 모두 있어야 합니다.", false),
     RATE_CARD_CURRENCY_MISMATCH(HttpStatus.BAD_REQUEST, "PROJECT_RATE_CARD_CURRENCY_MISMATCH", "단가표 통화가 프로젝트 통화와 다릅니다.", false),
+    RATE_CARD_IMPORT_INVALID(HttpStatus.BAD_REQUEST, "PROJECT_RATE_CARD_IMPORT_INVALID", "엑셀 단가표를 등록할 수 없습니다.", false),
+    RATE_CARD_IMPORT_CONFLICT(HttpStatus.CONFLICT, "PROJECT_RATE_CARD_IMPORT_CONFLICT", "미리보기 이후 현재 단가표 또는 요청 상태가 변경되었습니다. 다시 확인해 주세요.", false),
+    RATE_CARD_IMPORT_SOURCE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "PROJECT_RATE_CARD_IMPORT_SOURCE_UNAVAILABLE", "원본 엑셀 파일을 읽지 못했습니다. 잠시 후 다시 시도해 주세요.", true),
 
     // 문서·버전
     DOCUMENT_NOT_FOUND(HttpStatus.BAD_REQUEST, "PROJECT_DOCUMENT_NOT_FOUND", "문서를 찾을 수 없습니다.", false),
