@@ -28,20 +28,22 @@ class ModuleBoundaryTest {
 
     @Test
     void 다른_파트는_facade와_dto만_참조한다() throws IOException {
-        Path root = Path.of("src/main/java/com/weave");
         List<String> violations = new ArrayList<>();
-        try (Stream<Path> files = Files.walk(root)) {
-            for (Path file : files.filter(p -> p.toString().endsWith(".java")).toList()) {
-                String owner = root.relativize(file).getName(0).toString();
-                if (!MODULES.contains(owner)) continue;
-                Matcher m = IMPORT.matcher(Files.readString(file));
-                while (m.find()) {
-                    String target = m.group(1);
-                    String path = m.group(2);
-                    // common.ai.facade 처럼 하위 패키지 안의 facade/dto도 공개 패키지로 본다
-                    boolean isPublic = Arrays.stream(path.split("\\.")).anyMatch(PUBLIC_PACKAGES::contains);
-                    if (MODULES.contains(target) && !target.equals(owner) && !isPublic) {
-                        violations.add(root.relativize(file) + " -> " + target + "." + path);
+        for (Path root : List.of(Path.of("src/main/java/com/weave"),
+                Path.of("change-service/src/main/java/com/weave"))) {
+            try (Stream<Path> files = Files.walk(root)) {
+                for (Path file : files.filter(p -> p.toString().endsWith(".java")).toList()) {
+                    String owner = root.relativize(file).getName(0).toString();
+                    if (!MODULES.contains(owner)) continue;
+                    Matcher m = IMPORT.matcher(Files.readString(file));
+                    while (m.find()) {
+                        String target = m.group(1);
+                        String path = m.group(2);
+                        // common.ai.facade 처럼 하위 패키지 안의 facade/dto도 공개 패키지로 본다
+                        boolean isPublic = Arrays.stream(path.split("\\.")).anyMatch(PUBLIC_PACKAGES::contains);
+                        if (MODULES.contains(target) && !target.equals(owner) && !isPublic) {
+                            violations.add(root.relativize(file) + " -> " + target + "." + path);
+                        }
                     }
                 }
             }

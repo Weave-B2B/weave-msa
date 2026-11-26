@@ -13,6 +13,7 @@ import com.weave.agreement.facade.AgreementFacade;
 import com.weave.changerequest.dto.CurrentReviewItems;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.facade.CommonFacade;
+import com.weave.integration.change.FacadeRunAuthorizationGateway;
 import com.weave.estimate.facade.EstimateFacade;
 import com.weave.run.config.InternalRunProperties;
 import com.weave.run.dto.RunCoordinationDtos.AcquireExecutionRequest;
@@ -54,7 +55,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
-@Import({RunStateService.class, RunCoordinationService.class, RunCoordinationServicePersistenceTest.Config.class})
+@Import({RunStateService.class, RunCoordinationService.class, FacadeRunAuthorizationGateway.class, RunCoordinationServicePersistenceTest.Config.class})
 class RunCoordinationServicePersistenceTest {
 
     @TestConfiguration

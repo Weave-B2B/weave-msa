@@ -185,3 +185,14 @@ E의 `proposedAmount`와 재승인 금액은 공급가액(VAT 별도)이다. 선
 계산 스냅샷 테이블과 협의안 해시 컬럼은 Flyway `src/main/resources/db/migration/V5__estimate_calculation_snapshot_and_impact_workbook.sql`이 만든다(앱 기동 시 자동 적용). `db/manual/V20261118__d_calculation_snapshot.sql`은 이력 참고용이다. CN의 ERD에는 별도로 반영한다.
 신규 엔티티/컬럼은 로컬 DB 통합 테스트로 검증했다. 운영 DDL·배포·커밋은 수행하지 않았다.
 기존 결과는 자동으로 확정 처리하지 않고 재계산을 요구한다. 백엔드 계산 API와 AI 스냅샷 계약을 함께 배포해야 한다.
+
+## 2026-11-21 엑셀 단가 등록·총괄 검토 연결
+
+- `POST /api/v1/projects/{projectId}/rate-card-imports/preview`, `/confirm`: 업로드한 문서 버전의 원본으로 미리보기와 ADMIN 확인 등록을 수행한다. 단가·출처 이력은 Flyway V7 대상이다. 업로드만으로 가격을 변경하지 않는다.
+- `/internal/v1/runs/{runId}/calculation-context`: 단가 UUID와 현재 승인 엑셀 버전/해시를 별도 리비전으로 저장한다. 일반 `/inputs`는 PM_REVIEW 전용이며 계산 컨텍스트를 받아들이지 않는다. 실행 중·완료 Run의 컨텍스트 갱신은 차단한다.
+- 총괄 시작·재산정은 트랜잭션 밖에서 AI를 호출한다. 컨텍스트 갱신을 먼저 커밋한 뒤 새 리비전을 전달한다. 프로젝트 원본은 `ProjectFacade.findCurrentImpactWorkbook`의 DTO로 조회한다.
+- 사용자 API 접두사: `/api/v1/projects/{projectId}/change-requests/{changeRequestId}/orchestrations`. 기존 `/start`, `/step`, `/status`, `/recalculate`에 `/answers`, `/final-review`, `/resume`을 추가했다.
+- `/answers`: `{expectedStateRevision, operationId, questionId, answer, disposition}`. 답변 후 실행 가능 상태면 자동 재개한다. 실행·재산정·답변·재개는 ANALYZE 권한을 확인한다.
+- `/final-review`: `{expectedStateRevision, operationId, decision}`. 검토 권한과 기대 리비전을 확인한 뒤 현재 AI 서버 검토 번들을 사용한다. 브라우저에서 받은 임의 번들/가격으로 승인하지 않는다.
+- `/resume`: `{expectedStateRevision, operationId}`. 보류 해제 후 총괄을 자동 재개한다.
+- 실제 서비스 프론트는 변경하지 않았다. AI 서버의 로컬 프로토타입을 검증용으로 연결했으며 실제 모델·S3·두 서버를 함께 사용하는 전체 E2E 완료와 모의 응답 UI 검증을 구분한다.

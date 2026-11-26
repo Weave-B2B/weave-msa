@@ -62,7 +62,8 @@ import static org.mockito.Mockito.*;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
-@Import({AgreementService.class, AgreementFacade.class, AgreementPersistenceIntegrationTest.Config.class})
+@Import({com.weave.integration.change.FacadeChangeIdentityGateway.class,
+        com.weave.integration.change.FacadeChangeProjectGateway.class, AgreementService.class, AgreementFacade.class, AgreementPersistenceIntegrationTest.Config.class})
 class AgreementPersistenceIntegrationTest {
 
     @TestConfiguration

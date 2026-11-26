@@ -26,11 +26,11 @@ repositories {
 dependencies {
     // 공통 모듈
     implementation project(':shared-lib')
-    // 임시: 루트 코드(변경 처리·프로젝트·문서)가 CommonFacade 등 인증·조직 코드를 계속 쓰므로 모듈을 의존한다. 루트가 비면 제거한다
-    // 서비스 이미지(예: billing-service/Dockerfile)는 자기 모듈과 shared-lib 폴더만 복사해 identity-service가 등록되지 않는다.
-    // 그 이미지에서는 루트를 빌드하지 않으므로, 모듈이 등록돼 있을 때만 의존한다 (없으면 Gradle 설정 단계에서 실패하기 때문)
-    if (findProject(':identity-service') != null) {
-        implementation project(':identity-service')
+    // 전환 기간의 루트 조립 앱에서만 포함한다. 서비스별 Docker 부분 빌드에서는 없을 수 있다.
+    ['identity-service', 'change-service'].each { name ->
+        if (findProject(":" + name) != null) {
+            implementation project(":" + name)
+        }
     }
     implementation 'org.springframework.boot:spring-boot-starter-actuator'
     runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
@@ -58,6 +58,7 @@ dependencies {
     annotationProcessor 'org.projectlombok:lombok'
 
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testImplementation 'com.tngtech.archunit:archunit-junit5:1.5.1'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
@@ -66,7 +67,7 @@ tasks.named('test') {
 }
 
 // ── 모듈 공통 설정 ────────────────────────────────────────────────────────────
-// 루트는 아직 모듈로 나누지 않은 코드(인증·조직, 프로젝트·문서, 변경 처리)를 담은 앱이기도 하다.
+// 루트는 인증·조직·프로젝트·메일과 변경 처리의 로컬 연결 계층을 조립하는 앱이기도 하다.
 // 아래는 shared-lib와 서비스 모듈(*-service)에만 적용하고, 위의 루트 앱 설정과 섞지 않는다.
 ext {
     archunitVersion = '1.5.1'   // 구조 규칙 테스트 (테스트 전용, 이미지에는 들어가지 않음)
@@ -135,9 +136,12 @@ subprojects {
 
 // Offline AI test-fixture authoring; production calculators remain the only formula implementation.
 tasks.register('calculationFixtureClasspath') {
-    dependsOn testClasses
+    dependsOn ':change-service:testClasses'
     doLast {
         def output = layout.buildDirectory.file('calculation-fixture-classpath.txt').get().asFile
-        output.text = sourceSets.test.runtimeClasspath.asPath
+        output.text = project(':change-service').sourceSets.test.runtimeClasspath.asPath
     }
 }
+
+// 루트 통합 테스트도 변경 처리 소유 fixture를 재사용한다. 복사본은 만들지 않는다.
+sourceSets.test.resources.srcDir('change-service/src/test/resources')

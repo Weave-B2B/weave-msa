@@ -1,0 +1,18 @@
+// 변경 처리 코드 모듈. 실행·DB·외부 연결은 전환 기간 동안 루트 앱에서 조립한다.
+// 모듈 자체는 shared-lib만 의존하며, 다른 서비스 구현 없이 빌드·테스트할 수 있다.
+plugins {
+    id 'java-library'
+}
+
+// 루트 Boot 플러그인이 제공하던 파라미터 메타데이터를 라이브러리 모듈에서도 보존한다.
+// @PathVariable/@RequestParam 이름을 생략한 기존 컨트롤러에 필요하다.
+tasks.withType(JavaCompile).configureEach {
+    options.compilerArgs.add('-parameters')
+}
+
+dependencies {
+    implementation project(':shared-lib')
+    implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
+    implementation 'org.springframework.boot:spring-boot-starter-validation'
+}
