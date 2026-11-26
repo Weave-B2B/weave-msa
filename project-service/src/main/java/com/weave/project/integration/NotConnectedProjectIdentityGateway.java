@@ -4,8 +4,10 @@ import com.weave.global.exception.BusinessException;
 import com.weave.project.exception.ProjectErrorCode;
 import java.util.*;
 import org.springframework.stereotype.Component;
+import org.springframework.context.annotation.Fallback;
 
 @Component
+@Fallback
 public class NotConnectedProjectIdentityGateway implements ProjectIdentityGateway {
     private BusinessException unavailable() { return new BusinessException(ProjectErrorCode.EXTERNAL_NOT_CONNECTED); }
     public void assertProjectAccess(UUID a, UUID b) { throw unavailable(); }

@@ -100,6 +100,17 @@ class HttpProjectBillingGatewayTest {
     }
 
     @Test
+    @DisplayName("원격 400 업무 오류는 그대로 전달한다")
+    void mapsBadRequestToRemoteError() throws IOException {
+        start(exchange -> respond(exchange, 400, "{\"code\":\"BILLING_X\",\"message\":\"잘못됨\",\"retryable\":false}"));
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> gateway(Duration.ofSeconds(1)).getProjectUnbilledSummaries(List.of(UUID.randomUUID())));
+        assertEquals(400, exception.getErrorCode().getStatus().value());
+        assertEquals("BILLING_X", exception.getErrorCode().getCode());
+        assertEquals("잘못됨", exception.getMessage());
+    }
+
+    @Test
     @DisplayName("시간 초과와 빈 본문은 외부 미연결로 변환한다")
     void mapsTimeoutAndEmptyBody() throws IOException {
         start(exchange -> {
