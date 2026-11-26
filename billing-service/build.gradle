@@ -1,6 +1,6 @@
 // 청구 서비스: 실행·검수·실제 투입·청구 후보·청구서 (모놀리스의 billing 패키지)
 // 의존할 수 있는 모듈은 shared-lib 하나뿐이다. 다른 서비스와는 HTTP API·이벤트로 주고받는다.
-// Spring Security는 아직 넣지 않는다. 보안 설정이 인증·조직 코드(루트)에 있어서, 의존성만 넣으면 기본값이 모든 API를 막는다.
+// Spring Security는 shared-lib의 자동설정을 사용한다. 현재 사용자 인증은 인자 리졸버에서 처리한다.
 plugins {
     id 'org.springframework.boot'
 }

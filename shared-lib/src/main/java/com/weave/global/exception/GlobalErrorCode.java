@@ -19,6 +19,7 @@ public enum GlobalErrorCode implements ErrorCode {
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "GLOBAL_METHOD_NOT_ALLOWED", "지원하지 않는 요청 방식입니다.", false),
     UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "GLOBAL_UNSUPPORTED_MEDIA_TYPE", "지원하지 않는 Content-Type입니다.", false),
     CONFLICT(HttpStatus.CONFLICT, "GLOBAL_CONFLICT", "현재 상태에서 처리할 수 없습니다.", false),
+    SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "GLOBAL_SERVICE_UNAVAILABLE", "연결된 서비스를 일시적으로 사용할 수 없습니다.", true),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "GLOBAL_INTERNAL_ERROR", "서버 오류가 발생했습니다.", true);
 
     private final HttpStatus status;

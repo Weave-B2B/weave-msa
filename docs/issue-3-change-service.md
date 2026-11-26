@@ -180,3 +180,18 @@ python3 scripts/move-change-module.py --apply  # 이동, 기존 대상이 있으
 
 현재 코드 모듈 분리 단계의 검증은 통과했다. 독립 배포 전환 및 사람 1 작업 병합 후의
 통합 검증은 별도로 필요하다. 재검증 시점에는 커밋·push 전 상태였다.
+
+
+## 2026-11-26 dev 통합 준비
+
+- 작업 브랜치 chore/#3에 origin/dev `d61181c`를 병합했다.
+- identity-service 분리, 공통 JWT/JWKS 검증, 내부 멤버십 조회 변경을 보존했다.
+- Dockerfile·README·build.gradle·settings.gradle·반영 기록의 충돌 5건을 해결했다.
+- 루트는 identity-service와 change-service를 모두 조립한다. 모듈이 존재할 때만
+  의존을 등록해 서비스별 일부 파일만 복사하는 Docker 빌드를 유지한다.
+- 원본 모놀리스 반영 기준은 서비스별 기록을 그대로 유지한다. #115 반영 작업은 별도다.
+- 임시 PostgreSQL에서 전체 build --rerun-tasks 통과:
+  루트 212개, change-service 407개, identity-service 46개, shared-lib 58개,
+  billing-service 20개 통과. 수동 계약 서버 1개만 건너뜀(총 744개, 통과 743개).
+- 실제 루트 JAR 기동 및 DB health UP 확인. SMTP 검사는 검증 프로세스에서만 제외했다.
+- 사람 1 리뷰 후 dev 병합을 위한 PR을 준비한다. 원격 dev 직접 push는 하지 않는다.

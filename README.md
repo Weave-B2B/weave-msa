@@ -11,8 +11,9 @@ weave-msa/
 ├─ build.gradle         루트 앱 설정 + 모듈 공통 설정(subprojects) + 모듈 의존 규칙
 ├─ shared-lib/          공통 모듈 (라이브러리)
 ├─ billing-service/     청구 서비스 (실행 앱, Dockerfile, billing 스키마)
-├─ change-service/      변경 처리 코드 모듈 (루트 앱이 동기 연결·실행·DB 설정을 조립)
-├─ src/                 루트 앱 (인증·조직, 프로젝트·문서, 메일, 로컬 연결 계층·통합 테스트)
+├─ identity-service/    인증·조직 서비스 (실행 앱, identity 스키마)
+├─ change-service/      변경 처리 코드 모듈 (실행·DB·동기 연결은 루트에서 조립)
+├─ src/                 루트 앱 (프로젝트·문서·메일·로컬 연결 계층·통합 테스트)
 ├─ Dockerfile           루트 앱 이미지
 └─ docs/monolith-sync.md  모듈별로 모놀리스 변경을 어디까지 반영했는지 기록
 ```
@@ -23,7 +24,7 @@ weave-msa/
 | `billing-service` | 청구 | `billing` | 분리됨. 다른 서비스 연결 전 (`NotConnectedBillingExternalGateway`) |
 | `change-service` | 변경 처리 | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common.ai` + 소유 계약 `change.integration` | 코드·단위 테스트 분리됨. 실행·DB·동기 연결은 루트 앱에서 유지 |
 | (루트 `src/`) | 프로젝트·문서 | `project`, `global.storage` | 분리 전 |
-| (루트 `src/`) | 인증·조직 | `common` (`common.ai` 제외) | 분리 전 |
+| `identity-service` | 인증·조직 | `common` (`common.ai` 제외), `global/auth` | 분리됨 |
 
 Java 패키지 이름(`com.weave.billing` 등)은 모놀리스와 같다. 파일 위치만 모듈 아래로 옮겼다.
 
@@ -43,19 +44,24 @@ Java 패키지 이름(`com.weave.billing` 등)은 모놀리스와 같다. 파일
 | 독립 배포 서비스는 HTTP API·이벤트로 연결한다. 변경 처리 코드 모듈은 소유 Gateway·DTO를 사용하고, 전환 기간 루트에서 동기 구현을 제공한다 | Gradle 경계 + `ChangeServiceArchitectureTest`, 루트 연결 계층 리뷰 |
 | `shared-lib`에는 `com.weave.global` 패키지만, 엔티티·레포지토리 금지 | `SharedLibArchitectureTest` (ArchUnit) |
 | 서비스 안: controller는 repository를 직접 쓰지 않음, 다른 서비스를 부르는 HTTP 클라이언트는 `integration` 패키지에서만 | `BillingArchitectureTest` (ArchUnit) |
-| 독립 실행하는 청구는 billing 스키마를 사용한다. 변경 처리는 아직 루트 public 스키마·Flyway를 유지한다 | 서비스별 전환 상태와 설정, 리뷰 |
+| 독립 실행하는 청구·인증은 각각 billing·identity 스키마를 사용한다. 루트 조립 앱은 public 스키마·Flyway를 유지한다 | 서비스별 전환 상태와 설정, 리뷰 |
 
 ## 명령 (레포 루트에서)
+
+JWT RS256 전환 및 키 로테이션 절차는 [docs/jwt-key-rotation.md](docs/jwt-key-rotation.md)를 참고한다. 전환 기간에는 identity의 RS256과 기존 HS256을 함께 검증할 수 있다.
 
 | 하고 싶은 것 | 명령 |
 | --- | --- |
 | 전체 빌드 + 테스트 | `./gradlew build` (루트 앱 테스트는 PostgreSQL 필요) |
+| 인증·조직 빌드 + 테스트 | `./gradlew :identity-service:build` |
 | 청구만 빌드 + 테스트 | `./gradlew :billing-service:build` (DB 필요 없음) |
 | 변경 처리만 빌드 + 테스트 | `./gradlew :change-service:build` (DB 필요 없음) |
 | 공통 모듈만 | `./gradlew :shared-lib:build` |
 | 루트 앱 테스트만 | `./gradlew :test` (앞의 `:` 필요. 없으면 모든 모듈에서 실행) |
 | 청구만 실행 | `./gradlew :billing-service:bootRun` (local 프로필, 포트 8082) |
 | 청구 이미지 | `docker build -f billing-service/Dockerfile -t weave-billing:local .` (반드시 레포 루트에서) |
+| 인증·조직 실행 | `./gradlew :identity-service:bootRun` (local 프로필, 포트 8084) |
+| 인증·조직 이미지 | `docker build -f identity-service/Dockerfile -t weave-identity:local .` (반드시 레포 루트에서) |
 | 루트 앱 이미지 | `docker build -t weave-msa-root:local .` |
 
 변경 처리의 DB·전체 앱 통합 테스트는 루트 `src/test`에 남아 있다.
@@ -71,7 +77,11 @@ docker compose up -d      # PostgreSQL (루트 앱과 같은 weave DB를 쓰고,
 DB_URL=jdbc:postgresql://localhost:5432/weave DB_USERNAME=weave DB_PASSWORD=weave \
   ./gradlew :billing-service:bootRun
 
-# 지금은 개발용 헤더로만 호출할 수 있다 (JWT 처리는 아직 루트의 인증·조직 코드에 있음)
+# billing-service는 identity-service(기본 http://localhost:8084)의 내부 API로 세션·멤버십을 확인한다. identity를 연결하지 않은 개발 환경에서는 개발용 헤더로만 호출할 수 있다.
+# local에서 JWT로 billing을 호출하려면 identity를 먼저 8084로 띄우고 두 앱에 같은 JWT 키·내부 토큰을 넣는다.
+IDENTITY_SERVICE_BASE_URL=http://localhost:8084 \
+INTERNAL_SERVICE_TOKEN=<같은-내부-토큰> APP_JWT_SECRET_BASE64=<같은-base64-키> \
+./gradlew :billing-service:bootRun
 curl -H "X-Dev-Company-Id: <UUID>" -H "X-Dev-Member-Id: <UUID>" -H "X-Dev-Member-Role: PM" \
   http://localhost:8082/api/v1/billing/executions/<UUID>
 ```
@@ -89,7 +99,8 @@ weave DB
 └─ billing 스키마  ← 청구 서비스: flyway_schema_history (청구 V1~) + 청구 테이블
 ```
 
-- 마이그레이션은 **서비스 모듈 안에** 둔다 (`billing-service/src/main/resources/db/migration`). 버전 번호도 서비스마다 따로다.
+- 마이그레이션은 **서비스 모듈 안의 `db/<서비스 이름>`** 에 둔다 (`billing-service/src/main/resources/db/billing`, `identity-service/src/main/resources/db/identity`). 버전 번호도 서비스마다 따로다.
+- 루트 앱은 `db/migration`을 쓴다. 루트가 서비스 모듈을 임시로 의존하면(지금은 `identity-service`) 그 모듈의 리소스도 루트 classpath에 올라가므로, 서비스도 `db/migration`에 두면 루트 Flyway가 같은 버전(V1)을 두 번 보고 실패한다. 그래서 서비스마다 폴더 이름을 다르게 한다.
 - Flyway는 자기 기록표에 적힌 마이그레이션만 체크섬을 검사하므로, 서비스 스키마를 추가해도 모놀리스 쪽 체크섬은 깨지지 않는다 (2026-11-23 같은 DB에 모놀리스·청구 서비스를 차례로 띄워 모놀리스 `Successfully validated 7 migrations` 확인).
 - **모놀리스의 이미 적용된 마이그레이션 파일(`src/main/resources/db/migration/V*.sql`)은 절대 고치지 않는다.** 고치면 RDS 기록과 체크섬이 달라져 모놀리스가 뜨지 않는다. 지울 테이블이 있으면 새 버전 파일을 추가한다.
 - 새 서비스 스키마는 **빈 테이블로** 시작한다. 기존 데이터(`public`)는 서비스를 전환할 때 따로 옮긴다 (복사 → 검증 → 트래픽 전환 → 옛 테이블 읽기 전용 기간 → 새 버전 마이그레이션으로 정리).
@@ -118,7 +129,7 @@ git fetch monolith
 ## 업무 패키지 참고
 
 아래는 기존 파트 구분이다. B~E 및 run·common.ai 코드는 `change-service`에 있고,
-F는 `billing-service`, A와 common.ai를 제외한 G는 루트에 남아 있다.
+F는 `billing-service`, common.ai를 제외한 G는 `identity-service`, A는 루트에 남아 있다.
 
 | 파트 | 패키지 | 업무 | 엔티티 수 | 엔티티 |
 |---|---|---|---|---|
@@ -128,11 +139,11 @@ F는 `billing-service`, A와 common.ai를 제외한 G는 루트에 남아 있다
 | D | `estimate` | 영향 파악 및 내부 의사결정 | 2 | `estimate_line`, `internal_approval` |
 | E | `agreement` | 고객 협의 및 최종 합의 | 6 | `proposal_version`, `delivery_record`, `customer_response`, `response_evidence`, `change_agreement`, `agreement_item` |
 | F | `billing` (**`billing-service` 모듈로 분리됨**) | 실행·검수·청구 | 10 | `execution`, `actual_effort`, `acceptance_record`, `acceptance_evidence`, `billing_condition`, `billing_candidate`, `invoice_draft`, `invoice_item`, `billing_record`, `billing_evidence` |
-| G | `common` | 공통 (인증·회사/구성원·감사·AI 분석 상태) | 5 | `app_user`, `company`, `company_member`, `project_member`, `ai_analysis` |
+| G | `common` (`common.ai`는 `change-service`, 나머지는 `identity-service`) | 공통 (인증·회사/구성원·감사·AI 분석 상태) | 5 | `app_user`, `company`, `company_member`, `project_member`, `ai_analysis` |
 
 `common.ai` — Java 패키지는 유지하며 실제 파일은 `change-service`에 있다.
 
-`global` — 공통 예외(ErrorCode / ErrorResponse / GlobalExceptionHandler), 설정. **대부분 `shared-lib` 모듈로 옮겼다.** 루트에는 `global.storage`와 인증·조직 코드에 의존하는 `JwtCurrentMemberProvider`·`LocalCurrentMemberProvider`만 남아 있다.
+`global` — 공통 예외(ErrorCode / ErrorResponse / GlobalExceptionHandler), 설정. **대부분 `shared-lib` 모듈로 옮겼다.** `global.storage`는 루트에 남아 있고, 인증·조직의 `JwtCurrentMemberProvider`·`LocalCurrentMemberProvider`는 `identity-service`로 이동했다. 루트 앱은 과도기 동안 `identity-service`를 임시 의존한다.
 
 ## 모듈 내부 구조
 
@@ -170,7 +181,7 @@ com.weave.<module>
 | F | `billing.exception.BillingErrorCode` (`billing-service`) | `BILLING_` |
 | G | `common.exception.CommonErrorCode` | `COMMON_` |
 
-규칙 (루트의 `ErrorCodeConventionTest`가 검사. 루트 코드만 보므로 `billing-service`의 오류 코드는 검사 대상이 아니다)
+규칙 (루트의 `ErrorCodeConventionTest`가 검사. 루트 클래스패스의 shared-lib·identity-service·change-service를 포함하며, 별도 앱인 billing-service는 검사 대상이 아니다)
 1. 코드는 **의미로 구분**: `파트접두어_상수이름` = `접두어_대상_상황` (예: `COMMON_MEMBER_NOT_FOUND`, `PROJECT_BASELINE_NOT_FOUND`, `CR_ALREADY_FROZEN`)
 2. HTTP 상태는 응답 상태 줄에 있으므로 code에 숫자를 넣지 않음 (`COMMON_404` ✗)
 3. 프론트 분기·로그 검색은 `code`로 함 (`message` 문구는 바뀔 수 있음)
@@ -184,6 +195,8 @@ com.weave.<module>
 docker compose up -d      # PostgreSQL 16 + pgvector
 ./gradlew :bootRun        # 루트 앱. local 프로필: schema는 Flyway(db/migration)가 만들고 앱은 validate만 한다
 ```
+
+identity 전환 로컬 리허설(모놀리스로 로그인 → 데이터 이전 → identity에서 같은 토큰·쿠키 사용): `./gradlew bootJar :identity-service:bootJar && bash scripts/cutover/identity/rehearsal.sh` (로컬 Postgres 필요). 실제 전환 절차는 `docs/cutover/identity-service.md`.
 
 스키마 변경은 `db/manual`이 아니라 `src/main/resources/db/migration/V<번호>__<설명>.sql`로 추가한다. 자세한 절차와 기존 DB 적용 방법은 [docs/migrations/README.md](docs/migrations/README.md)를 참고한다.
 

@@ -1,0 +1,75 @@
+spring:
+  application:
+    name: identity-service
+  config:
+    # 비밀 값(DB 계정)은 application-secret.yml에서 읽는다 (git에 올리지 않음)
+    # 같은 이름의 환경 변수가 있으면 환경 변수가 우선한다 (운영은 환경 변수/Secret으로 주입)
+    import: optional:classpath:application-secret.yml
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:local}
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  jpa:
+    open-in-view: false
+    hibernate:
+      # 스키마는 Flyway가 만든다. 앱은 마이그레이션과 일치하는지만 검사한다
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: identity
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    # 서비스 마이그레이션은 db/<서비스 이름>에 둔다. 루트 앱은 db/migration을 쓰고, 루트가 이 모듈을 임시로 의존해 같은 classpath에 올라가므로 겹치면 안 된다
+    locations: classpath:db/identity
+    # identity 전용 스키마. Flyway 기록 테이블도 이 스키마에 둔다
+    schemas: identity
+    # 스키마가 없으면 Flyway가 만든다. 운영에서 권한이 없으면 미리 만들고 false로 둔다
+    create-schemas: ${FLYWAY_CREATE_SCHEMAS:true}
+    validate-on-migrate: true
+  mail:
+    # 인증번호·비밀번호 재설정 메일 (SMTP)
+    # MAIL_HOST가 비어 있으면 발송하지 않는다 (local 프로필은 로그로 대신 출력)
+    host: ${MAIL_HOST:}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+            required: true
+          connectiontimeout: 5000
+          timeout: 5000
+server:
+  port: ${SERVER_PORT:8080}
+app:
+  security:
+    google:
+      client-id: ${GOOGLE_CLIENT_ID}
+    jwt:
+      secret-base64: ${APP_JWT_SECRET_BASE64:}
+      rsa:
+        private-key: ${APP_JWT_RSA_PRIVATE_KEY:}
+        key-id: ${APP_JWT_RSA_KEY_ID:}
+        previous-public-keys: ${APP_JWT_RSA_PREVIOUS_PUBLIC_KEYS:}
+      access-token-ttl-seconds: ${APP_ACCESS_TOKEN_TTL_SECONDS:3600}
+      refresh-token-ttl-seconds: ${APP_REFRESH_TOKEN_TTL_SECONDS:1209600}
+    refresh-cookie:
+      secure: ${APP_REFRESH_COOKIE_SECURE:false}
+  mail:
+    # 보내는 사람 주소. 비어 있으면 MAIL_USERNAME (Gmail은 로그인 계정과 같아야 한다)
+    from: ${MAIL_FROM:${MAIL_USERNAME:}}
+    from-name: ${MAIL_FROM_NAME:Weave}
+  web:
+    # 메일 링크(비밀번호 재설정)에 쓰는 프론트 주소
+    base-url: ${APP_WEB_BASE_URL:http://localhost:5173}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000}
+  internal:
+    service-token: ${INTERNAL_SERVICE_TOKEN:}

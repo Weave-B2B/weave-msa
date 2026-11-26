@@ -1,0 +1,95 @@
+package com.weave.common.facade;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.weave.common.dto.AuditRecord;
+import com.weave.common.dto.MemberSummary;
+import com.weave.common.dto.ProjectRole;
+import com.weave.common.entity.Company;
+import com.weave.common.entity.CompanyMember;
+import com.weave.common.entity.ProjectMember;
+import com.weave.common.repository.CompanyMemberRepository;
+import com.weave.common.repository.ProjectMemberRepository;
+import com.weave.common.service.AuditEventService;
+import com.weave.common.integration.ProjectMembershipGateway;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class CommonFacadeTest {
+    private CompanyMemberRepository companyMembers;
+    private ProjectMemberRepository projectMembers;
+    private AuditEventService auditEvents;
+    private CommonFacade facade;
+
+    @BeforeEach
+    void setUp() {
+        companyMembers = mock(CompanyMemberRepository.class);
+        projectMembers = mock(ProjectMemberRepository.class);
+        auditEvents = mock(AuditEventService.class);
+        facade = new CommonFacade(companyMembers, projectMembers, auditEvents, mock(ProjectMembershipGateway.class));
+    }
+
+    @Test
+    void projectRoleIgnoresRemovedMembershipAndMapsProjectManagerToPm() {
+        UUID projectId = UUID.randomUUID();
+        UUID memberId = UUID.randomUUID();
+        ProjectMember membership = mock(ProjectMember.class);
+        when(membership.getProjectRole()).thenReturn("PROJECT_MANAGER");
+        when(projectMembers.findByProjectIdAndCompanyMember_CompanyMemberIdAndRemovedAtIsNull(projectId, memberId))
+                .thenReturn(Optional.of(membership));
+
+        assertEquals(ProjectRole.PM, facade.getProjectRole(projectId, memberId).orElseThrow());
+    }
+
+    @Test
+    void memberSummariesIncludeInactiveMembersForHistoricalDisplay() {
+        UUID id = UUID.randomUUID();
+        CompanyMember formerMember = member(UUID.randomUUID(), id, "INACTIVE");
+        when(companyMembers.findAllById(List.of(id))).thenReturn(List.of(formerMember));
+
+        Map<UUID, MemberSummary> result = facade.getMemberSummaries(List.of(id));
+
+        assertEquals("Ada", result.get(id).memberName());
+        assertEquals("ada@example.com", result.get(id).memberEmail());
+    }
+
+    @Test
+    void recordsStructuredAuditAtTheProvidedBusinessTime() {
+        UUID companyId = UUID.randomUUID();
+        UUID memberId = UUID.randomUUID();
+        UUID targetId = UUID.randomUUID();
+        CompanyMember actor = member(companyId, memberId, "ACTIVE");
+        when(companyMembers.findById(memberId)).thenReturn(Optional.of(actor));
+        AuditRecord record = new AuditRecord(companyId, UUID.randomUUID(), "PROJECT", targetId, "UPDATE", memberId,
+                Map.of("status", "DRAFT"), Map.of("status", "ACTIVE"), "approved", null);
+
+        facade.recordAudit(record);
+
+        verify(auditEvents).record(isNull(), eq(memberId), eq(companyId), eq(record.projectId()), eq("UPDATE"),
+                eq("PROJECT"), eq(targetId), argThat(details -> details.get("before").equals(record.before())
+                        && details.get("after").equals(record.after()) && "approved".equals(details.get("reason"))), isNull());
+    }
+
+    private CompanyMember member(UUID companyId, UUID memberId, String status) {
+        Company company = mock(Company.class);
+        CompanyMember member = mock(CompanyMember.class);
+        when(company.getCompanyId()).thenReturn(companyId);
+        when(member.getCompany()).thenReturn(company);
+        when(member.getCompanyMemberId()).thenReturn(memberId);
+        when(member.getMemberName()).thenReturn("Ada");
+        when(member.getMemberEmail()).thenReturn("ada@example.com");
+        when(member.getMemberStatus()).thenReturn(status);
+        return member;
+    }
+}

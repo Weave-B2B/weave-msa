@@ -6,15 +6,16 @@ FROM eclipse-temurin:${JAVA_VERSION}-jdk AS build
 WORKDIR /workspace
 
 # 의존성 레이어 캐시: 빌드 설정이 바뀌지 않으면 재다운로드하지 않음
-# 루트 조립 앱은 shared-lib와 change-service 코드 모듈을 포함한다.
-# 의존성 캐시 단계에서도 두 모듈의 build.gradle이 있어야 한다.
+# 루트 앱은 공통·인증·변경 처리 모듈을 조립한다.
 COPY gradlew settings.gradle build.gradle ./
 COPY gradle gradle
 COPY shared-lib/build.gradle shared-lib/
+COPY identity-service/build.gradle identity-service/
 COPY change-service/build.gradle change-service/
 RUN chmod +x gradlew && ./gradlew dependencies --no-daemon > /dev/null
 
 COPY shared-lib/src shared-lib/src
+COPY identity-service/src identity-service/src
 COPY change-service/src change-service/src
 COPY src src
 RUN ./gradlew :bootJar -x test --no-daemon \

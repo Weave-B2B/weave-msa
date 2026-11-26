@@ -24,7 +24,8 @@ spring:
           time_zone: UTC
   flyway:
     enabled: true
-    locations: classpath:db/migration
+    # 서비스 마이그레이션은 db/<서비스 이름>에 둔다. 루트 앱은 db/migration을 쓰므로, 루트가 서비스 모듈을 의존해도 같은 classpath에서 겹치지 않는다
+    locations: classpath:db/billing
     # 청구 전용 스키마. Flyway 기록 테이블(flyway_schema_history)도 이 스키마에 둔다
     schemas: billing
     # 스키마가 없으면 Flyway가 만든다 (로컬). dev처럼 앱 계정에 스키마 생성 권한이 없으면
@@ -40,3 +41,19 @@ spring:
 
 server:
   port: ${SERVER_PORT:8080}
+app:
+  # JWT 서명 확인 키. 모놀리스(인증)와 같은 값이며 없으면 시작할 때 실패한다.
+  security:
+    jwt:
+      secret-base64: ${APP_JWT_SECRET_BASE64:}
+      # RS256 공개키 JWKS 주소. 비우면 HS256 병행 경로만 사용한다.
+      jwk-set-uri: ${APP_JWT_JWK_SET_URI:}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000}
+  # 비우면 JWT 사용자 확인(MemberLookup)을 하지 않습니다. local은 개발용 헤더만 사용합니다.
+  identity:
+    base-url: ${IDENTITY_SERVICE_BASE_URL:}
+    timeout: ${IDENTITY_SERVICE_TIMEOUT:3s}
+  # identity-service와 같은 값을 넣어 내부 API를 호출합니다.
+  internal:
+    service-token: ${INTERNAL_SERVICE_TOKEN:}

@@ -1,12 +1,15 @@
 // 공통 모듈: 모든 서비스가 쓰는 업무와 상관없는 코드(현재 사용자, 공통 오류 응답, 페이지 응답, SQS 공통 코드 등).
 // 실행 클래스 없는 라이브러리다. 업무 DTO·enum·엔티티는 넣지 않는다 (SharedLibArchitectureTest가 검사).
-// DB 드라이버·S3·Spring Security 의존성은 넣지 않는다.
+// DB 드라이버·S3 의존성은 넣지 않는다.
 plugins {
     id 'java-library'
 }
 
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'org.springframework.boot:spring-boot-autoconfigure'
+    implementation 'org.springframework.boot:spring-boot-starter-security'
+    implementation 'org.springframework.boot:spring-boot-starter-oauth2-resource-server'
     // PageRequests·PageResponse가 쓰는 Spring Data의 Page·Sort (JPA 구현은 각 서비스가 가져옴)
     implementation 'org.springframework.data:spring-data-commons'
     // GlobalExceptionHandler가 낙관적 잠금 예외를 처리하기 위해 쓰는 예외 타입
@@ -18,4 +21,6 @@ dependencies {
 
     // GlobalExceptionHandlerTest가 요청 값 검증(@Valid) 오류 응답을 확인할 때 씀
     testImplementation 'org.springframework.boot:spring-boot-starter-validation'
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testImplementation 'org.springframework.security:spring-security-test'
 }

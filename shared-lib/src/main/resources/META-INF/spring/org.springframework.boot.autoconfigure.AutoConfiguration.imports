@@ -1,0 +1,2 @@
+com.weave.global.config.SharedSecurityAutoConfiguration
+com.weave.global.auth.IdentityMemberLookupAutoConfiguration
