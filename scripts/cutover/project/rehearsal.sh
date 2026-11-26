@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # project-service 전환 로컬 리허설.
-# 모놀리스(루트 앱)가 만든 프로젝트·문서 데이터를 public → project로 옮긴 뒤 project-service 내부 API로 그대로 나오는지 확인한다.
+# 실제 모놀리스(weave-backend)가 만든 프로젝트·문서 데이터를 public → project로 옮긴 뒤 project-service 내부 API로 그대로 나오는지 확인한다.
 #
 # 실행: 레포 루트에서
-#   ./gradlew bootJar :project-service:bootJar
+#   MONOLITH_DIR=../weave-backend ./gradlew :project-service:bootJar
 #   bash scripts/cutover/project/rehearsal.sh
 # 필요: 로컬 Postgres 컨테이너 weave-postgres (docker compose up -d), python3, openssl
 # 새 DB(project_cutover_rehearsal)를 만들어 쓰고 끝나면 지운다. 비밀키·내부 토큰은 실행 중 생성하고 출력하지 않는다.
@@ -20,9 +20,13 @@ work_dir="$(mktemp -d)"
 db_name="project_cutover_rehearsal"
 port_root=18180
 port_project=18183
-root_pid=""
+monolith_pid=""
 project_pid=""
-root_jar="$(ls build/libs/*.jar | grep -v plain | head -1)"
+monolith_dir="${MONOLITH_DIR:-$repo_root/../weave-backend}"
+# 남아 있는 예전 jar를 쓰지 않도록 항상 빌드한다(바뀐 게 없으면 Gradle이 바로 끝낸다).
+# 모놀리스 체크아웃이 MSA 반영 기준(docs/monolith-sync.md)보다 오래되면 마이그레이션이 모자라 기동에 실패한다.
+"$monolith_dir/gradlew" -p "$monolith_dir" bootJar -x test --quiet
+monolith_jar="$(ls "$monolith_dir"/build/libs/*.jar | grep -v plain | head -1)"
 project_jar="$(ls project-service/build/libs/*.jar | grep -v plain | head -1)"
 tables="project job_role file_object document document_version document_chunk baseline baseline_document rate_card_version role_rate rate_card_import_history"
 
@@ -36,7 +40,7 @@ psql_db() { docker exec -i weave-postgres psql -q -U weave -v ON_ERROR_STOP=1 "$
 
 cleanup() {
     set +e
-    [[ -n "$root_pid" ]] && kill "$root_pid" 2>/dev/null
+    [[ -n "$monolith_pid" ]] && kill "$monolith_pid" 2>/dev/null
     [[ -n "$project_pid" ]] && kill "$project_pid" 2>/dev/null
     sleep 2
     psql_db -d weave -c "DROP DATABASE IF EXISTS $db_name" >/dev/null 2>&1
@@ -61,11 +65,11 @@ internal() { status -H "X-Internal-Token: $internal_token" "$@"; }
 out() { json "$1" < "$work_dir/out.json"; }
 same() { [[ "$1" == "$2" ]] && echo "같음" || { echo "다름 ($1 / $2)"; return 1; }; }
 
-echo "[1/5] 새 DB에서 모놀리스(루트 앱)로 가입·로그인·회사·프로젝트·직무·단가표 생성"
+echo "[1/5] 새 DB에서 모놀리스(weave-backend)로 가입·로그인·회사·프로젝트·직무·단가표 생성"
 psql_db -d weave -c "DROP DATABASE IF EXISTS $db_name" -c "CREATE DATABASE $db_name" >/dev/null 2>&1
-APP_JWT_SECRET_BASE64="$hs_secret" SERVER_PORT=$port_root java -jar "$root_jar" >"$work_dir/root.log" 2>&1 &
-root_pid=$!
-wait_started "$work_dir/root.log"
+APP_JWT_SECRET_BASE64="$hs_secret" SERVER_PORT=$port_root java -jar "$monolith_jar" >"$work_dir/monolith.log" 2>&1 &
+monolith_pid=$!
+wait_started "$work_dir/monolith.log"
 api="http://localhost:$port_root/api/v1"
 email="cutover-$(date +%s)@example.test"
 password="LocalOnly-$(openssl rand -hex 8)"
@@ -73,7 +77,7 @@ curl -s -o /dev/null -X POST "$api/auth/email-verifications" -H 'Content-Type: a
     -d "{\"name\":\"tester\",\"email\":\"$email\"}"
 sleep 1
 # local 프로필은 메일 설정이 없으면 인증번호를 로그에 찍는다
-code="$(grep "to=$email" "$work_dir/root.log" | tail -1 | sed -E 's/.*인증번호 ([0-9]{6}).*/\1/')"
+code="$(grep "to=$email" "$work_dir/monolith.log" | tail -1 | sed -E 's/.*인증번호 ([0-9]{6}).*/\1/')"
 verification="$(curl -s -X POST "$api/auth/email-verifications/confirm" -H 'Content-Type: application/json' \
     -d "{\"email\":\"$email\",\"code\":\"$code\"}" | json "['verificationToken']")"
 curl -s -o /dev/null -X POST "$api/auth/register" -H 'Content-Type: application/json' \
@@ -102,7 +106,7 @@ created="$(status -X POST "$api/projects/$project_id/rate-cards" "${auth[@]}" -d
 echo "  단가표 생성 → $created"
 rate_card_id="$(out "['rateCardVersionId']")"
 echo "  내 프로젝트 목록(모놀리스) → $(status "$api/projects" "${auth[@]}")"
-kill "$root_pid"; wait "$root_pid" 2>/dev/null || true; root_pid=""
+kill "$monolith_pid"; wait "$monolith_pid" 2>/dev/null || true; monolith_pid=""
 
 # 문서·파일·기준선·청크·엑셀 이력은 S3·AI가 있어야 API로 만들 수 있으므로, 위 프로젝트에 붙여 public에 직접 넣는다
 file_id=00000000-0000-0000-0000-000000000105
