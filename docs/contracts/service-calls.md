@@ -31,9 +31,9 @@
 
 ## 설정
 
-서비스 주소는 `*_SERVICE_BASE_URL`, 호출 제한 시간은 `*_SERVICE_TIMEOUT`, 내부 인증 토큰은 `INTERNAL_SERVICE_TOKEN`으로 설정한다. 주소가 없으면 연결 전 구현을 사용한다. 루트 조립 앱에서는 루트 구현이 우선이며 `@Primary`로 선택한다.
+서비스 주소는 `*_SERVICE_BASE_URL`, 호출 제한 시간은 `*_SERVICE_TIMEOUT`, 내부 인증 토큰은 `INTERNAL_SERVICE_TOKEN`으로 설정한다. 주소가 없으면 연결 전 구현을 사용한다.
 
-각 독립 서비스의 연결 전 구현에는 `@Fallback`을 붙인다. 주소가 설정된 HTTP 구현이 있으면 Spring이 HTTP 구현을 선택하고, 주소가 없으면 fallback을 선택한다. 루트 조립 앱은 루트 `Root*Gateway`를 `@Primary`로 등록해 HTTP/fallback보다 우선한다.
+각 독립 서비스의 연결 전 구현에는 `@Fallback`을 붙인다. 주소가 설정된 HTTP 구현이 있으면 Spring이 HTTP 구현을 선택하고, 주소가 없으면 fallback을 선택한다.
 
 billing의 HTTP 게이트웨이는 change·identity·project 주소 중 하나라도 설정되면 등록된다. 각 메서드는 자신이 필요한 클라이언트의 주소가 없으면 연결 전 구현으로 위임하며, 합의 조회는 change, 권한은 identity, 직군·증빙·멤버십은 project, 감사는 project 멤버십 조회 후 identity 감사 API를 사용한다.
 

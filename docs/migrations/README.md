@@ -1,5 +1,7 @@
 # DB 스키마 변경 (Flyway)
 
+> **모놀리스 시절 기록이다.** 아래의 `src/main/resources/db/migration`은 모놀리스(weave-backend)와 지금은 없어진 MSA 루트 앱의 `public` 스키마 기준이다. MSA에서는 서비스마다 자기 스키마와 `<서비스>/src/main/resources/db/<서비스>/V<번호>__<설명>.sql`을 쓴다(identity·project·billing·change). "적용된 파일은 고치지 않고 새 버전을 추가한다"는 원칙은 그대로다.
+
 테이블 스키마는 **Flyway 마이그레이션 파일이 유일한 정본**이다. Hibernate는 `ddl-auto: validate`로
 엔티티와 실제 스키마가 맞는지만 검사하며 테이블을 만들지 않는다 (local 프로필 포함).
 

@@ -10,7 +10,7 @@
 | `billing-service` | `src/{main,test}/java/com/weave/billing` | `988e57d` | 2026-11-26 | #92 미청구 합산 반영. 합의 조회는 `HttpBillingExternalGateway`(change 내부 API), 그 밖 외부 호출은 연결 전 |
 | `shared-lib` | `src/{main,test}/java/com/weave/global` (`global/storage`, `JwtCurrentMemberProvider`, `LocalCurrentMemberProvider` 제외) | `988e57d` | 2026-11-26 | `988e57d` 확인, 해당 패키지 변경 없음 |
 | `change-service/mail` | `src/{main,test}/java/com/weave/mail` | `988e57d` | 2026-11-26 | Gmail 수집 코드 및 원본 V8·V9 반영. Agent 1 제목·요약은 변경 처리 행 기준으로 별도 추적. |
-| `change-service` | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common/ai` | `988e57d` | 2026-11-26 | #115 Agent 1 제목·요약 반영. #3 코드 모듈 이동·경계 정리와 기존 실행·동기 연결·public 스키마 유지 |
+| `change-service` | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common/ai` | `988e57d` | 2026-11-26 | #115 Agent 1 제목·요약 반영. #18에서 독립 실행 앱(`change` 스키마)으로 전환, 프로젝트·인증은 HTTP 연결 |
 | `identity-service` | `src/{main,test}/java/com/weave/common` (`common/ai` 제외), `global/auth`의 현재 사용자 구현 | `988e57d` | 2026-11-26 | `988e57d` 확인, 해당 패키지 변경 없음 |
 | `project-service` | `project`, `global/storage` | `988e57d` | 2026-11-26 | #92 반영(청구 내부 API 연결, 연결 전 빈 목록), CSV BOM 제거 포함 |
 
@@ -37,11 +37,11 @@ mail은 이후 #16에서 `988e57d`까지 반영(`change-service/mail` 행)했다
 먼저 `git fetch monolith`를 실행한다. 도구는 코드를 적용하거나 반영 기준을 갱신하지 않는다.
 변경 처리의 #3 진행 및 미반영 항목은 [작업 기록](issue-3-change-service.md)에 있다.
 
-변경 처리 운영 코드는 `change-service/src/main/java`로 이동했다.
-독립 테스트·fixture도 모듈에 있고, 루트 앱·실제 DB·외부 Facade가 필요한 통합 테스트는
-루트 `src/test`에 남아 있다. 조회 도구의 "MSA 적용 위치"를 확인해 파일별로 반영한다.
-변경 처리 테스트 전체에 `--directory=change-service`를 일괄 적용하지 않는다.
-현재 루트 조립 앱을 유지하므로 설정·Flyway의 단일 원본도 루트에 있다.
+변경 처리 운영 코드·테스트·fixture는 모두 `change-service`에 있다(#18에서 루트 조립 앱과 루트 테스트를 없앴다).
+모놀리스 쪽 경로(`src/{main,test}/java/com/weave/<패키지>`)의 변경을 `--directory=<모듈>`로 붙이면 된다.
+단, 모놀리스에서 다른 파트 Facade를 직접 부르는 줄은 MSA의 창구 인터페이스 호출로 바꿔야 하고,
+DB 통합 테스트는 서비스 앱 컨텍스트와 창구 인터페이스 mock으로 바꿔야 한다(#18 반영 예 참고).
+마이그레이션은 패치하지 않고, 해당 서비스의 `db/<서비스>`에 새 버전 파일로 옮긴다.
 
 ```bash
 # 처음 한 번: 모놀리스를 원격 저장소로 추가 (원격 설정은 clone하면 따라오지 않음)

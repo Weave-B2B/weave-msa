@@ -1,6 +1,6 @@
 # weave-msa
 
-`weave-msa`는 `weave-backend`(Spring Boot 3.5·Java 25·PostgreSQL)를 서비스별 Gradle 모듈로 옮기는 레포다. 모놀리스와 같은 Java 패키지를 유지하면서, 청구·인증·프로젝트는 모듈로 분리되어 혼자 띄울 수 있고 변경 처리는 루트 조립 앱에 포함한다. 아직 실제로 전환된 서비스는 없다. 운영 트래픽은 계속 모놀리스가 받고, 데이터 이전·경로 전환은 일괄 전환 때 수행한다.
+`weave-msa`는 `weave-backend`(Spring Boot 3.5·Java 25·PostgreSQL)를 서비스별 Gradle 모듈로 옮기는 레포다. 모놀리스와 같은 Java 패키지를 유지하면서, 청구·인증·프로젝트·변경 처리 네 서비스가 각자 혼자 뜨는 앱이고, 서로 HTTP 내부 API로 통신한다. 서비스 모듈은 `shared-lib`만 의존한다(루트 조립 앱은 #18에서 없앴다). 아직 실제로 전환된 서비스는 없다. 운영 트래픽은 계속 모놀리스가 받고, 데이터 이전·경로 전환은 일괄 전환 때 수행한다.
 
 ## 레포 구조
 
@@ -48,37 +48,38 @@ weave-msa/
 | 항목 | 모놀리스 | MSA | 작업자가 알아야 할 것 |
 |---|---|---|---|
 | 코드 위치 | `src/main/java/com/weave/<패키지>` 한 곳 | `project`→project-service, `billing`→billing-service, `common`→identity-service, 변경 처리·mail→change-service, 공통 global→shared-lib | Java 패키지는 같고 파일 경로만 모듈 아래로 바뀐다. |
-| 다른 파트 호출 | 다른 파트 Facade 직접 호출 | 창구 인터페이스(`…Gateway`) 뒤에 루트 동기 구현, HTTP 구현 또는 연결 전 구현을 둔다 | 다른 서비스 클래스를 import하지 말고 창구 인터페이스와 DTO를 추가한다. |
+| 다른 파트 호출 | 다른 파트 Facade 직접 호출 | 창구 인터페이스(`…Gateway`) 뒤에 HTTP 구현과 연결 전 구현을 둔다 | 다른 서비스 클래스를 import하지 말고 창구 인터페이스와 DTO를 추가한다. |
 | 서비스 간 통신 | 메서드 호출 | 내부 API `/internal/v1/…`와 `X-Internal-Token` | 계약은 `docs/contracts/*.md`에 기록하고 응답 호환성을 지킨다. |
-| DB | `public` 하나, `db/migration` | `billing`, `identity`, `project`와 루트 `public`; 서비스별 Flyway | 새 마이그레이션은 소유 서비스에 추가하고 적용된 파일은 고치지 않는다. |
+| DB | `public` 하나, `db/migration` | 서비스마다 스키마(`identity`, `project`, `billing`, `change`)와 `db/<서비스>` Flyway. `public`은 모놀리스 데이터(전환 때 각 스키마로 이전) | 새 마이그레이션은 소유 서비스에 추가하고 적용된 파일은 고치지 않는다. |
 | 로그인 토큰 | HS256 공유 키 | identity의 RS256·JWKS, 전환 기간 HS256 병행 | `APP_JWT_JWK_SET_URI`와 `INTERNAL_SERVICE_TOKEN`을 환경에 맞게 설정한다. |
 | 현재 사용자 확인 | `CommonFacade` | `shared-lib`의 `HttpMemberLookup`→identity 내부 API | 호출하는 서비스에 `IDENTITY_SERVICE_BASE_URL`을 설정한다. |
-| 실행 | 앱 하나, 8080 | 루트 8080, billing 8082, project 8083, identity 8084; change·mail은 루트 포함 | 독립 서비스는 모듈별 `bootRun`, 변경 처리는 루트 `bootRun`이다. |
-| 이미지 | Dockerfile 하나 | 루트와 billing·identity·project Dockerfile | Docker build context는 레포 루트이며 change는 루트 이미지에 포함된다. |
-| 빌드·CI | 루트 빌드 | 모듈 빌드·전체 빌드, gitleaks, Docker 이미지 | 문서만 바뀐 CI는 빌드·이미지를 건너뛴다. |
-| 서비스 간 연결 | Facade 직접 호출 | 서비스를 따로 띄우면 모든 창구 인터페이스가 HTTP 내부 API로 연결된다(아래 표). 루트 앱 안에서는 같은 프로세스 구현이 우선한다 | 주소 환경변수가 없으면 연결 전 구현(503 또는 빈 결과)이 쓰인다. 서비스마다 `*_SERVICE_BASE_URL`을 넣는다. |
+| 실행 | 앱 하나, 8080 | billing 8082, project 8083, identity 8084, change(메일 포함) 8085 (local 포트) | 서비스마다 `./gradlew :<모듈>:bootRun`. 다른 서비스 기능을 쓰려면 해당 서비스도 띄우고 주소를 넣는다. |
+| 이미지 | Dockerfile 하나 | 서비스마다 `<서비스>/Dockerfile` 4개 | Docker build context는 레포 루트다. |
+| 빌드·CI | 루트 빌드 | 모듈 빌드·전체 빌드, 구조 규칙(`architecture-test`), gitleaks, 서비스 이미지 4개 | 문서만 바뀐 CI는 빌드·이미지를 건너뛴다. |
+| 서비스 간 연결 | Facade 직접 호출 | 모든 창구 인터페이스가 HTTP 내부 API로 연결된다(아래 표). 트랜잭션을 넘는 흐름(프로젝트 생성 + PM 등록, 기준선 변경 → 재분석 표시)도 동기 HTTP다 | 주소 환경변수가 없으면 연결 전 구현(503 또는 빈 결과)이 쓰인다. 서비스마다 `*_SERVICE_BASE_URL`을 넣는다. |
 | 프런트 API | `/api/v1/…` | 같은 경로 유지 | 응답 형식·오류 코드는 유지하고 내부 API만 서비스 계약으로 추가한다. |
 
 ### 서비스 간 연결 현황
 
-창구 인터페이스(부르는 쪽 모듈에 둔, 필요한 메서드만 적은 Java 인터페이스)마다 구현이 셋 있고 아래 순서로 하나가 고른다. 고르는 규칙과 설계 결정은 [docs/contracts/service-calls.md](docs/contracts/service-calls.md)에 있다.
+창구 인터페이스(부르는 쪽 모듈에 둔, 필요한 메서드만 적은 Java 인터페이스)마다 구현이 둘 있고, 주소 환경변수가 있으면 HTTP 구현, 없으면 연결 전 구현이 쓰인다. 고르는 규칙과 설계 결정은 [docs/contracts/service-calls.md](docs/contracts/service-calls.md)에 있다.
 
-1. **루트 구현**(`Root…Gateway`, `Facade…Gateway`, `@Primary`): 루트 앱 안에서 같은 프로세스로 호출. 루트 앱에서는 주소 설정이 있어도 이것이 쓰인다.
-2. **HTTP 구현**(`Http…Gateway`): 서비스를 따로 띄우고 주소 환경변수가 있을 때. `shared-lib`의 `InternalApiClient`로 `X-Internal-Token`을 붙여 부른다. 불리는 쪽 업무 오류(예: 403 `GLOBAL_FORBIDDEN`)는 상태·코드를 그대로 전달하고, 연결 실패·시간 초과·5xx는 503 `…_EXTERNAL_NOT_CONNECTED`로 바꾼다.
-3. **연결 전 구현**(`NotConnected…Gateway`, `@Fallback`): 주소가 없을 때. 503을 낸다(프로젝트→청구 미청구만 빈 목록).
+1. **HTTP 구현**(`Http…Gateway`): 서비스를 따로 띄우고 주소 환경변수가 있을 때. `shared-lib`의 `InternalApiClient`로 `X-Internal-Token`을 붙여 부른다. 불리는 쪽 업무 오류(예: 403 `GLOBAL_FORBIDDEN`)는 상태·코드를 그대로 전달하고, 연결 실패·시간 초과·5xx는 503 `…_EXTERNAL_NOT_CONNECTED`로 바꾼다.
+2. **연결 전 구현**(`NotConnected…Gateway`, `@Fallback`): 주소가 없을 때. 503을 낸다(프로젝트→청구 미청구만 빈 목록).
 
 | 부르는 쪽 → 불리는 쪽 | 창구 인터페이스 | 내부 API | 주소 환경변수 (부르는 쪽에 설정) |
 |---|---|---|---|
 | 모든 서비스 → identity (로그인 사용자 확인) | `shared-lib` `HttpMemberLookup` | `GET /internal/v1/auth/members` | `IDENTITY_SERVICE_BASE_URL` |
 | project → identity (권한·PM 등록·역할·PM 목록·감사) | `ProjectIdentityGateway` | `/internal/v1/auth/project-permissions/check`, `project-members`, `project-members/role`, `members/{id}/project-ids`, `project-managers/query`, `audits` | `IDENTITY_SERVICE_BASE_URL` |
-| project → 변경 처리 (변경 요청 수·재분석 대상 수) | `ProjectChangeRequestGateway` | `/internal/v1/change-requests/counts`, `reanalysis-targets/count` (루트 앱) | `CHANGE_SERVICE_BASE_URL` |
+| project → 변경 처리 (변경 요청 수·재분석 대상 수) | `ProjectChangeRequestGateway` | `/internal/v1/change-requests/counts`, `reanalysis-targets/count`, `baseline-changed`(기준선 변경 알림) | `CHANGE_SERVICE_BASE_URL` |
 | project → billing (요약 카드 미청구) | `ProjectBillingGateway` | `POST /internal/v1/billing/projects/unbilled-summaries` | `BILLING_SERVICE_BASE_URL` |
-| billing → 합의 (합의 항목·합의의 프로젝트) | `BillingExternalGateway` | `/internal/v1/agreements/items/{id}`, `/{id}/project` (루트 앱) | `CHANGE_SERVICE_BASE_URL` |
+| billing → 합의 (합의 항목·합의의 프로젝트) | `BillingExternalGateway` | `/internal/v1/agreements/items/{id}`, `/{id}/project` | `CHANGE_SERVICE_BASE_URL` |
 | billing → identity (권한 5종·감사) | `BillingExternalGateway` | `/internal/v1/auth/project-permissions/check`, `audits` | `IDENTITY_SERVICE_BASE_URL` |
 | billing → project (직무·증빙 검증, 감사용 회사 ID) | `BillingExternalGateway` | `/internal/v1/projects/{id}/job-roles/{id}/validate`, `acceptance-evidence/validate`, `billing-evidence/validate`, `membership` | `PROJECT_SERVICE_BASE_URL` |
 | identity → project (프로젝트의 회사 ID) | `ProjectMembershipGateway` | `GET /internal/v1/projects/{id}/membership` | `PROJECT_SERVICE_BASE_URL` |
-| 루트 앱의 프로젝트 → billing | `ProjectBillingGateway` | 위와 같음 (루트에는 청구가 없어 HTTP) | `BILLING_SERVICE_BASE_URL` (없으면 미청구 빈 목록) |
-| 변경 처리 → 프로젝트·인증 | `Change…`/`Scope…`/`Estimate…`/`Run…Gateway` | 없음. 변경 처리는 아직 루트 앱 안에서만 돌아 루트 구현을 쓴다 | 없음 |
+| 변경 처리 → project (프로젝트·첨부·기준선·청크·단가표·영향 워크북, 합의 확정 → 기준선 생성) | `ChangeProjectGateway`, `ScopeProjectGateway`, `EstimateProjectGateway`, `RunProjectGateway` | `/internal/v1/projects/...`(#13 계약), `/{id}/baselines/from-agreement` | `PROJECT_SERVICE_BASE_URL` |
+| 변경 처리 → identity (권한·변경 요청 권한·담당자·감사) | `ChangeIdentityGateway`, `ScopeIdentityGateway`, `EstimateAuthorizationGateway`, `RunAuthorizationGateway` | `/internal/v1/auth/project-permissions/check`, `change-request-permissions/check`, `assignees/validate`, `audits` | `IDENTITY_SERVICE_BASE_URL` |
+
+기준선 흐름(모놀리스에서는 같은 트랜잭션의 이벤트): project가 기준선을 만들면 그 트랜잭션 안에서 change의 `baseline-changed`를 불러 진행 중 변경 요청에 "재분석 필요"를 표시한다(change가 꺼져 있으면 기준선 생성도 롤백). 합의 확정으로 change가 project에 기준선 생성을 요청할 때는 project가 다시 알리지 않고, change가 자기 트랜잭션에서 표시한다(서로 되부르면 잠금이 엉킴).
 
 모든 호출에 같은 `INTERNAL_SERVICE_TOKEN`이 필요하다. 계약(경로·필드·오류)은 `docs/contracts/`의 `identity-service.md`, `project-service.md`, `billing-service.md`, `change-service.md`에 있다. 컨테이너로 띄워 서로 통신하는지 확인한 기록은 project-docs `task/infra/1120-msa/test`에 있다.
 
@@ -86,7 +87,7 @@ weave-msa/
 
 | 규칙 | 어떻게 막나 |
 |---|---|
-| 서비스 모듈(`*-service`)은 `shared-lib`만 의존하고 다른 서비스·루트를 의존하지 않는다 | Gradle 규칙, `ChangeServiceArchitectureTest` |
+| 서비스 모듈(`*-service`)은 `shared-lib`만 의존하고 다른 서비스를 의존하지 않는다. `architecture-test`만 테스트 구성에서 모든 모듈을 의존한다 | Gradle 규칙(루트 `build.gradle`), `ModuleBoundaryTest`(architecture-test) |
 | `shared-lib`는 어떤 모듈도 의존하지 않는다 | `SharedLibArchitectureTest` |
 | 독립 서비스는 HTTP API·이벤트로 연결하고 변경 처리 모듈은 소유 Gateway·DTO를 사용한다 | `ChangeServiceArchitectureTest`와 연결 계층 리뷰 |
 | 서비스 내부의 controller/repository 및 integration 접근 규칙을 지킨다 | `BillingArchitectureTest`, `ProjectArchitectureTest`, `IdentityArchitectureTest` |
@@ -109,7 +110,7 @@ com.weave.<module>
 1. 다른 파트의 `entity / repository / service / controller`는 import하지 않는다. **`facade`와 `dto`만** 사용하며, 외부 호출은 소유 Gateway 계약과 DTO를 사용한다.
 2. 같은 파트의 FK는 `@ManyToOne(LAZY)`, 다른 파트의 FK는 `UUID xxxId` 필드로만 보관한다.
 3. `created_by` 등 작성자 컬럼은 관계선 없이 UUID만 보관한다.
-4. 루트의 `ModuleBoundaryTest`가 검사한다: `./gradlew :test --tests com.weave.ModuleBoundaryTest`. 모듈 사이의 의존성은 Gradle과 각 모듈 ArchUnit 테스트가 막는다.
+4. `architecture-test`의 `ModuleBoundaryTest`가 검사한다: `./gradlew :architecture-test:test --tests com.weave.ModuleBoundaryTest`. 모듈 사이의 의존성은 Gradle과 각 모듈 ArchUnit 테스트가 막는다.
 
 ## 명령 (레포 루트에서)
 
@@ -126,8 +127,9 @@ com.weave.<module>
 | 이미지 빌드 | `docker build -f project-service/Dockerfile -t weave-project:local .` |
 | 이미지 빌드 | `docker build -f billing-service/Dockerfile -t weave-billing:local .` |
 | 이미지 빌드 | `docker build -f identity-service/Dockerfile -t weave-identity:local .` |
+| 이미지 빌드 | `docker build -f change-service/Dockerfile -t weave-change:local .` |
 
-이미지 명령을 포함한 모든 명령은 반드시 레포 루트에서 실행한다. `./gradlew :test`의 앞 `:`는 루트 프로젝트만 테스트한다는 뜻이다. JWT 키 로테이션은 [docs/jwt-key-rotation.md](docs/jwt-key-rotation.md)를 참고한다. 변경 처리 DB·전체 앱 통합 테스트는 `WEAVE_DB_TEST=true`와 테스트 DB 설정으로 켜며, fixture 원본은 `change-service/src/test/resources`다. 모듈 이동은 `python3 scripts/move-change-module.py`로 계획을 보고 필요할 때 `--apply`를 붙인다.
+이미지 명령을 포함한 모든 명령은 반드시 레포 루트에서 실행한다. JWT 키 로테이션은 [docs/jwt-key-rotation.md](docs/jwt-key-rotation.md)를 참고한다. DB 통합 테스트는 `WEAVE_DB_TEST=true`와 `DB_URL`(새 데이터베이스 권장, Flyway가 서비스 스키마를 만든다)로 켠다. 테스트 실행에서는 연결 풀을 3개로 줄인다(루트 `build.gradle`). 모듈 이동은 `python3 scripts/move-change-module.py`로 계획을 보고 필요할 때 `--apply`를 붙인다.
 
 ### 청구 서비스 로컬 실행
 
@@ -137,7 +139,7 @@ DB_URL=jdbc:postgresql://localhost:5432/weave DB_USERNAME=weave DB_PASSWORD=weav
   ./gradlew :billing-service:bootRun
 
 # 합의(change-service 8085)·인증(8084)·프로젝트(8083)를 HTTP로 부른다. 넣지 않은 주소의 기능은 503이다.
-IDENTITY_SERVICE_BASE_URL=http://localhost:8084 CHANGE_SERVICE_BASE_URL=http://localhost:8080 PROJECT_SERVICE_BASE_URL=http://localhost:8083 \
+IDENTITY_SERVICE_BASE_URL=http://localhost:8084 CHANGE_SERVICE_BASE_URL=http://localhost:8085 PROJECT_SERVICE_BASE_URL=http://localhost:8083 \
 INTERNAL_SERVICE_TOKEN=<같은-내부-토큰> APP_JWT_SECRET_BASE64=<같은-base64-키> \
 ./gradlew :billing-service:bootRun
 ```
@@ -206,12 +208,27 @@ git fetch monolith
 
 규칙은 파트 접두어로 의미를 구분하고, HTTP 숫자를 코드에 넣지 않으며, 프론트·로그는 `code`를 사용하고, 전 파트 코드 문자열을 중복하지 않는다. GLOBAL 오류를 중복 정의하지 않으며 다른 파트의 `exception` 패키지를 import하지 않는다. `architecture-test`의 `ErrorCodeConventionTest`는 shared-lib·identity-service·project-service·billing-service·change-service의 enum을 검사한다.
 
-## 서비스 로컬 실행
+## 서비스 로컬 실행 (네 서비스를 함께)
 
 ```bash
-docker compose up -d
+docker compose up -d     # Postgres(+ LocalStack S3). SQS·AI까지 쓰려면 weave-infra의 compose.local.yaml(LocalStack S3·SQS)을 쓴다
+
+# 네 서비스가 같은 값을 쓴다 (값은 직접 만들고 출력·커밋하지 않는다)
+export DB_URL=jdbc:postgresql://localhost:5432/weave DB_USERNAME=weave DB_PASSWORD=weave GOOGLE_CLIENT_ID=local
+export APP_JWT_SECRET_BASE64="$(openssl rand -base64 32)" INTERNAL_SERVICE_TOKEN="$(openssl rand -hex 24)"
+export IDENTITY_SERVICE_BASE_URL=http://localhost:8084 PROJECT_SERVICE_BASE_URL=http://localhost:8083 \
+       BILLING_SERVICE_BASE_URL=http://localhost:8082 CHANGE_SERVICE_BASE_URL=http://localhost:8085 \
+       APP_JWT_JWK_SET_URI=http://localhost:8084/.well-known/jwks.json
+
+./gradlew :identity-service:bootRun   # 터미널마다 하나씩 (RS256 서명 키는 identity의 application-secret.yml)
+./gradlew :project-service:bootRun
+./gradlew :billing-service:bootRun
 ./gradlew :change-service:bootRun
 ```
+
+- local 프로필은 identity 주소가 없으면 개발용 헤더(`X-Dev-*`)로 사용자를 받는다. 위처럼 identity를 띄우고 주소를 넣으면 JWT로 받는다.
+- 서비스를 하나만 띄우면 그 서비스가 부르는 다른 서비스 기능은 503(`…_EXTERNAL_NOT_CONNECTED`)이다.
+- 컨테이너로 네 서비스 + AI + LocalStack을 함께 띄우는 스크립트와 결과는 project-docs `task/infra/1120-msa/test`에 있다.
 
 루트는 빌드 묶음이며 실행 앱이 아니다. 스키마 변경은 각 서비스의 `src/main/resources/db/<서비스>/`에 추가하며 자세한 절차는 [docs/migrations/README.md](docs/migrations/README.md)를 따른다.
 
