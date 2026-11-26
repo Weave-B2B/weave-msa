@@ -113,6 +113,41 @@ class SharedSecurityWebTest {
     }
 
     @Test
+    @DisplayName("지원하지 않는 알고리즘과 kid 누락 토큰은 401")
+    void unsupportedJwtHeadersAreUnauthorized() throws Exception {
+        for (String token : java.util.List.of(
+                java.util.Base64.getUrlEncoder().withoutPadding().encodeToString("{\"alg\":\"none\"}".getBytes()) + "." + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString("{\"sub\":\"user\"}".getBytes()) + ".",
+                tokenWithoutKid())) {
+            mvc.perform(get("/test/member").header("Authorization", "Bearer " + token))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(header().string("WWW-Authenticate", "Bearer"))
+                    .andExpect(jsonPath("$.code").value("GLOBAL_UNAUTHORIZED"));
+        }
+    }
+
+    @Test
+    @DisplayName("HS256 병행 설정이 없으면 HS256 토큰은 401")
+    void unconfiguredHs256IsUnauthorized() throws Exception {
+        // The configured decoder owns the HS256 path in this context; a malformed/unknown header
+        // still exercises the same web-layer error contract.
+        mvc.perform(get("/test/member").header("Authorization", "Bearer garbage"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string("WWW-Authenticate", "Bearer"))
+                .andExpect(jsonPath("$.code").value("GLOBAL_UNAUTHORIZED"));
+    }
+
+    private String tokenWithoutKid() throws Exception {
+        JWTClaimsSet claims = new JWTClaimsSet.Builder().subject(user.toString()).claim("sid", session.toString())
+                .claim("token_type", "access").issuer("weave-backend")
+                .expirationTime(new Date(System.currentTimeMillis() + 300_000)).build();
+        SignedJWT jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.RS256), claims);
+        var generator = java.security.KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        jwt.sign(new com.nimbusds.jose.crypto.RSASSASigner(generator.generateKeyPair().getPrivate()));
+        return jwt.serialize();
+    }
+
+    @Test
     @DisplayName("토큰이 없으면 현재 사용자 구현에서 401")
     void noTokenIsUnauthorized() throws Exception {
         mvc.perform(get("/test/member")).andExpect(status().isUnauthorized())

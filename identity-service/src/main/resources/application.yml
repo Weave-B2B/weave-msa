@@ -53,7 +53,11 @@ app:
     google:
       client-id: ${GOOGLE_CLIENT_ID}
     jwt:
-      secret-base64: ${APP_JWT_SECRET_BASE64}
+      secret-base64: ${APP_JWT_SECRET_BASE64:}
+      rsa:
+        private-key: ${APP_JWT_RSA_PRIVATE_KEY:}
+        key-id: ${APP_JWT_RSA_KEY_ID:}
+        previous-public-keys: ${APP_JWT_RSA_PREVIOUS_PUBLIC_KEYS:}
       access-token-ttl-seconds: ${APP_ACCESS_TOKEN_TTL_SECONDS:3600}
       refresh-token-ttl-seconds: ${APP_REFRESH_TOKEN_TTL_SECONDS:1209600}
     refresh-cookie:
