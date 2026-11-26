@@ -80,22 +80,23 @@ public class SharedSecurityAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    JwtDecoder sharedJwtDecoder(@Value("${app.security.jwt.secret-base64:}") String value) {
-        if (value == null || value.isBlank()) {
+    JwtDecoder sharedJwtDecoder(@Value("${app.security.jwt.secret-base64:}") String value,
+                                @Value("${app.security.jwt.jwk-set-uri:}") String jwkSetUri) {
+        if ((value == null || value.isBlank()) && (jwkSetUri == null || jwkSetUri.isBlank())) {
             throw new IllegalStateException(
-                    "app.security.jwt.secret-base64(APP_JWT_SECRET_BASE64)는 필수입니다.");
+                    "app.security.jwt.secret-base64(APP_JWT_SECRET_BASE64) 또는 app.security.jwt.jwk-set-uri는 필수입니다.");
         }
-        final byte[] bytes;
-        try {
-            bytes = Base64.getDecoder().decode(value);
-        } catch (IllegalArgumentException e) {
-            throw new IllegalStateException("JWT secret은 유효한 Base64여야 합니다.", e);
+        NimbusJwtDecoder hs = null;
+        if (value != null && !value.isBlank()) {
+          final byte[] bytes;
+          try { bytes = Base64.getDecoder().decode(value); } catch (IllegalArgumentException e) { throw new IllegalStateException("JWT secret은 유효한 Base64여야 합니다.", e); }
+          if (bytes.length < 32) throw new IllegalStateException("JWT secret은 Base64 디코딩 후 32바이트 이상이어야 합니다.");
+          hs = NimbusJwtDecoder.withSecretKey(new SecretKeySpec(bytes, "HmacSHA256")).macAlgorithm(MacAlgorithm.HS256).build();
         }
-        if (bytes.length < 32) {
-            throw new IllegalStateException("JWT secret은 Base64 디코딩 후 32바이트 이상이어야 합니다.");
+        NimbusJwtDecoder rs = null;
+        if (jwkSetUri != null && !jwkSetUri.isBlank()) {
+            rs = NimbusJwtDecoder.withJwkSetUri(jwkSetUri).build();
         }
-        SecretKey key = new SecretKeySpec(bytes, "HmacSHA256");
-        NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
         OAuth2TokenValidator<Jwt> claims = jwt -> {
             if (!"access".equals(jwt.getClaimAsString("token_type"))
                     || !StringUtils.hasText(jwt.getClaimAsString("sid"))) {
@@ -103,9 +104,10 @@ public class SharedSecurityAutoConfiguration {
             }
             return OAuth2TokenValidatorResult.success();
         };
-        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
-                JwtValidators.createDefaultWithIssuer("weave-backend"), claims));
-        return decoder;
+        var validator = new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefaultWithIssuer("weave-backend"), claims);
+        if (hs != null) hs.setJwtValidator(validator);
+        if (rs != null) rs.setJwtValidator(validator);
+        return new RoutingJwtDecoder(hs, rs);
     }
 
     @Bean
