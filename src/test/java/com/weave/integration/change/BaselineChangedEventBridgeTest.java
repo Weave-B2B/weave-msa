@@ -3,6 +3,7 @@ package com.weave.integration.change;
 import com.weave.changerequest.entity.ChangeRequest;
 import com.weave.changerequest.repository.ChangeRequestRepository;
 import com.weave.changerequest.service.BaselineChangedListener;
+import com.weave.changerequest.service.ReanalysisMarker;
 import com.weave.project.dto.BaselineChangedEvent;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -29,7 +30,7 @@ class BaselineChangedEventBridgeTest {
     private AnnotationConfigApplicationContext context() {
         var context = new AnnotationConfigApplicationContext();
         context.registerBean(TransactionalEventListenerFactory.class);
-        context.registerBean(BaselineChangedListener.class, () -> new BaselineChangedListener(requests));
+        context.registerBean(BaselineChangedListener.class, () -> new BaselineChangedListener(new ReanalysisMarker(requests)));
         context.registerBean(BaselineChangedEventBridge.class, () -> new BaselineChangedEventBridge(context));
         context.refresh();
         return context;

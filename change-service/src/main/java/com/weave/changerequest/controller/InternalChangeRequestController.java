@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -17,12 +16,23 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import com.weave.changerequest.service.ReanalysisMarker;
+import java.time.OffsetDateTime;
 
 @RestController
 @RequestMapping("/internal/v1/change-requests")
-@RequiredArgsConstructor
 public class InternalChangeRequestController {
     private final ChangeRequestFacade changeRequestFacade;
+    private final ReanalysisMarker reanalysisMarker;
+    public InternalChangeRequestController(ChangeRequestFacade changeRequestFacade, ReanalysisMarker reanalysisMarker) {
+        this.changeRequestFacade = changeRequestFacade;
+        this.reanalysisMarker = reanalysisMarker;
+    }
+
+    @PostMapping("/baseline-changed")
+    public Map<String, Long> baselineChanged(@Valid @RequestBody BaselineChangedRequest request) {
+        return Map.of("markedCount", reanalysisMarker.markForBaselineChange(request.projectId(), request.previousBaselineId()));
+    }
 
     @PostMapping("/counts")
     public Map<UUID, ChangeRequestCountsResponse> counts(@Valid @RequestBody ProjectIdsRequest request) {
@@ -38,4 +48,7 @@ public class InternalChangeRequestController {
 
     public record ProjectIdsRequest(@NotNull List<@NotNull UUID> projectIds) {
     }
+    public record BaselineChangedRequest(@NotNull UUID projectId, UUID previousBaselineId, @NotNull UUID newBaselineId,
+                                         @NotNull Integer newBaselineVersionNo, @NotNull UUID changedBy,
+                                         @NotNull OffsetDateTime changedAt) {}
 }

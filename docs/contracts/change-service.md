@@ -24,3 +24,4 @@
 
 - `POST /internal/v1/change-requests/counts`: `{projectIds:[UUID...]}`를 받아 `200 {"<projectId>":{"openCount":1,"totalCount":2}}`를 반환한다. 빈 배열은 빈 객체다.
 - `GET /internal/v1/change-requests/reanalysis-targets/count?baselineId=<UUID>`: `200 {"count":1}`을 반환한다. baselineId 누락·형식 오류는 `400 GLOBAL_INVALID_INPUT`이다.
+- `POST /internal/v1/change-requests/baseline-changed`: `{projectId,previousBaselineId,newBaselineId,newBaselineVersionNo,changedBy,changedAt}`를 받아 진행 중 변경 요청을 잠그고 표시한다. `200 {"markedCount":1}`. `previousBaselineId`가 null이면 0이다.
