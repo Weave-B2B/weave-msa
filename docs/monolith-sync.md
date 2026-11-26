@@ -7,7 +7,7 @@
 
 | 모듈 | 모놀리스 경로 | 마지막으로 반영한 모놀리스 커밋 | 반영한 날 | 상태 |
 | --- | --- | --- | --- | --- |
-| `billing-service` | `src/{main,test}/java/com/weave/billing` | `988e57d` | 2026-11-26 | #92 미청구 합산 반영. 합의 조회는 `HttpBillingExternalGateway`(change 내부 API), 그 밖 외부 호출은 연결 전 |
+| `billing-service` | `src/{main,test}/java/com/weave/billing` | `988e57d` | 2026-11-26 | #92 미청구 합산 반영. 외부 호출은 모두 `HttpBillingExternalGateway`로 연결(합의 → change, 소속·직무·증빙 → project, 권한·감사 → identity) |
 | `shared-lib` | `src/{main,test}/java/com/weave/global` (`global/storage`, `JwtCurrentMemberProvider`, `LocalCurrentMemberProvider` 제외) | `988e57d` | 2026-11-26 | `988e57d` 확인, 해당 패키지 변경 없음 |
 | `change-service/mail` | `src/{main,test}/java/com/weave/mail` | `988e57d` | 2026-11-26 | Gmail 수집 코드 및 원본 V8·V9 반영. Agent 1 제목·요약은 변경 처리 행 기준으로 별도 추적. |
 | `change-service` | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common/ai` | `988e57d` | 2026-11-26 | #115 Agent 1 제목·요약 반영. #18에서 독립 실행 앱(`change` 스키마)으로 전환, 프로젝트·인증은 HTTP 연결 |
