@@ -13,6 +13,9 @@ import org.springframework.http.HttpStatus;
 @RequiredArgsConstructor
 public enum ChangeRequestErrorCode implements ErrorCode {
 
+    EXTERNAL_NOT_CONNECTED(HttpStatus.SERVICE_UNAVAILABLE, "CR_EXTERNAL_NOT_CONNECTED",
+            "변경 처리 외부 서비스가 연결되지 않았습니다.", true),
+
     REVIEW_VERSION_OUTDATED(HttpStatus.CONFLICT, "CR_REVIEW_VERSION_OUTDATED",
             "현재 검토 버전이 변경되었습니다. 다시 조회해 주세요.", false),
     REVIEW_VERSION_NOT_FROZEN(HttpStatus.CONFLICT, "CR_REVIEW_VERSION_NOT_FROZEN",

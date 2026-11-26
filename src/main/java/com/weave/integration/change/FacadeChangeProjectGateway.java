@@ -9,9 +9,11 @@ import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import org.springframework.context.annotation.Primary;
 
 /** 루트 앱의 동기 연결. 변경 처리 모듈에 프로젝트 구현을 포함하지 않는다. */
 @Component
+@Primary
 @RequiredArgsConstructor
 public class FacadeChangeProjectGateway implements ChangeProjectGateway {
     private final ProjectFacade project;

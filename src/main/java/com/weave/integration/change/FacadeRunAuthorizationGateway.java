@@ -6,12 +6,14 @@ import com.weave.run.integration.RunAuthorizationGateway;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import org.springframework.context.annotation.Primary;
 
 /**
  * 루트 앱에서만 사용하는 연결 구현. 변경 처리 모듈로 옮기지 않는다.
  * 분리 전에는 기존 Facade의 권한 검사와 트랜잭션 참여 방식을 유지한다.
  */
 @Component
+@Primary
 @RequiredArgsConstructor
 public class FacadeRunAuthorizationGateway implements RunAuthorizationGateway {
     private final CommonFacade commonFacade;

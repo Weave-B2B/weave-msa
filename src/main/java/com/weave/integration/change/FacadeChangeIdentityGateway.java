@@ -5,8 +5,10 @@ import com.weave.common.facade.CommonFacade;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import org.springframework.context.annotation.Primary;
 
 @Component
+@Primary
 @RequiredArgsConstructor
 public class FacadeChangeIdentityGateway implements ChangeIdentityGateway {
     private final CommonFacade common;

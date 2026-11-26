@@ -13,6 +13,9 @@ import org.springframework.http.HttpStatus;
 @RequiredArgsConstructor
 public enum ScopeErrorCode implements ErrorCode {
 
+    EXTERNAL_NOT_CONNECTED(HttpStatus.SERVICE_UNAVAILABLE, "SCOPE_EXTERNAL_NOT_CONNECTED",
+            "범위 분석 외부 서비스가 연결되지 않았습니다.", true),
+
     // 근거 (item_evidence)
     EVIDENCE_NOT_FOUND(HttpStatus.NOT_FOUND, "SCOPE_EVIDENCE_NOT_FOUND", "근거를 찾을 수 없습니다.", false),
     EVIDENCE_IDS_DUPLICATED(HttpStatus.BAD_REQUEST, "SCOPE_EVIDENCE_IDS_DUPLICATED", "evidenceIds에 중복된 근거가 있습니다.", false),

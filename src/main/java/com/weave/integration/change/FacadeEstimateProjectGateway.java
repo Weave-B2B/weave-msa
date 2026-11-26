@@ -8,9 +8,11 @@ import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import org.springframework.context.annotation.Primary;
 
 /** 루트 앱 전용 연결 구현. 프로젝트 enum·DTO는 여기서 변경 처리 소유 타입으로 변환한다. */
 @Component
+@Primary
 @RequiredArgsConstructor
 public class FacadeEstimateProjectGateway implements EstimateProjectGateway {
     private final ProjectFacade projectFacade;

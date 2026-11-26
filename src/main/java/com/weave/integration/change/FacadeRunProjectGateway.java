@@ -6,11 +6,13 @@ import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import org.springframework.context.annotation.Primary;
 
 /**
  * 루트 앱 전용 연결 구현. 독립 변경 처리 모듈에는 포함하지 않는다.
  */
 @Component
+@Primary
 @RequiredArgsConstructor
 public class FacadeRunProjectGateway implements RunProjectGateway {
     private final ProjectFacade projectFacade;

@@ -13,6 +13,9 @@ import org.springframework.http.HttpStatus;
 @RequiredArgsConstructor
 public enum EstimateErrorCode implements ErrorCode {
 
+    EXTERNAL_NOT_CONNECTED(HttpStatus.SERVICE_UNAVAILABLE, "ESTIMATE_EXTERNAL_NOT_CONNECTED",
+            "견적 외부 서비스가 연결되지 않았습니다.", true),
+
     REVIEW_SNAPSHOT_STALE(HttpStatus.CONFLICT, "ESTIMATE_REVIEW_SNAPSHOT_STALE", "산정 결과가 변경되어 문서 갱신과 재검토가 필요합니다.", false),
     LINE_NOT_FOUND(HttpStatus.NOT_FOUND, "ESTIMATE_LINE_NOT_FOUND", "산정 라인을 찾을 수 없습니다.", false),
     LINE_ALREADY_CONFIRMED(HttpStatus.CONFLICT, "ESTIMATE_LINE_ALREADY_CONFIRMED", "이미 확정된 산정 라인은 수정할 수 없습니다.", false),

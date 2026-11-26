@@ -1,0 +1,70 @@
+spring:
+  application.name: change-service
+  config.import: optional:classpath:application-secret.yml
+  profiles.active: ${SPRING_PROFILES_ACTIVE:local}
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  jpa:
+    open-in-view: false
+    hibernate.ddl-auto: validate
+    properties:
+      hibernate.default_schema: change
+      hibernate.jdbc.time_zone: UTC
+  flyway:
+    enabled: ${SPRING_FLYWAY_ENABLED:true}
+    locations: classpath:db/change
+    schemas: change
+    create-schemas: ${FLYWAY_CREATE_SCHEMAS:true}
+    validate-on-migrate: true
+server.port: ${SERVER_PORT:8080}
+app:
+  security.jwt:
+    secret-base64: ${APP_JWT_SECRET_BASE64:}
+    jwk-set-uri: ${APP_JWT_JWK_SET_URI:}
+  internal:
+    service-token: ${INTERNAL_SERVICE_TOKEN:}
+    max-payload-bytes: 1048576
+  identity:
+    base-url: ${IDENTITY_SERVICE_BASE_URL:}
+    timeout: ${IDENTITY_SERVICE_TIMEOUT:3s}
+  project:
+    base-url: ${PROJECT_SERVICE_BASE_URL:}
+    timeout: ${PROJECT_SERVICE_TIMEOUT:3s}
+  ai:
+    base-url: ${AI_SERVER_BASE_URL:http://localhost:8000}
+    timeout-seconds: ${AI_SERVER_TIMEOUT_SECONDS:30}
+  ai-server:
+    base-url: ${AI_SERVER_BASE_URL:}
+    timeout: ${AI_SERVER_TIMEOUT:5s}
+  calc:
+    policy-status: ${CALC_POLICY_STATUS:SYNTHETIC}
+    vat-taxable: ${CALC_VAT_TAXABLE:true}
+    vat-ratio: ${CALC_VAT_RATIO:0.10}
+    vat-rounding: ${CALC_VAT_ROUNDING:HALF_UP}
+    require-confirmed-policy: ${CALC_REQUIRE_CONFIRMED_POLICY:true}
+  gmail:
+    enabled: ${GMAIL_ENABLED:false}
+    client-id: ${GMAIL_CLIENT_ID:${GOOGLE_CLIENT_ID:}}
+    client-secret: ${GMAIL_CLIENT_SECRET:}
+    redirect-uri: ${GMAIL_REDIRECT_URI:http://localhost:8085/api/v1/mail/gmail/callback}
+    frontend-redirect-url: ${GMAIL_FRONTEND_REDIRECT_URL:}
+    pubsub-topic: ${GMAIL_PUBSUB_TOPIC:}
+    push-audience: ${GMAIL_PUSH_AUDIENCE:}
+    push-service-account: ${GMAIL_PUSH_SERVICE_ACCOUNT:}
+    token-key-base64: ${GMAIL_TOKEN_KEY_BASE64:}
+    watch-label: ${GMAIL_WATCH_LABEL:INBOX}
+    refresh-token-ttl-days: ${GMAIL_REFRESH_TOKEN_TTL_DAYS:}
+  sqs:
+    enabled: ${SQS_ENABLED:false}
+    region: ${AWS_REGION:ap-northeast-2}
+    endpoint: ${SQS_ENDPOINT:}
+    index-request-url: ${SQS_INDEX_REQUEST_URL:}
+    index-result-url: ${SQS_INDEX_RESULT_URL:}
+    analysis-request-url: ${SQS_ANALYSIS_REQUEST_URL:}
+    analysis-result-url: ${SQS_ANALYSIS_RESULT_URL:}
+    visibility-seconds: ${SQS_RESULT_VISIBILITY_SECONDS:60}
+    max-receive-count: ${SQS_MAX_RECEIVE_COUNT:3}
+  mail.log-when-unconfigured: false
+weave.changerequest.initial-progress-status: ${CHANGE_REQUEST_INITIAL_PROGRESS_STATUS:RECEIVED}

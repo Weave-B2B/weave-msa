@@ -6,9 +6,11 @@ import com.weave.estimate.integration.EstimateAuthorizationGateway;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import org.springframework.context.annotation.Primary;
 
 /** 루트 앱 전용 연결 구현. 기존 권한 검사와 예외를 그대로 유지한다. */
 @Component
+@Primary
 @RequiredArgsConstructor
 public class FacadeEstimateAuthorizationGateway implements EstimateAuthorizationGateway {
     private final CommonFacade commonFacade;

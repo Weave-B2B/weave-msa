@@ -13,6 +13,9 @@ import org.springframework.http.HttpStatus;
 @RequiredArgsConstructor
 public enum RunErrorCode implements ErrorCode {
 
+    EXTERNAL_NOT_CONNECTED(HttpStatus.SERVICE_UNAVAILABLE, "RUN_EXTERNAL_NOT_CONNECTED",
+            "실행 외부 서비스가 연결되지 않았습니다.", true),
+
     NOT_FOUND(HttpStatus.NOT_FOUND, "RUN_NOT_FOUND", "Run을 찾을 수 없습니다.", false),
     RESULT_NOT_FOUND(HttpStatus.NOT_FOUND, "RUN_RESULT_NOT_FOUND", "결과를 찾을 수 없습니다.", false),
     INPUT_NOT_FOUND(HttpStatus.NOT_FOUND, "RUN_INPUT_NOT_FOUND", "Run 입력을 찾을 수 없습니다.", false),

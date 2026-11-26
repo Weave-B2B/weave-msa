@@ -1,0 +1,16 @@
+server.port: ${SERVER_PORT:8085}
+spring:
+  jpa:
+    show-sql: true
+    properties.hibernate.format_sql: true
+app:
+  calc.require-confirmed-policy: ${CALC_REQUIRE_CONFIRMED_POLICY:false}
+  mail.log-when-unconfigured: true
+  sqs:
+    endpoint: ${SQS_ENDPOINT:http://localhost:4566}
+    access-key: test
+    secret-key: test
+    index-request-url: ${SQS_INDEX_REQUEST_URL:http://localhost:4566/000000000000/weave-dev-index-request}
+    index-result-url: ${SQS_INDEX_RESULT_URL:http://localhost:4566/000000000000/weave-dev-index-result}
+    analysis-request-url: ${SQS_ANALYSIS_REQUEST_URL:http://localhost:4566/000000000000/weave-dev-analysis-request}
+    analysis-result-url: ${SQS_ANALYSIS_RESULT_URL:http://localhost:4566/000000000000/weave-dev-analysis-result}
