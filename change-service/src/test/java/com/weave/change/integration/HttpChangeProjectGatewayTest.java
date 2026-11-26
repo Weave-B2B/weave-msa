@@ -66,6 +66,6 @@ class HttpChangeProjectGatewayTest {
     private void assertNoContent(String fragment, Throwing action) throws Exception { start(204, ""); action.run(); assertTrue(path().contains(fragment)); }
     private String path() { return requestPath.get(); }
     private final AtomicReference<String> requestPath = new AtomicReference<>();
-    private void start(int status, String body) throws IOException { server = HttpServer.create(new InetSocketAddress(0), 0); server.createContext("/", exchange -> { requestPath.set(exchange.getRequestURI().toString()); exchange.getRequestBody().readAllBytes(); byte[] bytes = body.getBytes(StandardCharsets.UTF_8); exchange.sendResponseHeaders(status, bytes.length); try (var output = exchange.getResponseBody()) { output.write(bytes); } }); server.start(); }
+    private void start(int status, String body) throws IOException { server = HttpServer.create(new InetSocketAddress(0), 0); server.createContext("/", exchange -> { requestPath.set(exchange.getRequestURI().toString()); exchange.getRequestBody().readAllBytes(); byte[] bytes = body.getBytes(StandardCharsets.UTF_8); exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length); try (var output = exchange.getResponseBody()) { output.write(bytes); } }); server.start(); }
     private interface Throwing { void run(); }
 }

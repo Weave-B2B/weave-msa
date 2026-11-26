@@ -114,5 +114,5 @@ class HttpBillingExternalGatewayTest {
     private HttpServer startServer(com.sun.net.httpserver.HttpHandler h) throws IOException { HttpServer value = HttpServer.create(new InetSocketAddress(0), 0); value.createContext("/", h); value.start(); servers.add(value); return value; }
     private String baseUrl(HttpServer value) { return "http://localhost:" + value.getAddress().getPort(); }
     private void start(com.sun.net.httpserver.HttpHandler h) throws IOException { server = HttpServer.create(new InetSocketAddress(0), 0); server.createContext("/", h); server.start(); }
-    private static void respond(HttpExchange e, int status, String body) throws IOException { byte[] bytes = body.getBytes(java.nio.charset.StandardCharsets.UTF_8); e.getResponseHeaders().set("Content-Type", "application/json"); e.sendResponseHeaders(status, bytes.length); try (var out = e.getResponseBody()) { out.write(bytes); } }
+    private static void respond(HttpExchange e, int status, String body) throws IOException { byte[] bytes = body.getBytes(java.nio.charset.StandardCharsets.UTF_8); e.getResponseHeaders().set("Content-Type", "application/json"); e.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length); try (var out = e.getResponseBody()) { out.write(bytes); } }
 }
