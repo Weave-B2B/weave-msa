@@ -13,6 +13,7 @@ import jakarta.persistence.LockModeType;
 public interface BillingCandidateRepository extends JpaRepository<BillingCandidate, UUID> {
     Optional<BillingCandidate> findByAgreementItemId(UUID agreementItemId);
     List<BillingCandidate> findByProjectIdAndEligibilityStatus(UUID projectId, BillingEligibilityStatus status);
+    List<BillingCandidate> findByProjectIdInAndEligibilityStatus(List<UUID> projectIds, BillingEligibilityStatus status);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     List<BillingCandidate> findWithLockByBillingCandidateIdIn(List<UUID> ids);
 }
