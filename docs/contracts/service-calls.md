@@ -2,6 +2,8 @@
 
 ## 설계 결정
 
+기준선 변경은 standalone project에서 BEFORE_COMMIT 동기 HTTP(L-1)로 change-service의 `baseline-changed`를 호출한다. 실패하면 기준선 생성도 롤백한다. 합의 확정 경로(L-2)는 change-service가 project의 `from-agreement`를 호출하고, project는 `fromAgreement=true` 이벤트를 발행하되 change-service를 재호출하지 않는다. 합의 트랜잭션이 이미 변경 요청 잠금을 보유할 수 있어 중복 호출·잠금 엉킴 위험을 피하기 위해서다. 남는 위험은 두 서비스 간 동기 호출의 네트워크 장애와 분산 트랜잭션 경계다.
+
 프로젝트 생성 트랜잭션 안에서 identity의 PM 멤버 등록을 동기 HTTP로 호출한다. 실패하면 프로젝트 저장을 예외로 되돌린다. identity는 같은 프로젝트·회원 조합을 다시 등록해도 기존 멤버를 반환하도록 멱등 처리한다. 멤버 등록 성공 뒤 프로젝트 커밋이 실패하면 프로젝트가 없어 화면에 나오지 않는 고아 멤버 행이 남을 수 있으며, 정기 정리 또는 후속 정리 작업으로 처리한다.
 
 프로젝트 생성용 identity 멤버 등록 API는 project-service가 보낸 `companyId`를 신뢰하고 `projectMembershipGateway.findCompanyId(projectId)` 확인을 건너뛴다. 프로젝트 서비스의 트랜잭션이 아직 커밋되지 않아 identity가 프로젝트 서비스에 회사를 되물을 수 없기 때문이다. 호출은 내부 서비스 토큰으로 인증된 프로젝트 소유 서비스에서만 가능하며, 대상 회원·등록자의 같은 회사 활성 상태 검증과 이미 활성인 멤버의 기존 ID 반환은 유지한다. 기존 멤버 등록 API의 회사 ID 재확인 동작은 변경하지 않는다.

@@ -4,14 +4,16 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import com.fasterxml.jackson.databind.ObjectMapper; import com.fasterxml.jackson.databind.SerializationFeature;
 import com.weave.global.exception.*;
 import com.weave.project.dto.*;
 import com.weave.project.entity.enums.JobRoleCode;
 import com.weave.project.exception.ProjectErrorCode;
 import com.weave.project.facade.ProjectFacade;
-import java.math.BigDecimal; import java.time.LocalDate; import java.util.*;
+import java.math.BigDecimal; import java.time.LocalDate; import java.time.OffsetDateTime; import java.util.*;
 import org.junit.jupiter.api.*; import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.mockito.ArgumentCaptor;
 import org.springframework.test.web.servlet.*; import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
@@ -57,4 +59,7 @@ class ProjectServiceInternalControllerTest {
  @Test @DisplayName("현재 단가표 프로젝트 없음") void err6()throws Exception{doThrow(new BusinessException(ProjectErrorCode.NOT_FOUND)).when(f).findCurrentRateCard(p);x(get(p("/rate-cards/current"))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PROJECT_NOT_FOUND"));}
  @Test @DisplayName("토큰 없음") void auth1()throws Exception{m.perform(post(p("/billing-evidence/validate"))).andExpect(status().isUnauthorized());}
  @Test @DisplayName("틀린 토큰") void auth2()throws Exception{m.perform(post(p("/billing-evidence/validate")).header("X-Internal-Token","wrong")).andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("GLOBAL_UNAUTHORIZED"));}
+ @Test @DisplayName("합의 기준선 생성은 경로 프로젝트와 본문을 Facade에 전달하고 결과를 반환한다") void createBaselineFromAgreement()throws Exception{var previous=UUID.randomUUID();var agreement=UUID.randomUUID();var document=UUID.randomUUID();var requestedBy=UUID.randomUUID();var created=OffsetDateTime.parse("2026-11-26T10:00:00Z");when(f.createBaselineFromAgreement(any())).thenReturn(new BaselineCreationResult(b,3,previous,document,created));x(post(p("/baselines/from-agreement")).content(j(Map.of("previousBaselineId",previous,"changeAgreementId",agreement,"agreementDocumentVersionId",document,"baselineEffectiveDate","2026-11-26","changeReason","합의 반영","requestedBy",requestedBy)))).andExpect(status().isOk()).andExpect(jsonPath("$.baselineId").value(b.toString())).andExpect(jsonPath("$.baselineVersionNo").value(3)).andExpect(jsonPath("$.previousBaselineId").value(previous.toString())).andExpect(jsonPath("$.documentVersionId").value(document.toString())).andExpect(jsonPath("$.createdAt").value("2026-11-26T10:00:00Z"));var captor=ArgumentCaptor.forClass(AgreementBaselineCommand.class);verify(f).createBaselineFromAgreement(captor.capture());assertEquals(p,captor.getValue().projectId());assertEquals(previous,captor.getValue().previousBaselineId());assertEquals(agreement,captor.getValue().changeAgreementId());assertEquals(document,captor.getValue().agreementDocumentVersionId());assertEquals(LocalDate.of(2026,11,26),captor.getValue().baselineEffectiveDate());assertEquals("합의 반영",captor.getValue().changeReason());assertEquals(requestedBy,captor.getValue().requestedBy());}
+ @Test @DisplayName("합의 기준선 생성의 기준선 오류를 상태와 코드로 반환한다") void createBaselineFromAgreementError()throws Exception{doThrow(new BusinessException(ProjectErrorCode.BASELINE_OUTDATED)).when(f).createBaselineFromAgreement(any());x(post(p("/baselines/from-agreement")).content(j(Map.of("baselineEffectiveDate","2026-11-26","changeReason","합의 반영")))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("PROJECT_BASELINE_OUTDATED"));}
+ @Test @DisplayName("합의 기준선 생성은 토큰이 없으면 401을 반환한다") void createBaselineFromAgreementRequiresToken()throws Exception{m.perform(post(p("/baselines/from-agreement")).contentType("application/json").content("{}" )).andExpect(status().isUnauthorized());}
 }

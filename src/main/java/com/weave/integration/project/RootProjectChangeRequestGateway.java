@@ -19,4 +19,6 @@ public class RootProjectChangeRequestGateway implements ProjectChangeRequestGate
         return result;
     }
     public long countReanalysisTargets(UUID baselineId) { return changeRequestFacade.countReanalysisTargets(baselineId); }
+    /** 루트에서는 이벤트 브리지가 같은 프로세스로 전달하므로 중복 표시하지 않는다. */
+    public void notifyBaselineChanged(BaselineChangeNotice notice) { }
 }

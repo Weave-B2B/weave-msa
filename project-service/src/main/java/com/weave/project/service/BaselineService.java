@@ -103,10 +103,21 @@ public class BaselineService {
                 change.changeReason(), createdBy);
     }
 
+    @Transactional
+    public BaselineCreateResponse createWithNewVersionFromAgreement(Project project, DocumentVersion newVersion,
+                                                                    BaselineChangeRequest change, UUID createdBy) {
+        return createWithNewVersion(project, newVersion, JudgmentRole.BASELINE, change.baselineEffectiveDate(), change.changeReason(), createdBy, true);
+    }
+
     /** A-12·A-13 기준선 변경 옵션. 호출하는 쪽에서 프로젝트를 잠근 상태여야 한다 */
     @Transactional
     public BaselineCreateResponse createWithNewVersion(Project project, DocumentVersion newVersion, JudgmentRole role,
                                                        LocalDate effectiveDate, String changeReason, UUID createdBy) {
+        return createWithNewVersion(project, newVersion, role, effectiveDate, changeReason, createdBy, false);
+    }
+
+    private BaselineCreateResponse createWithNewVersion(Project project, DocumentVersion newVersion, JudgmentRole role,
+                                                       LocalDate effectiveDate, String changeReason, UUID createdBy, boolean fromAgreement) {
         UUID documentId = newVersion.getDocument().getDocumentId();
         List<BaselineDocumentInput> inputs = new ArrayList<>();
         findActive(project).ifPresent(current -> baselineDocumentRepository.findWithVersionByBaseline(current).stream()
@@ -114,7 +125,7 @@ public class BaselineService {
                 .forEach(bd -> inputs.add(new BaselineDocumentInput(bd.getDocumentVersion().getDocumentVersionId(),
                         bd.getJudgmentRole()))));
         inputs.add(new BaselineDocumentInput(newVersion.getDocumentVersionId(), role));
-        return createBaseline(project, inputs, effectiveDate, changeReason, createdBy);
+        return createBaseline(project, inputs, effectiveDate, changeReason, createdBy, fromAgreement);
     }
 
     // ===== 현재 기준선에서 바꾸기 (모두 새 기준선 #N+1로 기록) =====
@@ -302,6 +313,12 @@ public class BaselineService {
 
     private BaselineCreateResponse createBaseline(Project project, List<BaselineDocumentInput> inputs,
                                                   LocalDate effectiveDate, String changeReason, UUID createdBy) {
+        return createBaseline(project, inputs, effectiveDate, changeReason, createdBy, false);
+    }
+
+    private BaselineCreateResponse createBaseline(Project project, List<BaselineDocumentInput> inputs,
+                                                  LocalDate effectiveDate, String changeReason, UUID createdBy,
+                                                  boolean fromAgreement) {
         if (inputs.isEmpty()) {
             throw new BusinessException(ProjectErrorCode.BASELINE_EMPTY);
         }
@@ -328,7 +345,7 @@ public class BaselineService {
                 : Math.toIntExact(projectChangeRequestGateway.countReanalysisTargets(previousBaselineId));
         // B가 같은 트랜잭션(BEFORE_COMMIT)에서 받아 대상 CR을 재분석 필요로 표시한다
         eventPublisher.publishEvent(new BaselineChangedEvent(project.getProjectId(), previousBaselineId,
-                baseline.getBaselineId(), baseline.getBaselineVersionNo(), createdBy, baseline.getCreatedAt()));
+                baseline.getBaselineId(), baseline.getBaselineVersionNo(), createdBy, baseline.getCreatedAt(), fromAgreement));
         return new BaselineCreateResponse(baseline.getBaselineId(), baseline.getBaselineVersionNo(),
                 previousBaselineId, reanalysisTargetCount, processingWarnings(versions));
     }

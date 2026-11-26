@@ -20,4 +20,14 @@ class RootProjectChangeRequestGatewayTest {
         assertEquals(5, result.get(project).totalCount());
         verify(facade).countChangeRequests(List.of(project));
     }
+
+    @Test
+    void notifyBaselineChangedDoesNothing() {
+        ChangeRequestFacade facade = mock(ChangeRequestFacade.class);
+        new RootProjectChangeRequestGateway(facade).notifyBaselineChanged(
+                new com.weave.project.integration.ProjectChangeRequestGateway.BaselineChangeNotice(
+                        UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 2, UUID.randomUUID(),
+                        java.time.OffsetDateTime.now()));
+        verifyNoInteractions(facade);
+    }
 }

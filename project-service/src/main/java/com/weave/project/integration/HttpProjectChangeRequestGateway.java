@@ -19,5 +19,8 @@ public class HttpProjectChangeRequestGateway implements ProjectChangeRequestGate
         return client.post("/internal/v1/change-requests/counts", Map.of("projectIds", ids), new ParameterizedTypeReference<Map<UUID,ChangeRequestCount>>() {});
     }
     public long countReanalysisTargets(UUID baselineId) { return client.get("/internal/v1/change-requests/reanalysis-targets/count?baselineId={baselineId}", CountResponse.class, baselineId).count(); }
+    public void notifyBaselineChanged(BaselineChangeNotice notice) {
+        client.post("/internal/v1/change-requests/baseline-changed", notice, Map.class);
+    }
     record CountResponse(long count) {}
 }

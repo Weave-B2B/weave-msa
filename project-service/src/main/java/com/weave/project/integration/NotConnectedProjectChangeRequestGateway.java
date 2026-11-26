@@ -12,4 +12,5 @@ public class NotConnectedProjectChangeRequestGateway implements ProjectChangeReq
     private BusinessException unavailable() { return new BusinessException(ProjectErrorCode.EXTERNAL_NOT_CONNECTED); }
     public Map<UUID,ChangeRequestCount> countChangeRequests(Collection<UUID> a) { throw unavailable(); }
     public long countReanalysisTargets(UUID a) { throw unavailable(); }
+    public void notifyBaselineChanged(BaselineChangeNotice a) { throw unavailable(); }
 }
