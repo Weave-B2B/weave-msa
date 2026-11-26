@@ -54,6 +54,11 @@ import com.weave.run.entity.RunInput;
 import com.weave.run.entity.RunStatus;
 import com.weave.run.repository.RunInputRepository;
 import com.weave.run.service.RunStateService;
+import com.weave.integration.project.RootProjectChangeRequestGateway;
+import com.weave.integration.project.RootProjectIdentityGateway;
+import com.weave.integration.change.FacadeEstimateProjectGateway;
+import com.weave.integration.change.FacadeRunAuthorizationGateway;
+import com.weave.integration.change.FacadeRunProjectGateway;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -96,6 +101,11 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
         BaselineService.class,
         EstimateCalculationService.class,
         RunStateService.class,
+        FacadeEstimateProjectGateway.class,
+        FacadeRunAuthorizationGateway.class,
+        FacadeRunProjectGateway.class,
+        RootProjectChangeRequestGateway.class,
+        RootProjectIdentityGateway.class,
         RateCardImportPersistenceIntegrationTest.Config.class
 })
 class RateCardImportPersistenceIntegrationTest {
@@ -117,7 +127,7 @@ class RateCardImportPersistenceIntegrationTest {
         }
     }
 
-    private static final Path TEMPLATES_DIR = Path.of("src/test/resources/templates").toAbsolutePath().normalize();
+    private static final Path TEMPLATES_DIR = Path.of("project-service/src/test/resources/templates").toAbsolutePath().normalize();
 
     @Autowired private ProjectRepository projectRepository;
     @Autowired private JobRoleRepository jobRoleRepository;
