@@ -5,6 +5,7 @@ import com.weave.changerequest.dto.ChangeRequestListResponse;
 import com.weave.changerequest.repository.ChangeRequestRepository;
 import com.weave.changerequest.repository.ChangeRequestSpecifications;
 import com.weave.changerequest.repository.RequestItemRepository;
+import com.weave.changerequest.repository.RequestSourceRepository;
 import com.weave.scope.dto.ScopeSummary;
 import com.weave.scope.dto.ScopeSummaryQuery;
 import com.weave.scope.facade.ScopeFacade;
@@ -20,6 +21,9 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 import java.util.List;
 import java.util.Map;
@@ -41,6 +45,7 @@ public class ChangeRequestListService {
     private final ChangeProjectGateway projectFacade;
     private final ChangeIdentityGateway commonFacade;
     private final RequestItemRepository requestItemRepository;
+    private final RequestSourceRepository requestSourceRepository;
     private final ScopeFacade scopeFacade;
 
     public ChangeRequestListResponse getList(
@@ -140,6 +145,9 @@ public class ChangeRequestListService {
                 ? Map.of()
                 : scopeFacade.summarize(summaryQueries);
 
+        Map<UUID, String> aiTitles = firstSourceTitles(result.getContent().stream()
+                .map(cr -> cr.getChangeRequestId()).toList());
+
         var items = result.getContent().stream()
                 .map(changeRequest ->
                         new ChangeRequestListResponse.ItemResponse(
@@ -148,6 +156,7 @@ public class ChangeRequestListService {
                                 changeRequest.getCompanyMemberId(),
                                 changeRequest.getCrNumber(),
                                 changeRequest.getChangeRequestTitle(),
+                                aiTitles.get(changeRequest.getChangeRequestId()),
                                 changeRequest.getPriority(),
                                 changeRequest.getProgressStatus(),
                                 changeRequest.getNeedsReanalysis(),
@@ -166,5 +175,20 @@ public class ChangeRequestListService {
                 result.getTotalPages(),
                 result.hasNext()
         );
+    }
+
+    /** 변경 요청별 첫 원문의 AI 제목. 회신 메일 제목이 아니라 최초 요청 메일 기준이다 */
+    private Map<UUID, String> firstSourceTitles(List<UUID> changeRequestIds) {
+        Map<UUID, String> titles = new HashMap<>();
+        if (changeRequestIds.isEmpty()) {
+            return titles;
+        }
+        Set<UUID> seen = new HashSet<>();
+        for (var row : requestSourceRepository.findTitles(changeRequestIds)) {
+            if (seen.add(row.getChangeRequestId()) && row.getTitle() != null) {
+                titles.put(row.getChangeRequestId(), row.getTitle());
+            }
+        }
+        return titles;
     }
 }

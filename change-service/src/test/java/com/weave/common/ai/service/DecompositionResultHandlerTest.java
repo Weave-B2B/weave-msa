@@ -176,6 +176,6 @@ class DecompositionResultHandlerTest {
     void savesSummaryOnLatestSource() throws Exception {
         handler.onCompleted(aiAnalysisId, reviewVersionId, output("READY"));
 
-        verify(changeRequestFacade).updateSourceSummary(requestSourceId, "상품 리뷰 기능 추가 요청.");
+        verify(changeRequestFacade).updateSourceAnalysis(requestSourceId, "상품 리뷰 기능 추가 요청.", null);
     }
 }

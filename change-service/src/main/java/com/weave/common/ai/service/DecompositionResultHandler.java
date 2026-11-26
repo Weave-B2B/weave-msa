@@ -82,7 +82,7 @@ public class DecompositionResultHandler implements AiResultHandler {
             changeRequestFacade.saveRequestItems(review.projectId(), review.changeRequestId(), reviewVersionId,
                     requestedBy, new SaveRequestItemsRequest(draft.itemRevision(), "AI Agent 1 요청 구조화 자동 반영", items));
         }
-        changeRequestFacade.updateSourceSummary(source.requestSourceId(), response.summary());
+        changeRequestFacade.updateSourceAnalysis(source.requestSourceId(), response.summary(), response.title());
         int functionCount = (int) changeRequestFacade.getReviewItems(reviewVersionId).items().stream()
                 .filter(i -> DEFAULT_ITEM_TYPE.equalsIgnoreCase(i.itemType()))
                 .count();

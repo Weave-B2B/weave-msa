@@ -90,6 +90,7 @@ public class ChangeRequestQueryService {
                 .map(source -> new ChangeRequestDetailResponse.SourceResponse(
                         source.getRequestSourceId(),
                         source.getRequestOriginalText(),
+                        source.getSummary(),
                         source.getRequester(),
                         source.getRequestRecipient(),
                         source.getRequestChannel(),
