@@ -13,6 +13,7 @@
 | `DB_PASSWORD` | DB 비밀번호 | compose 기준 `weave` |
 | `GOOGLE_CLIENT_ID` | Google OAuth 클라이언트 ID | 팀 공유 채널에서 받는다 |
 | `APP_JWT_SECRET_BASE64` | JWT 서명 키 (Base64, 32바이트 이상) | `openssl rand -base64 32`로 생성한다 |
+| `INTERNAL_SERVICE_TOKEN` | identity 내부 API 인증 토큰 | identity와 billing에 같은 값으로 설정한다 |
 
 로컬에서는 `application-secret.example.yml`을 `application-secret.yml`로 복사해서 값을 채운다. 이 파일은 git에 올리지 않는다.
 
@@ -39,6 +40,8 @@ cp src/main/resources/application-secret.example.yml src/main/resources/applicat
 | `MAIL_FROM` | `MAIL_USERNAME` | 보내는 사람 주소 (Gmail은 로그인 계정과 같아야 한다) |
 | `MAIL_FROM_NAME` | `Weave` | 보내는 사람 이름 |
 | `APP_WEB_BASE_URL` | `http://localhost:5173` | 비밀번호 재설정 메일 링크(`<주소>/#/password-new?token=…`)에 쓰는 프론트 주소 |
+| `IDENTITY_SERVICE_BASE_URL` | (비어 있음) | billing의 identity-service 주소. 로컬 billing은 `http://localhost:8084`를 secret 예시에 사용한다 |
+| `IDENTITY_SERVICE_TIMEOUT` | `PT3S` | billing→identity 연결·읽기 타임아웃 |
 
 ### Gmail 자동 수집 (선택, #111)
 
