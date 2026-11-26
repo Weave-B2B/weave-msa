@@ -13,6 +13,10 @@
 | `DB_PASSWORD` | DB 비밀번호 | compose 기준 `weave` |
 | `GOOGLE_CLIENT_ID` | Google OAuth 클라이언트 ID | 팀 공유 채널에서 받는다 |
 | `APP_JWT_SECRET_BASE64` | JWT 서명 키 (Base64, 32바이트 이상) | `openssl rand -base64 32`로 생성한다 |
+| `APP_JWT_RSA_PRIVATE_KEY` | identity RS256 PKCS#8 PEM 개인키 | Secrets Manager → ExternalSecret 주입 |
+| `APP_JWT_RSA_KEY_ID` | identity 현재 RSA `kid` | 개인키 설정 시 필수 |
+| `APP_JWT_RSA_PREVIOUS_PUBLIC_KEYS` | 이전 공개키 목록 (`kid=Base64(X.509 DER 공개키)`, 쉼표 구분) | 키 로테이션 기간에만 설정 |
+| `APP_JWT_JWK_SET_URI` | 서비스가 읽을 identity JWKS 주소 | 예: `http://localhost:8084/.well-known/jwks.json` |
 | `INTERNAL_SERVICE_TOKEN` | identity 내부 API 인증 토큰 | identity와 billing에 같은 값으로 설정한다 |
 
 로컬에서는 `application-secret.example.yml`을 `application-secret.yml`로 복사해서 값을 채운다. 이 파일은 git에 올리지 않는다.
@@ -99,6 +103,7 @@ Repo Variables는 Settings > Secrets and variables > Actions > Variables에서 �
 ## 4. 운영 배포 체크리스트
 
 - [ ] 필수 변수 5개(`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `GOOGLE_CLIENT_ID`, `APP_JWT_SECRET_BASE64`)를 Secret으로 주입했다.
+- [ ] identity-service에 `APP_JWT_RSA_PRIVATE_KEY`·`APP_JWT_RSA_KEY_ID`를, JWT를 검증하는 서비스에 `APP_JWT_JWK_SET_URI`를 넣었다 (RS256). `APP_JWT_SECRET_BASE64`는 HS256 병행 기간에만 둔다.
 - [ ] HTTPS 환경에서 `APP_REFRESH_COOKIE_SECURE=true`로 설정했다.
 - [ ] `CORS_ALLOWED_ORIGINS`에 실제 프론트엔드 도메인을 넣었다.
 - [ ] `S3_BUCKET`을 실제 버킷 이름으로 지정했다. 지정하지 않으면 `weave-files`가 된다.

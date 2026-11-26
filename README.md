@@ -40,6 +40,8 @@ Java 패키지 이름(`com.weave.billing` 등)은 모놀리스와 같다. 파일
 
 ## 명령 (레포 루트에서)
 
+JWT RS256 전환 및 키 로테이션 절차는 [docs/jwt-key-rotation.md](docs/jwt-key-rotation.md)를 참고한다. 전환 기간에는 identity의 RS256과 기존 HS256을 함께 검증할 수 있다.
+
 | 하고 싶은 것 | 명령 |
 | --- | --- |
 | 전체 빌드 + 테스트 | `./gradlew build` (루트 앱 테스트는 PostgreSQL 필요) |
@@ -174,6 +176,8 @@ com.weave.<module>
 docker compose up -d      # PostgreSQL 16 + pgvector
 ./gradlew :bootRun        # 루트 앱. local 프로필: schema는 Flyway(db/migration)가 만들고 앱은 validate만 한다
 ```
+
+identity 전환 로컬 리허설(모놀리스로 로그인 → 데이터 이전 → identity에서 같은 토큰·쿠키 사용): `./gradlew bootJar :identity-service:bootJar && bash scripts/cutover/identity/rehearsal.sh` (로컬 Postgres 필요). 실제 전환 절차는 `docs/cutover/identity-service.md`.
 
 스키마 변경은 `db/manual`이 아니라 `src/main/resources/db/migration/V<번호>__<설명>.sql`로 추가한다. 자세한 절차와 기존 DB 적용 방법은 [docs/migrations/README.md](docs/migrations/README.md)를 참고한다.
 
