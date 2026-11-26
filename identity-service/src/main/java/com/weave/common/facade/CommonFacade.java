@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -77,11 +78,23 @@ public class CommonFacade {
     @Transactional
     public UUID addProjectMember(UUID companyId, UUID projectId, UUID companyMemberId,
                                  ProjectRole projectRole, UUID addedBy) {
-        require(companyId, "companyId"); require(projectId, "projectId"); require(companyMemberId, "companyMemberId"); require(addedBy, "addedBy");
-        if (projectRole == null) throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "projectRole은 필수입니다.");
+        validateProjectMemberArguments(companyId, projectId, companyMemberId, projectRole, addedBy);
         UUID projectCompanyId = projectMembershipGateway.findCompanyId(projectId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "프로젝트를 찾을 수 없습니다."));
         if (!companyId.equals(projectCompanyId)) throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "프로젝트 회사가 일치하지 않습니다.");
+        return addProjectMemberAfterCompanyValidation(companyId, projectId, companyMemberId, projectRole, addedBy);
+    }
+
+    /** 프로젝트 서비스가 아직 커밋하지 않은 생성 중 프로젝트에 멤버를 등록한다. */
+    @Transactional
+    public UUID addProjectMemberForNewProject(UUID companyId, UUID projectId, UUID companyMemberId,
+                                              ProjectRole projectRole, UUID addedBy) {
+        validateProjectMemberArguments(companyId, projectId, companyMemberId, projectRole, addedBy);
+        return addProjectMemberAfterCompanyValidation(companyId, projectId, companyMemberId, projectRole, addedBy);
+    }
+
+    private UUID addProjectMemberAfterCompanyValidation(UUID companyId, UUID projectId, UUID companyMemberId,
+                                                        ProjectRole projectRole, UUID addedBy) {
         CompanyMember target = companyMemberRepository.findByCompanyMemberIdAndCompany_CompanyId(companyMemberId, companyId)
                 .filter(member -> isActive(member.getMemberStatus()))
                 .orElseThrow(() -> new BusinessException(CommonErrorCode.MEMBER_NOT_FOUND));
@@ -104,7 +117,7 @@ public class CommonFacade {
     @Transactional(readOnly = true)
     public Set<UUID> getProjectIdsOf(UUID companyMemberId) {
         return projectMemberRepository.findAllByCompanyMember_CompanyMemberIdAndRemovedAtIsNull(companyMemberId).stream()
-                .map(ProjectMember::getProjectId).collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+                .map(ProjectMember::getProjectId).collect(Collectors.toCollection(LinkedHashSet::new));
     }
 
     @Transactional(readOnly = true)
@@ -173,6 +186,16 @@ public class CommonFacade {
     private ProjectRole toProjectRole(String role) { return "PM".equalsIgnoreCase(role) || "PROJECT_MANAGER".equalsIgnoreCase(role) ? ProjectRole.PM : ProjectRole.MEMBER; }
     private List<UUID> ids(Collection<UUID> values) { return values == null ? List.of() : values.stream().filter(java.util.Objects::nonNull).distinct().toList(); }
     private void require(UUID value, String name) { if (value == null) throw new BusinessException(GlobalErrorCode.INVALID_INPUT, name + "은 필수입니다."); }
+    private void validateProjectMemberArguments(UUID companyId, UUID projectId, UUID companyMemberId,
+                                                ProjectRole projectRole, UUID addedBy) {
+        require(companyId, "companyId");
+        require(projectId, "projectId");
+        require(companyMemberId, "companyMemberId");
+        require(addedBy, "addedBy");
+        if (projectRole == null) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "projectRole은 필수입니다.");
+        }
+    }
     private void requireText(String value, String name) { if (value == null || value.isBlank()) throw new BusinessException(GlobalErrorCode.INVALID_INPUT, name + "은 필수입니다."); }
     private String normalize(String value) { return value.trim().toUpperCase(Locale.ROOT); }
 }

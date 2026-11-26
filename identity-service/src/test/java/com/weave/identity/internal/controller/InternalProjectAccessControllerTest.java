@@ -1,0 +1,118 @@
+package com.weave.identity.internal.controller;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import com.weave.common.dto.MemberSummary;
+import com.weave.common.dto.ProjectRole;
+import com.weave.common.facade.CommonFacade;
+import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
+import com.weave.global.exception.GlobalExceptionHandler;
+import com.weave.identity.internal.IdentityInternalTokenInterceptor;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.DisplayName;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+class InternalProjectAccessControllerTest {
+    private static final String TOKEN = UUID.randomUUID().toString();
+    private final CommonFacade facade = mock(CommonFacade.class);
+    private MockMvc mvc;
+    private final UUID company = UUID.randomUUID();
+    private final UUID project = UUID.randomUUID();
+    private final UUID member = UUID.randomUUID();
+    private final UUID actor = UUID.randomUUID();
+
+    @BeforeEach
+    void setUp() {
+        mvc = MockMvcBuilders.standaloneSetup(new InternalProjectAccessController(facade))
+                .addInterceptors(new IdentityInternalTokenInterceptor(TOKEN))
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+    }
+
+    @Test
+    @DisplayName("지원하는 권한 값을 대소문자 구분 없이 처리한다")
+    void permissionChecksAcceptAllSupportedValuesCaseInsensitively() throws Exception {
+        for (String permission : List.of("ACCESS", "APPROVE", "MANAGE", "access")) {
+            mvc.perform(post("/internal/v1/auth/project-permissions/check").header("X-Internal-Token", TOKEN)
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"companyMemberId\":\"" + member
+                            + "\",\"projectId\":\"" + project + "\",\"permission\":\"" + permission + "\"}"))
+                    .andExpect(status().isNoContent());
+        }
+        verify(facade, times(2)).assertProjectAccess(member, project);
+        verify(facade).assertCanApprove(member, project);
+        verify(facade).validateExecutionPermission(member, project);
+    }
+
+    @Test
+    @DisplayName("잘못된 권한과 필수 필드 누락은 400을 반환한다")
+    void invalidPermissionAndMissingBodyFieldReturn400() throws Exception {
+        mvc.perform(post("/internal/v1/auth/project-permissions/check").header("X-Internal-Token", TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"companyMemberId\":\"" + member
+                        + "\",\"projectId\":\"" + project + "\",\"permission\":\"NOPE\"}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("GLOBAL_INVALID_INPUT"));
+        mvc.perform(post("/internal/v1/auth/project-permissions/check").header("X-Internal-Token", TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"projectId\":\"" + project + "\",\"permission\":\"ACCESS\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("Facade 권한 거부를 403으로 반환한다")
+    void facadeForbiddenIsReturnedAs403() throws Exception {
+        doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN)).when(facade).assertProjectAccess(member, project);
+        mvc.perform(post("/internal/v1/auth/project-permissions/check").header("X-Internal-Token", TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"companyMemberId\":\"" + member
+                        + "\",\"projectId\":\"" + project + "\",\"permission\":\"ACCESS\"}"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("GLOBAL_FORBIDDEN"));
+    }
+
+    @Test
+    @DisplayName("멤버·역할·관리자·감사 API가 계약 필드를 사용한다")
+    void projectMemberRoleManagersIdsAndAuditUseContractFields() throws Exception {
+        UUID projectMember = UUID.randomUUID();
+        when(facade.addProjectMemberForNewProject(company, project, member, ProjectRole.PM, actor)).thenReturn(projectMember);
+        when(facade.getProjectRole(project, member)).thenReturn(java.util.Optional.of(ProjectRole.PM));
+        when(facade.getProjectIdsOf(member)).thenReturn(Set.of(project));
+        when(facade.getProjectManagers(List.of(project))).thenReturn(Map.of(project,
+                List.of(new MemberSummary(member, "Ada", "ada@example.com"))));
+        String token = "X-Internal-Token";
+        mvc.perform(post("/internal/v1/auth/project-members").header(token, TOKEN).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"companyId\":\"" + company + "\",\"projectId\":\"" + project + "\",\"companyMemberId\":\"" + member
+                        + "\",\"role\":\"PM\",\"addedBy\":\"" + actor + "\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.projectMemberId").value(projectMember.toString()));
+        mvc.perform(get("/internal/v1/auth/project-members/role").header(token, TOKEN).param("projectId", project.toString()).param("companyMemberId", member.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("PM"));
+        mvc.perform(get("/internal/v1/auth/members/" + member + "/project-ids").header(token, TOKEN))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0]").value(project.toString()));
+        mvc.perform(post("/internal/v1/auth/project-managers/query").header(token, TOKEN).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"projectIds\":[\"" + project + "\"]}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$['" + project + "'][0].companyMemberId").value(member.toString()))
+                .andExpect(jsonPath("$['" + project + "'][0].memberName").value("Ada"));
+        mvc.perform(post("/internal/v1/auth/audits").header(token, TOKEN).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"companyId\":\"" + company + "\",\"projectId\":\"" + project + "\",\"targetType\":\"PROJECT\",\"targetId\":\"" + project
+                        + "\",\"action\":\"UPDATE\",\"changedBy\":\"" + actor + "\",\"before\":{\"a\":1},\"after\":{\"a\":2},\"occurredAt\":\"2026-11-26T10:00:00+09:00\"}"))
+                .andExpect(status().isNoContent());
+        verify(facade).recordAudit(any());
+    }
+
+    @Test
+    @DisplayName("빈 역할은 204이고 토큰 누락·오류는 401이다")
+    void missingRoleReturns204AndMissingOrWrongTokenReturns401() throws Exception {
+        when(facade.getProjectRole(project, member)).thenReturn(java.util.Optional.empty());
+        mvc.perform(get("/internal/v1/auth/project-members/role").header("X-Internal-Token", TOKEN).param("projectId", project.toString()).param("companyMemberId", member.toString()))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/internal/v1/auth/members/" + member + "/project-ids")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/internal/v1/auth/project-members").header("X-Internal-Token", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isUnauthorized());
+    }
+}

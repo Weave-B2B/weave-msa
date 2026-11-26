@@ -79,3 +79,16 @@
 | 호출 서비스 | `IDENTITY_SERVICE_TIMEOUT` | connect/read timeout. 기본 `3s` |
 
 캐시는 두지 않는다. 로그아웃이나 역할 변경이 즉시 반영되어야 하기 때문이다.
+
+## 프로젝트 권한·멤버십·감사 내부 API
+
+모든 경로는 `X-Internal-Token`이 필요하며 `/internal/v1/auth/**` 인터셉터가 인증한다. 누락·불일치 토큰은 `401 GLOBAL_UNAUTHORIZED`, 필수 필드 누락은 `400 GLOBAL_INVALID_INPUT`이다.
+
+- `POST /internal/v1/auth/project-permissions/check`: `{companyMemberId, projectId, permission}` (`UUID, UUID, ACCESS|APPROVE|MANAGE`)를 받아 성공 시 `204`를 반환한다. 권한 오류는 facade의 `403`을 그대로 반환한다.
+- `POST /internal/v1/auth/project-members`: `{companyId, projectId, companyMemberId, role, addedBy}` (`UUID, UUID, UUID, ProjectRole, UUID`)를 받아 `200 {"projectMemberId":"..."}`를 반환한다.
+- `GET /internal/v1/auth/project-members/role?projectId=...&companyMemberId=...`: `200 {"role":"PM"}` 또는 멤버가 없으면 `204`를 반환한다.
+- `GET /internal/v1/auth/members/{companyMemberId}/project-ids`: `200 ["<projectId>"]`를 반환한다.
+- `POST /internal/v1/auth/project-managers/query`: `{projectIds:[UUID...]}`를 받아 `200 {"<projectId":[{"companyMemberId":"...","memberName":"...","memberEmail":"..."}]}`를 반환한다.
+- `POST /internal/v1/auth/audits`: `AuditRecord`의 `companyId, projectId, targetType, targetId, action, changedBy, before, after, reason, occurredAt`를 받아 성공 시 `204`를 반환한다. `occurredAt`은 ISO-8601 `OffsetDateTime`, before/after는 JSON 객체다.
+
+프로젝트 생성 중에는 project-service가 보낸 `companyId`를 신뢰해 프로젝트 서비스 내부 API로 회사 ID를 재조회하지 않는다. 프로젝트가 아직 커밋되지 않아 조회가 실패하기 때문이다. 내부 토큰으로 인증된 프로젝트 소유 서비스 호출이며, 대상·등록자의 활성 회사 구성원 검증과 멱등성은 그대로 적용한다.
