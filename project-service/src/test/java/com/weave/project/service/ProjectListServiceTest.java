@@ -1,6 +1,7 @@
 package com.weave.project.service;
 
 import com.weave.project.integration.ProjectChangeRequestGateway.ChangeRequestCount;
+import com.weave.project.integration.ProjectBillingGateway;
 import com.weave.project.integration.ProjectChangeRequestGateway;
 import com.weave.project.integration.ProjectIdentityGateway.MemberSummary;
 import com.weave.project.integration.ProjectIdentityGateway.ProjectRole;
@@ -44,6 +45,7 @@ class ProjectListServiceTest {
     private final ProjectRepository projectRepository = mock(ProjectRepository.class);
     private final ProjectIdentityGateway commonFacade = mock(ProjectIdentityGateway.class);
     private final ProjectChangeRequestGateway changeRequestFacade = mock(ProjectChangeRequestGateway.class);
+    private final ProjectBillingGateway billingGateway = mock(ProjectBillingGateway.class);
     @SuppressWarnings("unchecked")
     private final ObjectProvider<ProjectIdentityGateway> provider = mock(ObjectProvider.class);
     private final UUID companyId = UUID.randomUUID();
@@ -56,7 +58,8 @@ class ProjectListServiceTest {
     @BeforeEach
     void setUp() {
         when(provider.getObject()).thenReturn(commonFacade);
-        service = new ProjectListService(projectRepository, provider, changeRequestFacade);
+        service = new ProjectListService(projectRepository, provider, changeRequestFacade, billingGateway);
+        when(billingGateway.getProjectUnbilledSummaries(any())).thenReturn(Map.of());
         mono = project("모노마켓 커머스 구축", "모노마켓", LocalDate.of(2026, 9, 1), LocalDate.of(2026, 11, 27),
                 ProjectStatus.IN_PROGRESS);
         mono.changeDisplayInfo(new BigDecimal("120000000"), "SI 업체");
@@ -119,7 +122,7 @@ class ProjectListServiceTest {
         String csv = new String(service.export(me, new ProjectListQuery(null, ProjectListTab.COMPLETED, null, null, null)),
                 StandardCharsets.UTF_8);
 
-        assertTrue(csv.startsWith("﻿프로젝트명,"));
+        assertTrue(csv.startsWith("프로젝트명,"));
         assertTrue(csv.contains("\"오브리빙, \"\"리뉴얼\"\"\",오브젝트"));
         assertEquals(2, csv.split("\r\n").length);
     }

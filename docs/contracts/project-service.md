@@ -1,5 +1,9 @@
 # project-service 내부 API 계약
 
+## project-service가 부르는 다른 서비스
+
+project-service는 프로젝트 목록 요약의 미청구 금액을 위해 청구 서비스의 `POST /internal/v1/billing/projects/unbilled-summaries`를 호출한다. 주소는 `BILLING_SERVICE_BASE_URL`, timeout은 `BILLING_SERVICE_TIMEOUT`으로 설정한다. 주소가 없으면 미청구 목록을 빈 목록으로 반환하고, 연결 실패·timeout·4xx·5xx는 `PROJECT_EXTERNAL_NOT_CONNECTED`(503)으로 변환한다.
+
 ## 공통
 
 모든 `/internal/**` 요청은 `X-Internal-Token`이 필요하다. `INTERNAL_SERVICE_TOKEN`은 project-service와 호출 서비스에 같은 값으로 설정하며, 비어 있으면 모든 요청을 거부한다. 누락·불일치는 `401`과 `{"code":"GLOBAL_UNAUTHORIZED","message":"내부 서비스 인증에 실패했습니다.","retryable":false}`다.

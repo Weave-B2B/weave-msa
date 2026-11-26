@@ -11,7 +11,7 @@ public record ProjectListSummaryResponse(
         NeedsReview needsReview,
         InProgress inProgress,
         Negotiating negotiating,
-        /** 미청구 — 통화별. F 연결 전에는 빈 목록 */
+        /** 미청구 — 통화별 */
         List<Unbilled> unbilled
 ) {
     /** 확인 필요 N건 — AI 검토 n건 · 승인 n건 (B·C 연결 전 null) */

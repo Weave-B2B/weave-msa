@@ -27,6 +27,9 @@ app:
   identity:
     base-url: ${IDENTITY_SERVICE_BASE_URL:}
     timeout: ${IDENTITY_SERVICE_TIMEOUT:3s}
+  billing:
+    base-url: ${BILLING_SERVICE_BASE_URL:}
+    timeout: ${BILLING_SERVICE_TIMEOUT:3s}
   sqs:
     enabled: ${SQS_ENABLED:false}
     region: ${AWS_REGION:ap-northeast-2}

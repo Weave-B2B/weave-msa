@@ -59,6 +59,10 @@ spring:
       write-bigdecimal-as-plain: true
 
 app:
+  billing:
+    # 프로젝트 목록 미청구 요약 호출 주소 (비우면 미연결로 처리)
+    base-url: ${BILLING_SERVICE_BASE_URL:}
+    timeout: ${BILLING_SERVICE_TIMEOUT:3s}
   ai:
     base-url: ${AI_SERVER_BASE_URL:http://localhost:8000}
     timeout-seconds: ${AI_SERVER_TIMEOUT_SECONDS:30}

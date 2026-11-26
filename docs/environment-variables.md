@@ -48,6 +48,8 @@ cp src/main/resources/application-secret.example.yml src/main/resources/applicat
 | `IDENTITY_SERVICE_TIMEOUT` | `PT3S` | billing→identity 연결·읽기 타임아웃 |
 | `CHANGE_SERVICE_BASE_URL` | (비어 있음) | billing이 합의 내부 API(루트 앱)를 부를 주소. 비어 있으면 합의 조회가 503 `BILLING_EXTERNAL_NOT_CONNECTED` |
 | `CHANGE_SERVICE_TIMEOUT` | `3s` | billing→루트 앱(합의) 연결·읽기 타임아웃 |
+| `BILLING_SERVICE_BASE_URL` | (비어 있음) | 루트 앱이 프로젝트 목록 미청구를 받으려고 부르는 청구 주소. 비어 있으면 미청구는 빈 목록 |
+| `BILLING_SERVICE_TIMEOUT` | `3s` | 루트 앱→billing 연결·읽기 타임아웃 |
 
 ### Gmail 자동 수집 (선택, #111)
 
@@ -91,6 +93,8 @@ project-service는 아래 환경 변수를 읽는다. DB·JWT·내부 서비스 
 | `APP_JWT_JWK_SET_URI` | 빈 값 | RS256 JWT JWKS 주소 |
 | `IDENTITY_SERVICE_BASE_URL` | 빈 값 | identity-service 주소 |
 | `IDENTITY_SERVICE_TIMEOUT` | `3s` | identity-service 연결 타임아웃 |
+| `BILLING_SERVICE_BASE_URL` | 빈 값 | project-service가 청구 내부 API를 호출할 주소 |
+| `BILLING_SERVICE_TIMEOUT` | `3s` | project-service→billing 연결·읽기 타임아웃 |
 | `INTERNAL_SERVICE_TOKEN` | 빈 값 | 내부 서비스 인증 토큰 |
 | `S3_BUCKET` | `weave-files` (local: `weave-dev-files`) | 파일 저장 버킷 |
 | `AWS_REGION` | `ap-northeast-2` | S3/SQS 리전 |
