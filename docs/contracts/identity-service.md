@@ -90,5 +90,7 @@
 - `GET /internal/v1/auth/members/{companyMemberId}/project-ids`: `200 ["<projectId>"]`를 반환한다.
 - `POST /internal/v1/auth/project-managers/query`: `{projectIds:[UUID...]}`를 받아 `200 {"<projectId":[{"companyMemberId":"...","memberName":"...","memberEmail":"..."}]}`를 반환한다.
 - `POST /internal/v1/auth/audits`: `AuditRecord`의 `companyId, projectId, targetType, targetId, action, changedBy, before, after, reason, occurredAt`를 받아 성공 시 `204`를 반환한다. `occurredAt`은 ISO-8601 `OffsetDateTime`, before/after는 JSON 객체다.
+- `POST /internal/v1/auth/change-request-permissions/check`: `{companyMemberId,projectId,action}` (`READ|CREATE|UPDATE|ASSIGN|ANALYZE`)를 받아 `assertChangeRequestPermission` 성공 시 `204`를 반환한다.
+- `POST /internal/v1/auth/assignees/validate`: `{projectId,assigneeMemberId}`를 받아 `validateAssignee` 성공 시 `204`를 반환한다.
 
 프로젝트 생성 중에는 project-service가 보낸 `companyId`를 신뢰해 프로젝트 서비스 내부 API로 회사 ID를 재조회하지 않는다. 프로젝트가 아직 커밋되지 않아 조회가 실패하기 때문이다. 내부 토큰으로 인증된 프로젝트 소유 서비스 호출이며, 대상·등록자의 활성 회사 구성원 검증과 멱등성은 그대로 적용한다.

@@ -10,6 +10,9 @@ import com.weave.identity.internal.dto.AuditRecordRequest;
 import com.weave.identity.internal.dto.ProjectManagersRequest;
 import com.weave.identity.internal.dto.ProjectMemberRequest;
 import com.weave.identity.internal.dto.ProjectPermissionCheckRequest;
+import com.weave.identity.internal.dto.ChangeRequestPermissionRequest;
+import com.weave.identity.internal.dto.AssigneeValidationRequest;
+import com.weave.common.dto.ChangeRequestAction;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +32,21 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class InternalProjectAccessController {
     private final CommonFacade commonFacade;
+
+    @PostMapping("/change-request-permissions/check")
+    public ResponseEntity<Void> changeRequestPermission(@Valid @RequestBody ChangeRequestPermissionRequest request) {
+        final ChangeRequestAction action;
+        try { action = ChangeRequestAction.valueOf(request.action().trim().toUpperCase()); }
+        catch (IllegalArgumentException exception) { throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "action은 READ, CREATE, UPDATE, ASSIGN, ANALYZE 중 하나여야 합니다."); }
+        commonFacade.assertChangeRequestPermission(request.companyMemberId(), request.projectId(), action);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/assignees/validate")
+    public ResponseEntity<Void> validateAssignee(@Valid @RequestBody AssigneeValidationRequest request) {
+        commonFacade.validateAssignee(request.projectId(), request.assigneeMemberId());
+        return ResponseEntity.noContent().build();
+    }
 
     @PostMapping("/project-permissions/check")
     public ResponseEntity<Void> check(@Valid @RequestBody ProjectPermissionCheckRequest request) {

@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.weave.common.dto.MemberSummary;
 import com.weave.common.dto.ProjectRole;
+import com.weave.common.dto.ChangeRequestAction;
 import com.weave.common.facade.CommonFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
@@ -19,6 +20,9 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.DisplayName;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -115,4 +119,57 @@ class InternalProjectAccessControllerTest {
         mvc.perform(post("/internal/v1/auth/project-members").header("X-Internal-Token", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON).content("{}"))
                 .andExpect(status().isUnauthorized());
     }
+
+    @ParameterizedTest
+    @EnumSource(ChangeRequestAction.class)
+    @DisplayName("변경 요청 권한 검사는 다섯 action을 Facade에 전달한다")
+    void changeRequestPermissionChecksAllActions(ChangeRequestAction action) throws Exception {
+        mvc.perform(post("/internal/v1/auth/change-request-permissions/check").header("X-Internal-Token", TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"companyMemberId\":\"" + member + "\",\"projectId\":\"" + project + "\",\"action\":\"" + action + "\"}"))
+                .andExpect(status().isNoContent());
+        verify(facade).assertChangeRequestPermission(member, project, action);
+    }
+
+    @Test
+    @DisplayName("잘못된 변경 요청 action은 400과 입력 오류를 반환한다")
+    void invalidChangeRequestActionReturnsBadRequest() throws Exception {
+        mvc.perform(post("/internal/v1/auth/change-request-permissions/check").header("X-Internal-Token", TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"companyMemberId\":\"" + member + "\",\"projectId\":\"" + project + "\",\"action\":\"NOPE\"}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("GLOBAL_INVALID_INPUT"));
+    }
+
+    @Test
+    @DisplayName("변경 요청 권한 거부는 403과 금지 코드를 반환한다")
+    void changeRequestPermissionForbiddenIsReturnedAs403() throws Exception {
+        doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN)).when(facade).assertChangeRequestPermission(member, project, ChangeRequestAction.READ);
+        mvc.perform(post("/internal/v1/auth/change-request-permissions/check").header("X-Internal-Token", TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"companyMemberId\":\"" + member + "\",\"projectId\":\"" + project + "\",\"action\":\"READ\"}"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("GLOBAL_FORBIDDEN"));
+    }
+
+    @Test
+    @DisplayName("담당자 검증은 프로젝트와 담당자 식별자를 Facade에 전달한다")
+    void assigneeValidationDelegates() throws Exception {
+        mvc.perform(post("/internal/v1/auth/assignees/validate").header("X-Internal-Token", TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"projectId\":\"" + project + "\",\"assigneeMemberId\":\"" + member + "\"}"))
+                .andExpect(status().isNoContent());
+        verify(facade).validateAssignee(project, member);
+    }
+
+    @Test
+    @DisplayName("담당자 검증의 금지 오류는 403으로 전달한다")
+    void assigneeValidationForbiddenIsReturnedAs403() throws Exception {
+        doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN)).when(facade).validateAssignee(project, member);
+        mvc.perform(post("/internal/v1/auth/assignees/validate").header("X-Internal-Token", TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"projectId\":\"" + project + "\",\"assigneeMemberId\":\"" + member + "\"}"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("GLOBAL_FORBIDDEN"));
+    }
+
+    @Test
+    @DisplayName("변경 요청 권한 검사 토큰이 없으면 401을 반환한다")
+    void changeRequestPermissionRequiresToken() throws Exception { mvc.perform(post("/internal/v1/auth/change-request-permissions/check")).andExpect(status().isUnauthorized()); }
+
+    @Test
+    @DisplayName("담당자 검증 토큰이 없으면 401을 반환한다")
+    void assigneeValidationRequiresToken() throws Exception { mvc.perform(post("/internal/v1/auth/assignees/validate")).andExpect(status().isUnauthorized()); }
 }
