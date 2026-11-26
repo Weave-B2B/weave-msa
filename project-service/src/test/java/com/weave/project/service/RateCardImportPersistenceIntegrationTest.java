@@ -1,5 +1,9 @@
 package com.weave.project.service;
 
+import org.springframework.test.context.ContextConfiguration;
+
+import com.weave.projectservice.ProjectServiceApplication;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -7,21 +11,11 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.weave.changerequest.dto.CurrentReviewItems;
-import com.weave.changerequest.facade.ChangeRequestFacade;
-import com.weave.common.facade.CommonFacade;
-import com.weave.estimate.config.CalcPolicyProperties;
-import com.weave.estimate.dto.CalculationDtos.AdjustmentsInput;
-import com.weave.estimate.dto.CalculationDtos.CalculationRequest;
-import com.weave.estimate.dto.CalculationDtos.LineInput;
-import com.weave.estimate.service.EstimateCalculationService;
 import com.weave.global.auth.CompanyRole;
 import com.weave.global.auth.CurrentMember;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.storage.ObjectStorage;
 import com.weave.global.storage.S3Properties;
-import com.weave.global.util.BusinessTime;
 import com.weave.project.dto.RateCardImportDtos.ConfirmRequest;
 import com.weave.project.dto.RateCardImportDtos.PreviewRequest;
 import com.weave.project.entity.Document;
@@ -43,22 +37,6 @@ import com.weave.project.repository.JobRoleRepository;
 import com.weave.project.repository.ProjectRepository;
 import com.weave.project.repository.RateCardImportHistoryRepository;
 import com.weave.project.repository.RateCardVersionRepository;
-import com.weave.run.config.InternalRunProperties;
-import com.weave.run.dto.RunDtos.CommitResultRequest;
-import com.weave.run.dto.RunDtos.CreateRunRequest;
-import com.weave.run.dto.RunDtos.StartAgentRequest;
-import com.weave.run.dto.RunDtos.UpdateCalculationContextRequest;
-import com.weave.run.entity.AgentType;
-import com.weave.run.entity.ResultExecutionStatus;
-import com.weave.run.entity.RunInput;
-import com.weave.run.entity.RunStatus;
-import com.weave.run.repository.RunInputRepository;
-import com.weave.run.service.RunStateService;
-import com.weave.integration.project.RootProjectChangeRequestGateway;
-import com.weave.integration.project.RootProjectIdentityGateway;
-import com.weave.integration.change.FacadeEstimateProjectGateway;
-import com.weave.integration.change.FacadeRunAuthorizationGateway;
-import com.weave.integration.change.FacadeRunProjectGateway;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -70,7 +48,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -91,6 +68,7 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @DataJpaTest
+@ContextConfiguration(classes = ProjectServiceApplication.class)
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
 @Import({
@@ -99,13 +77,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
         RateCardImportService.class,
         ProjectFacade.class,
         BaselineService.class,
-        EstimateCalculationService.class,
-        RunStateService.class,
-        FacadeEstimateProjectGateway.class,
-        FacadeRunAuthorizationGateway.class,
-        FacadeRunProjectGateway.class,
-        RootProjectChangeRequestGateway.class,
-        RootProjectIdentityGateway.class,
         RateCardImportPersistenceIntegrationTest.Config.class
 })
 class RateCardImportPersistenceIntegrationTest {
@@ -118,16 +89,9 @@ class RateCardImportPersistenceIntegrationTest {
         }
         @Bean @Primary Clock clock() { return Clock.systemUTC(); }
         @Bean @Primary ObjectMapper objectMapper() { return new ObjectMapper(); }
-        @Bean @Primary CalcPolicyProperties calcPolicyProperties() {
-            return new CalcPolicyProperties("CONFIRMED", true, new BigDecimal("0.10"),
-                    "HALF_UP", new BigDecimal("0.10"), new BigDecimal("6.0"), false);
-        }
-        @Bean @Primary InternalRunProperties internalRunProperties() {
-            return new InternalRunProperties("test-token", 1_048_576);
-        }
     }
 
-    private static final Path TEMPLATES_DIR = Path.of("project-service/src/test/resources/templates").toAbsolutePath().normalize();
+    private static final Path TEMPLATES_DIR = Path.of("src/test/resources/templates").toAbsolutePath().normalize();
 
     @Autowired private ProjectRepository projectRepository;
     @Autowired private JobRoleRepository jobRoleRepository;
@@ -136,16 +100,13 @@ class RateCardImportPersistenceIntegrationTest {
     @Autowired private DocumentVersionRepository documentVersionRepository;
     @Autowired private RateCardVersionRepository rateCardVersionRepository;
     @Autowired private RateCardImportHistoryRepository importHistoryRepository;
-    @Autowired private RunInputRepository runInputRepository;
     @Autowired private RateCardImportService importService;
     @Autowired private ProjectFacade projectFacade;
-    @Autowired private EstimateCalculationService calculationService;
-    @Autowired private RunStateService runStateService;
     @Autowired private ObjectMapper objectMapper;
 
-    @MockitoBean private CommonFacade commonFacade;
+    @MockitoBean private com.weave.project.integration.ProjectIdentityGateway projectIdentityGateway;
     @MockitoBean private ObjectStorage objectStorage;
-    @MockitoBean private ChangeRequestFacade changeRequestFacade;
+    @MockitoBean private com.weave.project.integration.ProjectChangeRequestGateway projectChangeRequestGateway;
 
     private UUID companyId;
     private CurrentMember admin;
@@ -263,17 +224,9 @@ class RateCardImportPersistenceIntegrationTest {
         assertThat(importHistoryRepository.findByProjectIdAndNormalizedInputHashOrderByCreatedAtDesc(
                 project.getProjectId(), preview1.normalizedInputHash())).hasSize(2);
 
-        // 4. v1으로 BE 2.5MD 계산 → laborPrice = 1,750,000
-        var calcV1 = calculationService.calculate(new CalculationRequest(
-                confirm1.rateCardVersionId().toString(), project.getProjectId().toString(),
-                List.of(new LineInput("be-1", "BE", new BigDecimal("2.5"), null, null)),
-                new AdjustmentsInput("CONFIRMED_NONE", null, null, null), null));
-        assertThat(calcV1.pricing().laborPrice()).isEqualTo(1_750_000L);
-
-        // v1 스냅샷은 현재 v1이 유효할 때 assertCurrent 통과
-        ObjectNode v1PricingNode = (ObjectNode) objectMapper.valueToTree(calcV1.pricing());
-        calcV1.snapshot().forEach((k, v) -> v1PricingNode.set(k, objectMapper.valueToTree(v)));
-        calculationService.assertCurrent(v1PricingNode);
+        // v1 단가: BE 700,000 (계산 서비스 테스트의 계약 값)
+        assertThat(preview1.roleRates().stream().filter(r -> r.jobRoleCode() == JobRoleCode.BE)
+                .findFirst().orElseThrow().importedSellingRate()).isEqualByComparingTo("700000");
 
         // 5. BE 판매 단가 700,000 → 750,000 변경 엑셀 업로드 및 등록 → v2 생성
         byte[] v2Bytes = replaceInEntry(v1Bytes, "xl/worksheets/sheet6.xml", "<x:v>700000</x:v>", "<x:v>750000</x:v>");
@@ -298,20 +251,12 @@ class RateCardImportPersistenceIntegrationTest {
         assertThat(confirm2.status()).isEqualTo("REGISTERED");
         assertThat(confirm2.rateCardVersionNo()).isEqualTo(2);
 
-        // 6. v2로 BE 2.5MD 계산 → laborPrice = 1,875,000 (+125,000 증가!)
-        var calcV2 = calculationService.calculate(new CalculationRequest(
-                confirm2.rateCardVersionId().toString(), project.getProjectId().toString(),
-                List.of(new LineInput("be-1", "BE", new BigDecimal("2.5"), null, null)),
-                new AdjustmentsInput("CONFIRMED_NONE", null, null, null), null));
-        assertThat(calcV2.pricing().laborPrice() - calcV1.pricing().laborPrice()).isEqualTo(125_000L);
+        // v2 단가: BE 750,000 (계산 서비스 테스트가 사용할 동일 값)
+        assertThat(preview2.roleRates().stream().filter(r -> r.jobRoleCode() == JobRoleCode.BE)
+                .findFirst().orElseThrow().importedSellingRate()).isEqualByComparingTo("750000");
 
-        // 7. 새 유효 단가표 v2가 등록된 뒤에는 오래된 v1 스냅샷의 승인 검증(assertCurrent)이 차단된다!
-        assertThatThrownBy(() -> calculationService.assertCurrent(v1PricingNode))
-                .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("유효 단가표가 변경되었습니다");
-
-        // 8. 미래 적용일 단가표 등록 → SCHEDULED, 현재 유효 단가표는 여전히 v2 유지
-        LocalDate futureDate = BusinessTime.today().plusDays(15);
+        // 6. 미래 적용일 단가표 등록 → SCHEDULED, 현재 유효 단가표는 여전히 v2 유지
+        LocalDate futureDate = com.weave.global.util.BusinessTime.today().plusDays(15);
         byte[] futureBytes = replaceInEntry(v2Bytes, "xl/worksheets/sheet6.xml",
                 "<x:v>46266</x:v>", "<x:v>" + futureDate + "</x:v>");
         // t="n"을 t="str"로 바꿔 ISO 날짜로 전달
@@ -329,57 +274,5 @@ class RateCardImportPersistenceIntegrationTest {
         assertThat(projectFacade.findCurrentRateCard(project.getProjectId()).orElseThrow().rateCardVersionId())
                 .isEqualTo(confirm2.rateCardVersionId());
 
-        // 9. Run 최초 입력(v1) 보존 + CALCULATION_CONTEXT 리비전 갱신(v2) + Agent3 stale 처리 검증
-        UUID crId = UUID.randomUUID();
-        given(changeRequestFacade.getCurrentReviewItems(crId)).willReturn(
-                new CurrentReviewItems(crId, project.getProjectId(), UUID.randomUUID(), List.of()));
-        ObjectNode a1Input = objectMapper.createObjectNode().put("message", "쿠폰 변경");
-        var runView = runStateService.create(admin.companyMemberId(),
-                new CreateRunRequest(project.getProjectId(), crId, a1Input, confirm1.rateCardVersionId().toString()));
-        // A1 → A2 → A3 완료 시뮬레이션
-        long rev = runView.stateRevision();
-        List<String> upstream = List.of();
-        for (AgentType agent : List.of(AgentType.AGENT1, AgentType.AGENT2, AgentType.AGENT3)) {
-            rev = runStateService.start(admin.companyMemberId(), runView.runId(),
-                    new StartAgentRequest(agent, rev, "start-" + agent)).stateRevision();
-            String resId = agent.wire() + "-r1";
-            rev = runStateService.commit(admin.companyMemberId(), runView.runId(),
-                    new CommitResultRequest(agent, rev, "commit-" + agent, resId,
-                            ResultExecutionStatus.COMPLETED, upstream, objectMapper.createObjectNode(), RunStatus.RUNNING))
-                    .stateRevision();
-            if (agent == AgentType.AGENT1) {
-                upstream = List.of(resId);
-            } else if (agent == AgentType.AGENT2) {
-                upstream = List.of("agent1-r1", resId);
-            }
-        }
-        // 이전 엑셀 버전을 임의로 지정하면 컨텍스트·리비전 변경 없이 차단한다.
-        long beforeContextRevision = rev;
-        assertThatThrownBy(() -> runStateService.updateCalculationContext(admin.companyMemberId(), runView.runId(),
-                new UpdateCalculationContextRequest(beforeContextRevision, "ctx-old-source", confirm2.rateCardVersionId().toString(),
-                        docV2.getDocumentVersionId(), preview2.sourceSha256(), "오래된 원본", admin.companyMemberId())))
-                .isInstanceOf(BusinessException.class).hasMessageContaining("자료가 변경");
-        assertThat(runStateService.getInputs(admin.companyMemberId(), runView.runId()).calculationContextRevision()).isNull();
-
-        // 새 단가표 v2와 현재 승인된 최신 엑셀로 계산 컨텍스트 갱신
-        var ctxReceipt = runStateService.updateCalculationContext(admin.companyMemberId(), runView.runId(),
-                new UpdateCalculationContextRequest(rev, "ctx-v2", confirm2.rateCardVersionId().toString(),
-                        docFuture.getDocumentVersionId(), previewFuture.sourceSha256(), "BE 단가 인상 재산정",
-                        admin.companyMemberId()));
-        assertThat(ctxReceipt.stateRevision()).isGreaterThan(rev);
-
-        // getInputs()는 최신 v2를 반환하고, DB의 최초 REQUEST_INPUT(v1)은 불변 보존된다
-        var latestInputs = runStateService.getInputs(admin.companyMemberId(), runView.runId());
-        assertThat(latestInputs.rateCardId()).isEqualTo(confirm2.rateCardVersionId().toString());
-        assertThat(latestInputs.calculationContextRevision()).isEqualTo(1);
-        var originalReqInput = runInputRepository
-                .findFirstByRunIdAndKindOrderByInputRevisionDesc(runView.runId(), RunInput.REQUEST_INPUT).orElseThrow();
-        assertThat(originalReqInput.getPayload()).contains(confirm1.rateCardVersionId().toString());
-
-        // Agent 1·2는 유지되고 Agent 3만 stale=true로 마킹됨
-        var afterState = runStateService.get(admin.companyMemberId(), runView.runId());
-        assertThat(afterState.agents().get("agent1").stale()).isFalse();
-        assertThat(afterState.agents().get("agent2").stale()).isFalse();
-        assertThat(afterState.agents().get("agent3").stale()).isTrue();
     }
 }

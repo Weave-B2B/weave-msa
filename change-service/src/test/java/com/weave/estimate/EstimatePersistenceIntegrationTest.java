@@ -8,7 +8,6 @@ import com.weave.changerequest.dto.RequestItemContext;
 import com.weave.changerequest.dto.ReviewContext;
 import com.weave.changerequest.dto.ReviewItemsResponse;
 import com.weave.changerequest.facade.ChangeRequestFacade;
-import com.weave.common.facade.CommonFacade;
 import com.weave.estimate.dto.EstimateDtos.EstimateLineResponse;
 import com.weave.estimate.dto.EstimateDtos.EstimateLineUpdateRequest;
 import com.weave.estimate.dto.EstimateDtos.InternalApprovalResponse;
@@ -21,11 +20,13 @@ import com.weave.estimate.repository.EstimateLineRepository;
 import com.weave.estimate.repository.InternalApprovalRepository;
 import com.weave.estimate.service.EstimateService;
 import com.weave.global.exception.BusinessException;
-import com.weave.project.dto.JobRoleResponse;
-import com.weave.project.dto.RateCardResponse;
-import com.weave.project.dto.RateCardResponse.RoleRateResponse;
-import com.weave.project.entity.enums.JobRoleCode;
-import com.weave.project.facade.ProjectFacade;
+import com.weave.estimate.integration.EstimateAuthorizationGateway;
+import com.weave.estimate.integration.EstimateProjectGateway;
+import com.weave.estimate.integration.EstimateProjectGateway.JobRoleView;
+import com.weave.estimate.integration.EstimateProjectGateway.RateCardSnapshot;
+import com.weave.estimate.integration.EstimateProjectGateway.RoleRate;
+import com.weave.changeservice.ChangeServiceApplication;
+import com.weave.run.integration.RunAuthorizationGateway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -53,11 +54,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.BDDMockito.given;
 
 @DataJpaTest
+@org.springframework.test.context.ContextConfiguration(classes = ChangeServiceApplication.class)
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
-@Import({com.weave.integration.change.FacadeEstimateAuthorizationGateway.class,
-        com.weave.integration.change.FacadeEstimateProjectGateway.class,
-        com.weave.integration.change.FacadeRunAuthorizationGateway.class, EstimateService.class, EstimateFacade.class,
+@Import({EstimateService.class, EstimateFacade.class,
         com.weave.run.service.RunStateService.class, com.weave.run.service.RunCoordinationService.class,
         com.weave.run.service.EstimateChangedListener.class,
         EstimatePersistenceIntegrationTest.Config.class})
@@ -89,11 +89,13 @@ class EstimatePersistenceIntegrationTest {
     private InternalApprovalRepository internalApprovalRepository;
 
     @MockitoBean
-    private ProjectFacade projectFacade;
+    private EstimateProjectGateway estimateProjectGateway;
     @MockitoBean
     private ChangeRequestFacade changeRequestFacade;
     @MockitoBean
-    private CommonFacade commonFacade;
+    private EstimateAuthorizationGateway estimateAuthorizationGateway;
+    @MockitoBean
+    private RunAuthorizationGateway runAuthorizationGateway;
     @MockitoBean
     private AgreementFacade agreementFacade;
 
@@ -104,25 +106,24 @@ class EstimatePersistenceIntegrationTest {
     private final UUID actorId = UUID.randomUUID();
     private final UUID roleRateBeId = UUID.randomUUID();
     private final UUID jobRoleBeId = UUID.randomUUID();
-    private RateCardResponse rateCard;
+    private RateCardSnapshot rateCard;
 
     @BeforeEach
     void setUp() {
-        RoleRateResponse beRate = new RoleRateResponse(
-                roleRateBeId, jobRoleBeId, JobRoleCode.BE, "백엔드 개발자",
+        RoleRate beRate = new RoleRate(
+                roleRateBeId, jobRoleBeId, "BE", "백엔드 개발자",
                 BigDecimal.valueOf(400000), BigDecimal.valueOf(600000)
         );
-        rateCard = new RateCardResponse(
-                UUID.randomUUID(), 1, LocalDate.of(2026, 1, 1), BigDecimal.valueOf(8),
-                "KRW", List.of(beRate), OffsetDateTime.now(), actorId
+        rateCard = new RateCardSnapshot(
+                UUID.randomUUID(), BigDecimal.valueOf(8), List.of(beRate)
         );
 
         ReviewContext review = new ReviewContext(reviewVersionId, projectId, UUID.randomUUID(), null, UUID.randomUUID(), 1, false);
         given(changeRequestFacade.getReviewContext(reviewVersionId)).willReturn(review);
-        given(projectFacade.findCurrentRateCard(projectId)).willReturn(Optional.of(rateCard));
-        given(projectFacade.findRateCardByRoleRateId(roleRateBeId)).willReturn(Optional.of(rateCard));
-        given(projectFacade.getJobRolesByProject(projectId)).willReturn(List.of(
-                new JobRoleResponse(jobRoleBeId, JobRoleCode.BE, "백엔드 개발자")
+        given(estimateProjectGateway.findCurrentRateCard(projectId)).willReturn(Optional.of(rateCard));
+        given(estimateProjectGateway.findRateCardByRoleRateId(roleRateBeId)).willReturn(Optional.of(rateCard));
+        given(estimateProjectGateway.getJobRolesByProject(projectId)).willReturn(List.of(
+                new JobRoleView(jobRoleBeId, "BE", "백엔드 개발자")
         ));
     }
 
@@ -310,7 +311,7 @@ class EstimatePersistenceIntegrationTest {
                 List.of(new ReviewItemsResponse.Item(requestItemId, UUID.randomUUID(), "작업", "function", null, null, null, "CUSTOMER"))));
         given(changeRequestFacade.getRequestItemContext(requestItemId)).willReturn(new RequestItemContext(
                 requestItemId, testChangeRequestId, projectId, reviewVersionId, UUID.randomUUID(), null, UUID.randomUUID(), null));
-        given(projectFacade.findRateCardById(projectId, rateCard.rateCardVersionId())).willReturn(Optional.of(rateCard));
+        given(estimateProjectGateway.findRateCardById(projectId, rateCard.rateCardVersionId())).willReturn(Optional.of(rateCard));
         testRunId = runState.create(actorId, new com.weave.run.dto.RunDtos.CreateRunRequest(projectId, testChangeRequestId)).runId();
         commitAgent(com.weave.run.entity.AgentType.AGENT1, "a1", mapper.createObjectNode());
         commitAgent(com.weave.run.entity.AgentType.AGENT2, "a2", mapper.createObjectNode());

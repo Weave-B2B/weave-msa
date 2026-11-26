@@ -16,13 +16,12 @@ import com.weave.changerequest.dto.ReviewContext;
 import com.weave.changerequest.dto.ReviewItemsResponse;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.ai.facade.AiAnalysisFacade;
-import com.weave.common.facade.CommonFacade;
+import com.weave.change.integration.ChangeIdentityGateway;
+import com.weave.change.integration.ChangeProjectGateway;
+import com.weave.changeservice.ChangeServiceApplication;
 import com.weave.estimate.dto.InternalApprovalView;
 import com.weave.estimate.facade.EstimateFacade;
 import com.weave.global.exception.BusinessException;
-import com.weave.project.dto.AgreementBaselineCommand;
-import com.weave.project.dto.ProjectMembershipContext;
-import com.weave.project.facade.ProjectFacade;
 import com.weave.scope.dto.ConfirmedJudgmentView;
 import com.weave.scope.dto.ScopeStatus;
 import com.weave.scope.facade.ScopeFacade;
@@ -36,6 +35,7 @@ import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabas
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
@@ -60,10 +60,10 @@ import static org.mockito.Mockito.*;
  * - WEAVE_DB_TEST=true 일 때 실행된다.
  */
 @DataJpaTest
+@org.springframework.test.context.ContextConfiguration(classes = ChangeServiceApplication.class)
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
-@Import({com.weave.integration.change.FacadeChangeIdentityGateway.class,
-        com.weave.integration.change.FacadeChangeProjectGateway.class, AgreementService.class, AgreementFacade.class, AgreementPersistenceIntegrationTest.Config.class})
+@Import({AgreementService.class, AgreementFacade.class, AgreementPersistenceIntegrationTest.Config.class})
 class AgreementPersistenceIntegrationTest {
 
     @TestConfiguration
@@ -101,13 +101,15 @@ class AgreementPersistenceIntegrationTest {
     @MockitoBean
     private EstimateFacade estimateFacade;
     @MockitoBean
-    private ProjectFacade projectFacade;
+    private ChangeProjectGateway changeProjectGateway;
     @MockitoBean
-    private CommonFacade commonFacade;
+    private ChangeIdentityGateway changeIdentityGateway;
     @MockitoBean
     private AiAnalysisFacade aiAnalysisFacade;
     @MockitoBean
     private ScopeFacade scopeFacade;
+    @Autowired
+    private ApplicationEventPublisher events;
 
     private final UUID actorId = UUID.randomUUID();
     private final UUID projectId = UUID.randomUUID();
@@ -125,8 +127,17 @@ class AgreementPersistenceIntegrationTest {
         given(changeRequestFacade.getReviewContext(reviewVersionId))
                 .willReturn(new ReviewContext(reviewVersionId, projectId, baselineId,
                         OffsetDateTime.parse("2026-11-13T09:00:00Z"), changeRequestId, 1, true));
-        given(projectFacade.findMembershipContext(projectId))
-                .willReturn(Optional.of(new ProjectMembershipContext(projectId, companyId)));
+        given(changeProjectGateway.findMembershipContext(projectId))
+                .willReturn(Optional.of(new ChangeProjectGateway.ProjectMembershipContext(projectId, companyId)));
+        given(changeProjectGateway.createBaselineFromAgreement(any())).willAnswer(invocation -> {
+            ChangeProjectGateway.AgreementBaselineCommand command = invocation.getArgument(0);
+            UUID newBaselineId = UUID.randomUUID();
+            OffsetDateTime changedAt = OffsetDateTime.parse("2026-11-13T10:00:00Z");
+            events.publishEvent(new ChangeProjectGateway.BaselineChangedEvent(command.projectId(),
+                    command.previousBaselineId(), newBaselineId, 2, command.requestedBy(), changedAt));
+            return new ChangeProjectGateway.BaselineCreationResult(newBaselineId, 2,
+                    command.previousBaselineId(), command.agreementDocumentVersionId(), changedAt);
+        });
 
         // 기본 검토 항목 및 C 판단
         given(changeRequestFacade.getReviewItems(reviewVersionId))
@@ -289,9 +300,9 @@ class AgreementPersistenceIntegrationTest {
         assertThat(evidences.get(0).getFileObjectId()).isEqualTo(evidenceFileId);
 
         // A-18 신규 기준선 생성 Facade 호출 검증
-        ArgumentCaptor<AgreementBaselineCommand> baselineCaptor = ArgumentCaptor.forClass(AgreementBaselineCommand.class);
-        verify(projectFacade).createBaselineFromAgreement(baselineCaptor.capture());
-        AgreementBaselineCommand baselineCmd = baselineCaptor.getValue();
+        ArgumentCaptor<ChangeProjectGateway.AgreementBaselineCommand> baselineCaptor = ArgumentCaptor.forClass(ChangeProjectGateway.AgreementBaselineCommand.class);
+        verify(changeProjectGateway).createBaselineFromAgreement(baselineCaptor.capture());
+        ChangeProjectGateway.AgreementBaselineCommand baselineCmd = baselineCaptor.getValue();
         assertThat(baselineCmd.projectId()).isEqualTo(projectId);
         assertThat(baselineCmd.changeAgreementId()).isEqualTo(savedAgreement.getChangeAgreementId());
         assertThat(baselineCmd.agreementDocumentVersionId()).isEqualTo(documentVersionId);

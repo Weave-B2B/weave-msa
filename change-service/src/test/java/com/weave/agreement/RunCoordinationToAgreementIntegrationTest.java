@@ -28,7 +28,14 @@ import com.weave.changerequest.dto.ReviewContext;
 import com.weave.changerequest.dto.ReviewItemsResponse;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.ai.facade.AiAnalysisFacade;
-import com.weave.common.facade.CommonFacade;
+import com.weave.change.integration.ChangeIdentityGateway;
+import com.weave.change.integration.ChangeProjectGateway;
+import com.weave.changeservice.ChangeServiceApplication;
+import com.weave.estimate.integration.EstimateAuthorizationGateway;
+import com.weave.estimate.integration.EstimateProjectGateway;
+import com.weave.estimate.integration.EstimateProjectGateway.JobRoleView;
+import com.weave.estimate.integration.EstimateProjectGateway.RateCardSnapshot;
+import com.weave.estimate.integration.EstimateProjectGateway.RoleRate;
 import com.weave.estimate.dto.EstimateDtos.ApprovalRequest;
 import com.weave.estimate.dto.EstimateDtos.EstimateLineUpdateRequest;
 import com.weave.estimate.entity.EstimateLine;
@@ -39,13 +46,7 @@ import com.weave.estimate.repository.EstimateLineRepository;
 import com.weave.estimate.repository.InternalApprovalRepository;
 import com.weave.estimate.service.EstimateService;
 import com.weave.global.exception.BusinessException;
-import com.weave.project.dto.AgreementBaselineCommand;
-import com.weave.project.dto.JobRoleResponse;
-import com.weave.project.dto.ProjectMembershipContext;
-import com.weave.project.dto.RateCardResponse;
-import com.weave.project.dto.RateCardResponse.RoleRateResponse;
-import com.weave.project.entity.enums.JobRoleCode;
-import com.weave.project.facade.ProjectFacade;
+import com.weave.run.integration.RunAuthorizationGateway;
 import com.weave.run.config.InternalRunProperties;
 import com.weave.run.dto.RunCoordinationDtos.*;
 import com.weave.run.dto.RunDtos.CreateRunRequest;
@@ -70,6 +71,7 @@ import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabas
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -97,12 +99,10 @@ import static org.mockito.Mockito.verify;
  */
 @org.springframework.test.context.TestPropertySource(properties={"app.calc.policy-status=CONFIRMED", "app.calc.require-confirmed-policy=true"})
 @DataJpaTest
+@org.springframework.test.context.ContextConfiguration(classes = ChangeServiceApplication.class)
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
-@Import({com.weave.integration.change.FacadeChangeIdentityGateway.class,
-        com.weave.integration.change.FacadeChangeProjectGateway.class, com.weave.integration.change.FacadeEstimateAuthorizationGateway.class,
-        com.weave.integration.change.FacadeRunAuthorizationGateway.class,
-        com.weave.integration.change.FacadeEstimateProjectGateway.class,
+@Import({
         RunStateService.class, RunCoordinationService.class,
         EstimateService.class, EstimateFacade.class, com.weave.estimate.service.EstimateCalculationService.class,
         AgreementService.class, AgreementFacade.class,
@@ -163,15 +163,23 @@ class RunCoordinationToAgreementIntegrationTest {
     private jakarta.persistence.EntityManager entityManager;
 
     @MockitoBean
-    private CommonFacade commonFacade;
+    private ChangeIdentityGateway changeIdentityGateway;
     @MockitoBean
     private ChangeRequestFacade changeRequestFacade;
     @MockitoBean
-    private ProjectFacade projectFacade;
+    private ChangeProjectGateway changeProjectGateway;
+    @MockitoBean
+    private EstimateProjectGateway estimateProjectGateway;
+    @MockitoBean
+    private EstimateAuthorizationGateway estimateAuthorizationGateway;
+    @MockitoBean
+    private RunAuthorizationGateway runAuthorizationGateway;
     @MockitoBean
     private AiAnalysisFacade aiAnalysisFacade;
     @MockitoBean
     private ScopeFacade scopeFacade;
+    @Autowired
+    private ApplicationEventPublisher events;
 
     private final ObjectMapper mapper = new ObjectMapper();
     private final UUID actorId = UUID.randomUUID();
@@ -206,28 +214,35 @@ class RunCoordinationToAgreementIntegrationTest {
                         OffsetDateTime.now(), changeRequestId, OffsetDateTime.now()
                 ));
 
-        given(projectFacade.findMembershipContext(projectId))
-                .willReturn(Optional.of(new ProjectMembershipContext(projectId, companyId)));
+        given(changeProjectGateway.findMembershipContext(projectId))
+                .willReturn(Optional.of(new ChangeProjectGateway.ProjectMembershipContext(projectId, companyId)));
+        given(changeProjectGateway.createBaselineFromAgreement(any())).willAnswer(invocation -> {
+            ChangeProjectGateway.AgreementBaselineCommand command = invocation.getArgument(0);
+            UUID newBaselineId = UUID.randomUUID();
+            OffsetDateTime changedAt = OffsetDateTime.parse("2026-11-13T10:00:00Z");
+            events.publishEvent(new ChangeProjectGateway.BaselineChangedEvent(command.projectId(),
+                    command.previousBaselineId(), newBaselineId, 2, command.requestedBy(), changedAt));
+            return new ChangeProjectGateway.BaselineCreationResult(newBaselineId, 2,
+                    command.previousBaselineId(), command.agreementDocumentVersionId(), changedAt);
+        });
 
         given(scopeFacade.getConfirmedJudgments(reviewVersionId))
                 .willReturn(List.of(new ConfirmedJudgmentView(requestItemId, stableItemKey, UUID.randomUUID(),
                         ScopeStatus.OUT_OF_SCOPE, "과업 범위 외 판단", null, OffsetDateTime.now())));
 
-        given(projectFacade.getJobRolesByProject(projectId))
-                .willReturn(List.of(new JobRoleResponse(jobRoleId, JobRoleCode.BE, "BE")));
+        given(estimateProjectGateway.getJobRolesByProject(projectId))
+                .willReturn(List.of(new JobRoleView(jobRoleId, "BE", "BE")));
 
         // 단가표 Stubbing (BE = 700,000 KRW/MD, 원가 = 500,000 KRW/MD)
-        RateCardResponse rateCard = new RateCardResponse(
-                rateCardId, 1, LocalDate.of(2026, 1, 1), BigDecimal.valueOf(8), "KRW",
-                List.of(new RoleRateResponse(
-                        roleRateId, jobRoleId, JobRoleCode.BE, "BE",
+        RateCardSnapshot rateCard = new RateCardSnapshot(
+                rateCardId, BigDecimal.valueOf(8), List.of(new RoleRate(
+                        roleRateId, jobRoleId, "BE", "BE",
                         BigDecimal.valueOf(500000), BigDecimal.valueOf(700000)
-                )),
-                OffsetDateTime.now(), actorId
+                ))
         );
-        given(projectFacade.findCurrentRateCard(projectId)).willReturn(Optional.of(rateCard));
-        given(projectFacade.findRateCardById(projectId, rateCardId)).willReturn(Optional.of(rateCard));
-        given(projectFacade.findRateCardByRoleRateId(roleRateId)).willReturn(Optional.of(rateCard));
+        given(estimateProjectGateway.findCurrentRateCard(projectId)).willReturn(Optional.of(rateCard));
+        given(estimateProjectGateway.findRateCardById(projectId, rateCardId)).willReturn(Optional.of(rateCard));
+        given(estimateProjectGateway.findRateCardByRoleRateId(roleRateId)).willReturn(Optional.of(rateCard));
     }
 
     // =========================================================================
@@ -444,8 +459,8 @@ class RunCoordinationToAgreementIntegrationTest {
                 actorId);
 
         assertThat(respView.status()).isEqualTo(CustomerResponseStatus.APPROVED);
-        ArgumentCaptor<AgreementBaselineCommand> cmdCaptor = ArgumentCaptor.forClass(AgreementBaselineCommand.class);
-        verify(projectFacade).createBaselineFromAgreement(cmdCaptor.capture());
+        ArgumentCaptor<ChangeProjectGateway.AgreementBaselineCommand> cmdCaptor = ArgumentCaptor.forClass(ChangeProjectGateway.AgreementBaselineCommand.class);
+        verify(changeProjectGateway).createBaselineFromAgreement(cmdCaptor.capture());
         assertThat(cmdCaptor.getValue().changeAgreementId()).isEqualTo(respView.finalAgreement().changeAgreementId());
     }
 
@@ -696,7 +711,7 @@ class RunCoordinationToAgreementIntegrationTest {
 
         // Step 2: A-18 기준선 생성 시 강제 예외 주입
         doThrow(new RuntimeException("A 기준선 저장소 S3/DB 연결 일시 오류"))
-                .when(projectFacade).createBaselineFromAgreement(any());
+                .when(changeProjectGateway).createBaselineFromAgreement(any());
 
         FinalAgreementInput finalAgreementInput = new FinalAgreementInput(
                 projectId, UUID.randomUUID(), baselineId, CommercialDecision.PAID,
