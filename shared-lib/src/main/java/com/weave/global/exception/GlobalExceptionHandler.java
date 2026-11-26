@@ -6,6 +6,7 @@ import jakarta.persistence.OptimisticLockException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.ResponseEntity;
+import com.weave.global.internalapi.RemoteBusinessException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
@@ -33,6 +34,10 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<ErrorResponse> handleBusiness(BusinessException e) {
+        if (e instanceof RemoteBusinessException remote) {
+            return ResponseEntity.status(remote.getStatus())
+                    .body(ErrorResponse.of(e.getErrorCode(), e.getMessage()));
+        }
         return toResponse(e.getErrorCode(), e.getMessage());
     }
 

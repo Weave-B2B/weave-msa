@@ -5,6 +5,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.DisplayName;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -16,6 +17,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import com.weave.global.internalapi.RemoteBusinessException;
+import org.springframework.http.HttpStatus;
 
 import java.util.UUID;
 
@@ -129,6 +132,16 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    @DisplayName("원격 업무 오류는 원래 상태와 본문으로 나간다")
+    void remoteBusinessErrorKeepsResponse() throws Exception {
+        mockMvc.perform(get("/test/remote-business"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("COMMON_X"))
+                .andExpect(jsonPath("$.message").value("m"))
+                .andExpect(jsonPath("$.retryable").value(false));
+    }
+
+    @Test
     void 처리하지_못한_예외만_500() throws Exception {
         mockMvc.perform(get("/test/boom"))
                 .andExpect(status().isInternalServerError())
@@ -178,6 +191,11 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/test/business")
         void business() {
             throw new BusinessException(GlobalErrorCode.CONFLICT);
+        }
+
+        @GetMapping("/test/remote-business")
+        void remoteBusiness() {
+            throw new RemoteBusinessException(HttpStatus.FORBIDDEN, "COMMON_X", "m", false);
         }
 
         @GetMapping("/test/boom")
