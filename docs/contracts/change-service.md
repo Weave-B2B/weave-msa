@@ -17,3 +17,10 @@
 ```
 
 없는 합의는 기존 `AgreementFacade.getAgreement` 예외에 따라 `404 GLOBAL_NOT_FOUND`다.
+
+## 변경 처리 조회 내부 API
+
+두 경로 모두 `X-Internal-Token`이 필요하며 루트 앱의 `/internal/**` 인터셉터가 인증한다. 토큰 누락·불일치는 `401 GLOBAL_UNAUTHORIZED`, 필수 값 누락은 `400 GLOBAL_INVALID_INPUT`이다.
+
+- `POST /internal/v1/change-requests/counts`: `{projectIds:[UUID...]}`를 받아 `200 {"<projectId>":{"openCount":1,"totalCount":2}}`를 반환한다. 빈 배열은 빈 객체다.
+- `GET /internal/v1/change-requests/reanalysis-targets/count?baselineId=<UUID>`: `200 {"count":1}`을 반환한다. baselineId 누락·형식 오류는 `400 GLOBAL_INVALID_INPUT`이다.

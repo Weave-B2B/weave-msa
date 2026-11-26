@@ -1,0 +1,66 @@
+package com.weave.changerequest.controller;
+
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import com.weave.changerequest.dto.ChangeRequestCount;
+import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.global.exception.GlobalExceptionHandler;
+import com.weave.run.config.InternalServiceTokenInterceptor;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.DisplayName;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+class InternalChangeRequestControllerTest {
+    private static final String TOKEN = UUID.randomUUID().toString();
+    private final ChangeRequestFacade facade = mock(ChangeRequestFacade.class);
+    private MockMvc mvc;
+    private final UUID project = UUID.randomUUID();
+    private final UUID baseline = UUID.randomUUID();
+
+    @BeforeEach
+    void setUp() {
+        mvc = MockMvcBuilders.standaloneSetup(new InternalChangeRequestController(facade))
+                .addInterceptors(new InternalServiceTokenInterceptor(TOKEN))
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+    }
+
+    @Test
+    @DisplayName("변경 요청과 재분석 대상 개수를 반환한다")
+    void countsAndReanalysisCountReturnExpectedFields() throws Exception {
+        when(facade.countChangeRequests(java.util.List.of(project))).thenReturn(Map.of(project, new ChangeRequestCount(2, 5)));
+        when(facade.countReanalysisTargets(baseline)).thenReturn(3L);
+        mvc.perform(post("/internal/v1/change-requests/counts").header("X-Internal-Token", TOKEN).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"projectIds\":[\"" + project + "\"]}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$['" + project + "'].openCount").value(2)).andExpect(jsonPath("$['" + project + "'].totalCount").value(5));
+        mvc.perform(get("/internal/v1/change-requests/reanalysis-targets/count").header("X-Internal-Token", TOKEN).param("baselineId", baseline.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.count").value(3));
+    }
+
+    @Test
+    @DisplayName("빈 목록은 빈 객체이고 필수 필드 누락은 400이다")
+    void emptyIdsReturnEmptyAndMissingFieldsReturn400() throws Exception {
+        when(facade.countChangeRequests(java.util.List.of())).thenReturn(Map.of());
+        mvc.perform(post("/internal/v1/change-requests/counts").header("X-Internal-Token", TOKEN).contentType(MediaType.APPLICATION_JSON).content("{\"projectIds\":[]}"))
+                .andExpect(status().isOk()).andExpect(content().json("{}"));
+        mvc.perform(post("/internal/v1/change-requests/counts").header("X-Internal-Token", TOKEN).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/internal/v1/change-requests/reanalysis-targets/count").header("X-Internal-Token", TOKEN))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    @DisplayName("토큰 누락과 오류는 POST·GET 모두 401이다")
+    void missingOrWrongTokenReturns401ForPostAndGet() throws Exception {
+        mvc.perform(post("/internal/v1/change-requests/counts").contentType(MediaType.APPLICATION_JSON).content("{\"projectIds\":[]}"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/internal/v1/change-requests/reanalysis-targets/count").header("X-Internal-Token", UUID.randomUUID().toString()).param("baselineId", baseline.toString()))
+                .andExpect(status().isUnauthorized());
+    }
+}
