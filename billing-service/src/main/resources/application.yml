@@ -57,3 +57,6 @@ app:
   # identity-service와 같은 값을 넣어 내부 API를 호출합니다.
   internal:
     service-token: ${INTERNAL_SERVICE_TOKEN:}
+  change:
+    base-url: ${CHANGE_SERVICE_BASE_URL:}
+    timeout: ${CHANGE_SERVICE_TIMEOUT:3s}

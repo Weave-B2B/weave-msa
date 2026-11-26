@@ -46,6 +46,8 @@ cp src/main/resources/application-secret.example.yml src/main/resources/applicat
 | `APP_WEB_BASE_URL` | `http://localhost:5173` | 비밀번호 재설정 메일 링크(`<주소>/#/password-new?token=…`)에 쓰는 프론트 주소 |
 | `IDENTITY_SERVICE_BASE_URL` | (비어 있음) | billing의 identity-service 주소. 로컬 billing은 `http://localhost:8084`를 secret 예시에 사용한다 |
 | `IDENTITY_SERVICE_TIMEOUT` | `PT3S` | billing→identity 연결·읽기 타임아웃 |
+| `CHANGE_SERVICE_BASE_URL` | (비어 있음) | billing이 합의 내부 API(루트 앱)를 부를 주소. 비어 있으면 합의 조회가 503 `BILLING_EXTERNAL_NOT_CONNECTED` |
+| `CHANGE_SERVICE_TIMEOUT` | `3s` | billing→루트 앱(합의) 연결·읽기 타임아웃 |
 
 ### Gmail 자동 수집 (선택, #111)
 
