@@ -37,7 +37,7 @@ weave-msa/
 
 | 모듈 | 마지막 반영 커밋·날짜 | 상태 |
 |---|---|---|
-| `billing-service` | `988e57d` · 2026-11-26 | #92 미청구 합산 반영. 합의 조회는 `HttpBillingExternalGateway`(change 내부 API), 그 밖 외부 호출은 연결 전이다. |
+| `billing-service` | `988e57d` · 2026-11-26 | #92 미청구 합산 반영. 합의·인증·프로젝트 호출은 `HttpBillingExternalGateway`로 HTTP 연결(#18). |
 | `change-service` | `988e57d` · 2026-11-26 | #115 Agent 1 제목·요약 반영이다. |
 | `change-service/mail` | `988e57d` · 2026-11-26 | 반영할 모놀리스 변경이 없다. |
 | `project-service` | `988e57d` · 2026-11-26 | #92 반영(청구 내부 API 연결, 연결 전 빈 목록), CSV BOM 제거 포함이다. |
@@ -59,26 +59,31 @@ weave-msa/
 | 실행 | 앱 하나, 8080 | 루트 8080, billing 8082, project 8083, identity 8084; change·mail은 루트 포함 | 독립 서비스는 모듈별 `bootRun`, 변경 처리는 루트 `bootRun`이다. |
 | 이미지 | Dockerfile 하나 | 루트와 billing·identity·project Dockerfile | Docker build context는 레포 루트이며 change는 루트 이미지에 포함된다. |
 | 빌드·CI | 루트 빌드 | 모듈 빌드·전체 빌드, gitleaks, Docker 이미지 | 문서만 바뀐 CI는 빌드·이미지를 건너뛴다. |
-| 서비스 간 연결 | Facade 직접 호출 | 회원 확인→identity HTTP, 청구→합의 HTTP, 프로젝트→청구 HTTP; 루트 안 연결은 동기 호출 | 주소가 없는 연결 전 구현을 성공 연결로 간주하지 않는다. |
+| 서비스 간 연결 | Facade 직접 호출 | 서비스를 따로 띄우면 모든 창구 인터페이스가 HTTP 내부 API로 연결된다(아래 표). 루트 앱 안에서는 같은 프로세스 구현이 우선한다 | 주소 환경변수가 없으면 연결 전 구현(503 또는 빈 결과)이 쓰인다. 서비스마다 `*_SERVICE_BASE_URL`을 넣는다. |
 | 프런트 API | `/api/v1/…` | 같은 경로 유지 | 응답 형식·오류 코드는 유지하고 내부 API만 서비스 계약으로 추가한다. |
 
 ### 서비스 간 연결 현황
 
-| 부르는 쪽 | 불리는 쪽 | 방식 | 설정 환경변수 |
-|---|---|---|---|
-| `project-service` | `billing-service` | HTTP 내부 API | `BILLING_SERVICE_BASE_URL`, `INTERNAL_SERVICE_TOKEN` |
-| `project-service` | identity (로그인 사용자 확인) | `shared-lib`의 `HttpMemberLookup` HTTP | `IDENTITY_SERVICE_BASE_URL`, `INTERNAL_SERVICE_TOKEN` |
-| `project-service` | identity (멤버 등록·역할·감사 등) | 단독: `NotConnectedProjectIdentityGateway`(503); 루트 앱: `RootProjectIdentityGateway` 메서드 호출 | 단독 연결 전 |
-| `project-service` | change-service | 단독: `NotConnectedProjectChangeRequestGateway`(503); 루트 앱: `RootProjectChangeRequestGateway` 메서드 호출 | 단독 연결 전 |
-| `billing-service` | change-service (합의) | HTTP 내부 API | `CHANGE_SERVICE_BASE_URL`, `INTERNAL_SERVICE_TOKEN` |
-| `billing-service` | identity·project·감사 등 나머지 | 연결 전 구현(503) | 아직 구현 없음 |
-| `identity-service` | project-service (`findCompanyId`) | `NotConnectedProjectMembershipGateway`(503) | 아직 연결 전 |
-| 모든 독립 서비스 | identity (로그인 사용자 확인) | `HttpMemberLookup` HTTP | `IDENTITY_SERVICE_BASE_URL`, `INTERNAL_SERVICE_TOKEN` |
-| 루트 앱의 프로젝트↔인증·변경 처리 | 루트 앱 구현 | `Root*`/Facade 메서드 호출 | 별도 base URL 없음 |
-| 루트 앱의 프로젝트→청구 | billing-service | HTTP; 주소가 없으면 빈 목록 | `BILLING_SERVICE_BASE_URL`, `INTERNAL_SERVICE_TOKEN` |
-| 루트 앱의 변경 처리→프로젝트·인증 | 루트 앱 구현 | `Facade*` 메서드 호출 | 별도 base URL 없음 |
+창구 인터페이스(부르는 쪽 모듈에 둔, 필요한 메서드만 적은 Java 인터페이스)마다 구현이 셋 있고 아래 순서로 하나가 고른다. 고르는 규칙과 설계 결정은 [docs/contracts/service-calls.md](docs/contracts/service-calls.md)에 있다.
 
-계약은 [docs/contracts/change-service.md](docs/contracts/change-service.md), [docs/contracts/billing-service.md](docs/contracts/billing-service.md), [docs/contracts/project-service.md](docs/contracts/project-service.md)에서 확인한다.
+1. **루트 구현**(`Root…Gateway`, `Facade…Gateway`, `@Primary`): 루트 앱 안에서 같은 프로세스로 호출. 루트 앱에서는 주소 설정이 있어도 이것이 쓰인다.
+2. **HTTP 구현**(`Http…Gateway`): 서비스를 따로 띄우고 주소 환경변수가 있을 때. `shared-lib`의 `InternalApiClient`로 `X-Internal-Token`을 붙여 부른다. 불리는 쪽 업무 오류(예: 403 `GLOBAL_FORBIDDEN`)는 상태·코드를 그대로 전달하고, 연결 실패·시간 초과·5xx는 503 `…_EXTERNAL_NOT_CONNECTED`로 바꾼다.
+3. **연결 전 구현**(`NotConnected…Gateway`, `@Fallback`): 주소가 없을 때. 503을 낸다(프로젝트→청구 미청구만 빈 목록).
+
+| 부르는 쪽 → 불리는 쪽 | 창구 인터페이스 | 내부 API | 주소 환경변수 (부르는 쪽에 설정) |
+|---|---|---|---|
+| 모든 서비스 → identity (로그인 사용자 확인) | `shared-lib` `HttpMemberLookup` | `GET /internal/v1/auth/members` | `IDENTITY_SERVICE_BASE_URL` |
+| project → identity (권한·PM 등록·역할·PM 목록·감사) | `ProjectIdentityGateway` | `/internal/v1/auth/project-permissions/check`, `project-members`, `project-members/role`, `members/{id}/project-ids`, `project-managers/query`, `audits` | `IDENTITY_SERVICE_BASE_URL` |
+| project → 변경 처리 (변경 요청 수·재분석 대상 수) | `ProjectChangeRequestGateway` | `/internal/v1/change-requests/counts`, `reanalysis-targets/count` (루트 앱) | `CHANGE_SERVICE_BASE_URL` |
+| project → billing (요약 카드 미청구) | `ProjectBillingGateway` | `POST /internal/v1/billing/projects/unbilled-summaries` | `BILLING_SERVICE_BASE_URL` |
+| billing → 합의 (합의 항목·합의의 프로젝트) | `BillingExternalGateway` | `/internal/v1/agreements/items/{id}`, `/{id}/project` (루트 앱) | `CHANGE_SERVICE_BASE_URL` |
+| billing → identity (권한 5종·감사) | `BillingExternalGateway` | `/internal/v1/auth/project-permissions/check`, `audits` | `IDENTITY_SERVICE_BASE_URL` |
+| billing → project (직무·증빙 검증, 감사용 회사 ID) | `BillingExternalGateway` | `/internal/v1/projects/{id}/job-roles/{id}/validate`, `acceptance-evidence/validate`, `billing-evidence/validate`, `membership` | `PROJECT_SERVICE_BASE_URL` |
+| identity → project (프로젝트의 회사 ID) | `ProjectMembershipGateway` | `GET /internal/v1/projects/{id}/membership` | `PROJECT_SERVICE_BASE_URL` |
+| 루트 앱의 프로젝트 → billing | `ProjectBillingGateway` | 위와 같음 (루트에는 청구가 없어 HTTP) | `BILLING_SERVICE_BASE_URL` (없으면 미청구 빈 목록) |
+| 변경 처리 → 프로젝트·인증 | `Change…`/`Scope…`/`Estimate…`/`Run…Gateway` | 없음. 변경 처리는 아직 루트 앱 안에서만 돌아 루트 구현을 쓴다 | 없음 |
+
+모든 호출에 같은 `INTERNAL_SERVICE_TOKEN`이 필요하다. 계약(경로·필드·오류)은 `docs/contracts/`의 `identity-service.md`, `project-service.md`, `billing-service.md`, `change-service.md`에 있다. 컨테이너로 띄워 서로 통신하는지 확인한 기록은 project-docs `task/infra/1120-msa/test`에 있다.
 
 ## 모듈 의존 규칙
 
@@ -136,14 +141,14 @@ docker compose up -d
 DB_URL=jdbc:postgresql://localhost:5432/weave DB_USERNAME=weave DB_PASSWORD=weave \
   ./gradlew :billing-service:bootRun
 
-# 합의 조회는 연결, 나머지 외부 기능은 503이다.
-IDENTITY_SERVICE_BASE_URL=http://localhost:8084 CHANGE_SERVICE_BASE_URL=http://localhost:8080 \
+# 합의(루트 앱 8080)·인증(8084)·프로젝트(8083)를 HTTP로 부른다. 넣지 않은 주소의 기능은 503이다.
+IDENTITY_SERVICE_BASE_URL=http://localhost:8084 CHANGE_SERVICE_BASE_URL=http://localhost:8080 PROJECT_SERVICE_BASE_URL=http://localhost:8083 \
 INTERNAL_SERVICE_TOKEN=<같은-내부-토큰> APP_JWT_SECRET_BASE64=<같은-base64-키> \
 ./gradlew :billing-service:bootRun
 ```
 
 - 청구 서비스는 `billing` 스키마와 청구 테이블을 만든다. 스키마 생성 권한이 없으면 미리 만들고 `FLYWAY_CREATE_SCHEMAS=false`로 실행한다.
-- 합의 외의 identity·project·감사 호출은 아직 `503` 연결 전 오류다.
+- 주소를 넣지 않은 서비스의 호출(예: `PROJECT_SERVICE_BASE_URL`이 없을 때 직무·증빙 검증·감사)은 `503 BILLING_EXTERNAL_NOT_CONNECTED`다.
 
 ## DB·Flyway
 
