@@ -1,6 +1,7 @@
 package com.weave.scope.repository;
 
 import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.changeservice.ChangeServiceApplication;
 import com.weave.common.ai.facade.AiAnalysisFacade;
 import com.weave.scope.analysis.ScopeAnalysisResultReader;
 import com.weave.scope.dto.ScopeStatus;
@@ -21,6 +22,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.time.OffsetDateTime;
@@ -37,6 +39,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * WEAVE_DB_TEST=true 일 때만 실행. 테스트 데이터는 롤백된다.
  */
 @DataJpaTest
+@ContextConfiguration(classes = ChangeServiceApplication.class)
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Import({ScopeSummaryService.class, JudgmentService.class, ScopeFacade.class, ScopeAnalysisResultReader.class})
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")

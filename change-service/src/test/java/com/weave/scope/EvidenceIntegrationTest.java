@@ -3,14 +3,15 @@ package com.weave.scope;
 import com.jayway.jsonpath.JsonPath;
 import com.weave.changerequest.dto.RequestItemContext;
 import com.weave.changerequest.facade.ChangeRequestFacade;
-import com.weave.common.dto.AuditRecord;
-import com.weave.common.facade.CommonFacade;
+import com.weave.changeservice.ChangeServiceApplication;
+import com.weave.scope.integration.ScopeIdentityGateway;
+import com.weave.scope.integration.ScopeIdentityGateway.AuditRecord;
 import com.weave.global.auth.CompanyRole;
 import com.weave.global.auth.CurrentMember;
 import com.weave.global.auth.CurrentMemberProvider;
-import com.weave.project.dto.ChunkView;
-import com.weave.project.dto.ProjectMembershipContext;
-import com.weave.project.facade.ProjectFacade;
+import com.weave.scope.integration.ScopeProjectGateway;
+import com.weave.scope.integration.ScopeProjectGateway.ChunkView;
+import com.weave.scope.integration.ScopeProjectGateway.ProjectMembershipContext;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -50,7 +51,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 실제 G·A·B 데이터 흐름은 Postman으로 확인한다.
  * WEAVE_DB_TEST=true 일 때만 실행. 테스트 데이터는 롤백된다.
  */
-@SpringBootTest
+@SpringBootTest(classes = ChangeServiceApplication.class)
 @AutoConfigureMockMvc
 @Transactional
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
@@ -74,25 +75,25 @@ class EvidenceIntegrationTest {
     private final UUID baselineId = UUID.randomUUID();
 
     @MockitoBean
-    private CommonFacade commonFacade;
+    private ScopeIdentityGateway scopeIdentityGateway;
 
     @MockitoBean
     private ChangeRequestFacade changeRequestFacade;
 
     @MockitoBean
-    private ProjectFacade projectFacade;
+    private ScopeProjectGateway scopeProjectGateway;
 
     @BeforeEach
     void setUp() {
         when(changeRequestFacade.getRequestItemContext(any())).thenAnswer(invocation -> new RequestItemContext(
                 invocation.getArgument(0), UUID.randomUUID(), projectId, UUID.randomUUID(), baselineId, null));
-        when(projectFacade.getChunks(any())).thenAnswer(invocation -> {
+        when(scopeProjectGateway.getChunks(any())).thenAnswer(invocation -> {
             Collection<UUID> ids = invocation.getArgument(0);
             return ids.stream().collect(Collectors.toMap(id -> id, id -> new ChunkView(id,
                     "리뷰·별점·사진 첨부는 최초 범위 제외", 2, "F-11", 0, 20, UUID.randomUUID(), 1,
                     UUID.randomUUID(), "기능명세서", "FUNCTIONAL_SPEC", Set.of(baselineId))));
         });
-        when(projectFacade.findMembershipContext(projectId))
+        when(scopeProjectGateway.findMembershipContext(projectId))
                 .thenReturn(Optional.of(new ProjectMembershipContext(projectId, UUID.randomUUID())));
     }
 
@@ -126,7 +127,7 @@ class EvidenceIntegrationTest {
         assertThat(evidences).isEqualTo(1);
 
         ArgumentCaptor<AuditRecord> audit = ArgumentCaptor.forClass(AuditRecord.class);
-        verify(commonFacade).recordAudit(audit.capture());
+        verify(scopeIdentityGateway).recordAudit(audit.capture());
         assertThat(audit.getValue().targetType()).isEqualTo("ITEM_EVIDENCE");
         assertThat(audit.getValue().changedBy()).isEqualTo(actorId);
     }

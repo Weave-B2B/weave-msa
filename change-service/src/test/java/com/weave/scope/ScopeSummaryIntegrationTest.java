@@ -7,7 +7,8 @@ import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.ai.dto.AiAnalysisView;
 import com.weave.common.ai.dto.LatestAnalysisView;
 import com.weave.common.ai.facade.AiAnalysisFacade;
-import com.weave.common.facade.CommonFacade;
+import com.weave.changeservice.ChangeServiceApplication;
+import com.weave.scope.integration.ScopeIdentityGateway;
 import com.weave.global.auth.CompanyRole;
 import com.weave.global.auth.CurrentMember;
 import com.weave.global.auth.CurrentMemberProvider;
@@ -44,7 +45,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * G 권한·AI 분석, B 현재 검토 버전 항목은 Mock (집계 경우별 검증은 ScopeSummaryServiceTest·ScopeSummaryPersistenceTest).
  * WEAVE_DB_TEST=true 일 때만 실행. 테스트 데이터는 롤백된다.
  */
-@SpringBootTest
+@SpringBootTest(classes = ChangeServiceApplication.class)
 @AutoConfigureMockMvc
 @Transactional
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
@@ -62,7 +63,7 @@ class ScopeSummaryIntegrationTest {
     private EntityManager entityManager;
 
     @MockitoBean
-    private CommonFacade commonFacade;
+    private ScopeIdentityGateway scopeIdentityGateway;
 
     @MockitoBean
     private ChangeRequestFacade changeRequestFacade;

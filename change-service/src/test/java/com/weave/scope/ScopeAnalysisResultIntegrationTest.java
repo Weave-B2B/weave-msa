@@ -10,8 +10,9 @@ import com.weave.common.ai.dto.AiJobView;
 import com.weave.common.ai.dto.ScopeAnalysisInput;
 import com.weave.common.ai.facade.AiAnalysisFacade;
 import com.weave.global.exception.BusinessException;
-import com.weave.project.dto.ChunkView;
-import com.weave.project.facade.ProjectFacade;
+import com.weave.changeservice.ChangeServiceApplication;
+import com.weave.scope.integration.ScopeProjectGateway;
+import com.weave.scope.integration.ScopeProjectGateway.ChunkView;
 import com.weave.scope.entity.ItemEvidence;
 import com.weave.scope.repository.ItemEvidenceRepository;
 import jakarta.persistence.EntityManager;
@@ -40,7 +41,7 @@ import static org.mockito.Mockito.when;
  * G 결과 저장과 C 근거 저장이 함께 되는지 로컬 Postgres로 확인한다. B·A·E는 Mock (AI 서버 없이).
  * WEAVE_DB_TEST=true 일 때만 실행. 테스트 데이터는 롤백된다.
  */
-@SpringBootTest
+@SpringBootTest(classes = ChangeServiceApplication.class)
 @Transactional
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
 class ScopeAnalysisResultIntegrationTest {
@@ -58,7 +59,7 @@ class ScopeAnalysisResultIntegrationTest {
     private ChangeRequestFacade changeRequestFacade;
 
     @MockitoBean
-    private ProjectFacade projectFacade;
+    private ScopeProjectGateway scopeProjectGateway;
 
     @MockitoBean
     private AgreementFacade agreementFacade;
@@ -78,8 +79,8 @@ class ScopeAnalysisResultIntegrationTest {
         when(changeRequestFacade.getReviewItemHistory(reviewVersionId)).thenReturn(new ReviewItemsResponse(reviewVersionId,
                 UUID.randomUUID(), projectId, baselineId, List.of(),
                 List.of(new ReviewItemsResponse.Item(itemId, UUID.randomUUID(), "항목", "function", null, null, null, "AI"))));
-        when(projectFacade.findChunk(documentVersionId, "F-07", 3)).thenReturn(Optional.of(chunkId));
-        when(projectFacade.getChunks(anyList())).thenReturn(Map.of(chunkId, new ChunkView(chunkId,
+        when(scopeProjectGateway.findChunk(documentVersionId, "F-07", 3)).thenReturn(Optional.of(chunkId));
+        when(scopeProjectGateway.getChunks(anyList())).thenReturn(Map.of(chunkId, new ChunkView(chunkId,
                 "간편결제(카카오페이 등)는 최초 범위에서 제외한다.", 3, "F-07", 0, 28, documentVersionId, 1, UUID.randomUUID(),
                 "기능명세서", "FUNCTIONAL_SPEC", Set.of(baselineId))));
     }

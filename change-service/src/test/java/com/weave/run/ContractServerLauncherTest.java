@@ -5,7 +5,8 @@ import static org.mockito.Mockito.when;
 
 import com.weave.changerequest.dto.CurrentReviewItems;
 import com.weave.changerequest.facade.ChangeRequestFacade;
-import com.weave.common.facade.CommonFacade;
+import com.weave.changeservice.ChangeServiceApplication;
+import com.weave.run.integration.RunAuthorizationGateway;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -22,7 +23,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
  * WEAVE_CONTRACT_SERVER=true 일 때만 실행. 포트 18089, 서비스 토큰 contract-token.
  * 아래 STOP_FILE이 생기거나 30분이 지나면 종료한다. 테스트가 만든 Run은 DB에 남는다(새 Run 테이블만).
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.DEFINED_PORT,
+@SpringBootTest(classes = ChangeServiceApplication.class, webEnvironment = SpringBootTest.WebEnvironment.DEFINED_PORT,
         properties = {"server.port=18089", "app.internal.service-token=contract-token"})
 @EnabledIfEnvironmentVariable(named = "WEAVE_CONTRACT_SERVER", matches = "true")
 class ContractServerLauncherTest {
@@ -31,7 +32,7 @@ class ContractServerLauncherTest {
     static final Path STOP_FILE = Path.of(System.getProperty("java.io.tmpdir"), "weave-contract-server.stop");
 
     @MockitoBean
-    private CommonFacade commonFacade;
+    private RunAuthorizationGateway runAuthorizationGateway;
     @MockitoBean
     private ChangeRequestFacade changeRequestFacade;
 

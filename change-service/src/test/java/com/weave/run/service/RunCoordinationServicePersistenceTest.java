@@ -12,9 +12,9 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.weave.agreement.facade.AgreementFacade;
 import com.weave.changerequest.dto.CurrentReviewItems;
 import com.weave.changerequest.facade.ChangeRequestFacade;
-import com.weave.common.facade.CommonFacade;
-import com.weave.integration.change.FacadeRunAuthorizationGateway;
+import com.weave.changeservice.ChangeServiceApplication;
 import com.weave.estimate.facade.EstimateFacade;
+import com.weave.run.integration.RunAuthorizationGateway;
 import com.weave.run.config.InternalRunProperties;
 import com.weave.run.dto.RunCoordinationDtos.AcquireExecutionRequest;
 import com.weave.run.dto.RunCoordinationDtos.AnswerQuestionRequest;
@@ -53,9 +53,10 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @DataJpaTest
+@org.springframework.test.context.ContextConfiguration(classes = ChangeServiceApplication.class)
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
-@Import({RunStateService.class, RunCoordinationService.class, FacadeRunAuthorizationGateway.class, RunCoordinationServicePersistenceTest.Config.class})
+@Import({RunStateService.class, RunCoordinationService.class, RunCoordinationServicePersistenceTest.Config.class})
 class RunCoordinationServicePersistenceTest {
 
     @TestConfiguration
@@ -84,7 +85,7 @@ class RunCoordinationServicePersistenceTest {
     private ObjectMapper mapper;
 
     @MockitoBean
-    private CommonFacade commonFacade;
+    private RunAuthorizationGateway runAuthorizationGateway;
     @MockitoBean
     private ChangeRequestFacade changeRequestFacade;
     @MockitoBean

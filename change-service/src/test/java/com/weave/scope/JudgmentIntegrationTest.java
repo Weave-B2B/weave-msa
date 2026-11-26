@@ -2,13 +2,14 @@ package com.weave.scope;
 
 import com.weave.changerequest.dto.RequestItemContext;
 import com.weave.changerequest.facade.ChangeRequestFacade;
-import com.weave.common.dto.AuditRecord;
-import com.weave.common.facade.CommonFacade;
+import com.weave.changeservice.ChangeServiceApplication;
+import com.weave.scope.integration.ScopeIdentityGateway;
+import com.weave.scope.integration.ScopeIdentityGateway.AuditRecord;
 import com.weave.global.auth.CompanyRole;
 import com.weave.global.auth.CurrentMember;
 import com.weave.global.auth.CurrentMemberProvider;
-import com.weave.project.dto.ProjectMembershipContext;
-import com.weave.project.facade.ProjectFacade;
+import com.weave.scope.integration.ScopeProjectGateway;
+import com.weave.scope.integration.ScopeProjectGateway.ProjectMembershipContext;
 import com.weave.scope.entity.ItemEvidence;
 import com.weave.scope.repository.ItemEvidenceRepository;
 import jakarta.persistence.EntityManager;
@@ -47,7 +48,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * G 권한·감사 기록, B 요청 항목, A 회사 ID는 Mock (모든 항목이 이 프로젝트의 동결 안 된 항목). 실제 G·A·B 데이터 흐름은 Postman으로 확인한다.
  * WEAVE_DB_TEST=true 일 때만 실행. 테스트 데이터는 롤백된다.
  */
-@SpringBootTest
+@SpringBootTest(classes = ChangeServiceApplication.class)
 @AutoConfigureMockMvc
 @Transactional
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
@@ -68,13 +69,13 @@ class JudgmentIntegrationTest {
     private ItemEvidenceRepository itemEvidenceRepository;
 
     @MockitoBean
-    private CommonFacade commonFacade;
+    private ScopeIdentityGateway scopeIdentityGateway;
 
     @MockitoBean
     private ChangeRequestFacade changeRequestFacade;
 
     @MockitoBean
-    private ProjectFacade projectFacade;
+    private ScopeProjectGateway scopeProjectGateway;
 
     private final UUID projectId = UUID.randomUUID();
     private final UUID requestItemId = UUID.randomUUID();
@@ -82,7 +83,7 @@ class JudgmentIntegrationTest {
 
     @BeforeEach
     void setUp() {
-        when(projectFacade.findMembershipContext(projectId))
+        when(scopeProjectGateway.findMembershipContext(projectId))
                 .thenReturn(Optional.of(new ProjectMembershipContext(projectId, UUID.randomUUID())));
         when(changeRequestFacade.getRequestItemContext(any())).thenAnswer(invocation -> new RequestItemContext(
                 invocation.getArgument(0), UUID.randomUUID(), projectId, UUID.randomUUID(), UUID.randomUUID(), null));
@@ -120,7 +121,7 @@ class JudgmentIntegrationTest {
         assertThat(judgments).isEqualTo(1);
 
         ArgumentCaptor<AuditRecord> audit = ArgumentCaptor.forClass(AuditRecord.class);
-        verify(commonFacade).recordAudit(audit.capture());
+        verify(scopeIdentityGateway).recordAudit(audit.capture());
         assertThat(audit.getValue().targetType()).isEqualTo("PM_JUDGMENT");
         assertThat(audit.getValue().changedBy()).isEqualTo(actorId);
     }

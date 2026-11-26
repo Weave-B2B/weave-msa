@@ -9,7 +9,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.weave.changerequest.dto.CurrentReviewItems;
 import com.weave.changerequest.facade.ChangeRequestFacade;
-import com.weave.common.facade.CommonFacade;
+import com.weave.changeservice.ChangeServiceApplication;
+import com.weave.run.integration.RunAuthorizationGateway;
 import com.weave.run.config.InternalRunProperties;
 import com.weave.run.dto.RunDtos.CommitResultRequest;
 import com.weave.run.dto.RunDtos.CreateRunRequest;
@@ -42,9 +43,10 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 /** 로컬 Postgres로 RunStateService의 멱등성·revision 충돌·jsonb 저장을 확인한다. WEAVE_DB_TEST=true일 때만 실행, 롤백된다. */
 @DataJpaTest
+@org.springframework.test.context.ContextConfiguration(classes = ChangeServiceApplication.class)
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
-@Import({com.weave.integration.change.FacadeRunAuthorizationGateway.class, RunStateService.class, RunStateServicePersistenceTest.Config.class})
+@Import({RunStateService.class, RunStateServicePersistenceTest.Config.class})
 class RunStateServicePersistenceTest {
 
     @TestConfiguration
@@ -70,7 +72,7 @@ class RunStateServicePersistenceTest {
     @Autowired
     private ObjectMapper mapper;
     @MockitoBean
-    private CommonFacade commonFacade;
+    private RunAuthorizationGateway runAuthorizationGateway;
     @MockitoBean
     private ChangeRequestFacade changeRequestFacade;
 
