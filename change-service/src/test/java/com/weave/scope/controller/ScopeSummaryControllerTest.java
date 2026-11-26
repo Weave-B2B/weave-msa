@@ -1,6 +1,7 @@
 package com.weave.scope.controller;
 
 import com.weave.global.auth.CompanyRole;
+import com.weave.changeservice.ChangeServiceApplication;
 import com.weave.global.auth.CurrentMember;
 import com.weave.global.auth.CurrentMemberProvider;
 import com.weave.scope.dto.ScopeSummaryResponse;
@@ -10,7 +11,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
+import org.springframework.boot.autoconfigure.security.oauth2.resource.servlet.OAuth2ResourceServerAutoConfiguration;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.util.Optional;
@@ -25,7 +29,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(ScopeSummaryController.class)
+@WebMvcTest(value = ScopeSummaryController.class, excludeAutoConfiguration = {
+        SecurityAutoConfiguration.class, OAuth2ResourceServerAutoConfiguration.class})
+@ContextConfiguration(classes = ChangeServiceApplication.class)
 class ScopeSummaryControllerTest {
 
     private static final UUID PROJECT_ID = UUID.randomUUID();

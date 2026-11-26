@@ -1,6 +1,7 @@
 package com.weave.scope.repository;
 
 import com.weave.scope.entity.ItemEvidence;
+import com.weave.changeservice.ChangeServiceApplication;
 import com.weave.scope.entity.enums.EvidenceOrigin;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.DisplayName;
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.test.context.ContextConfiguration;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -22,6 +24,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * WEAVE_DB_TEST=true 일 때만 실행. 테스트 데이터는 롤백된다.
  */
 @DataJpaTest
+@ContextConfiguration(classes = ChangeServiceApplication.class)
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
 class AnalysisEvidencePersistenceTest {

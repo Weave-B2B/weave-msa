@@ -1,6 +1,7 @@
 package com.weave.scope.repository;
 
 import com.weave.scope.dto.ScopeStatus;
+import com.weave.changeservice.ChangeServiceApplication;
 import com.weave.scope.entity.ItemEvidence;
 import com.weave.scope.entity.JudgmentEvidence;
 import com.weave.scope.entity.PmJudgment;
@@ -11,6 +12,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.test.context.ContextConfiguration;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.OffsetDateTime;
@@ -24,6 +26,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * DB가 없는 환경에서 빌드가 깨지지 않도록 WEAVE_DB_TEST=true 일 때만 실행. 테스트 데이터는 롤백된다.
  */
 @DataJpaTest
+@ContextConfiguration(classes = ChangeServiceApplication.class)
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
 class JudgmentPersistenceTest {
