@@ -60,7 +60,11 @@ docker compose up -d      # PostgreSQL (루트 앱과 같은 weave DB를 쓰고,
 DB_URL=jdbc:postgresql://localhost:5432/weave DB_USERNAME=weave DB_PASSWORD=weave \
   ./gradlew :billing-service:bootRun
 
-# 지금은 개발용 헤더로만 호출할 수 있다 (JWT 서명은 확인하지만, 세션·멤버십 조회 구현은 identity-service 내부 API와 함께 연결 예정)
+# billing-service는 identity-service(기본 http://localhost:8084)의 내부 API로 세션·멤버십을 확인한다. identity를 연결하지 않은 개발 환경에서는 개발용 헤더로만 호출할 수 있다.
+# local에서 JWT로 billing을 호출하려면 identity를 먼저 8084로 띄우고 두 앱에 같은 JWT 키·내부 토큰을 넣는다.
+IDENTITY_SERVICE_BASE_URL=http://localhost:8084 \
+INTERNAL_SERVICE_TOKEN=<같은-내부-토큰> APP_JWT_SECRET_BASE64=<같은-base64-키> \
+./gradlew :billing-service:bootRun
 curl -H "X-Dev-Company-Id: <UUID>" -H "X-Dev-Member-Id: <UUID>" -H "X-Dev-Member-Role: PM" \
   http://localhost:8082/api/v1/billing/executions/<UUID>
 ```
