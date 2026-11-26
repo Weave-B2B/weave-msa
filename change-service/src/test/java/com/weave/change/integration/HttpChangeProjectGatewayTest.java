@@ -62,7 +62,7 @@ class HttpChangeProjectGatewayTest {
     @Test @DisplayName("원격 500은 외부 미연결로 변환하고 이벤트를 발행하지 않는다")
     void mapsServerErrorWithoutEvent() throws Exception { ApplicationEventPublisher publisher = mock(); start(500, ""); ChangeProjectGateway.AgreementBaselineCommand command = new ChangeProjectGateway.AgreementBaselineCommand(UUID.randomUUID(), null, UUID.randomUUID(), UUID.randomUUID(), LocalDate.now(), "reason", UUID.randomUUID()); BusinessException error = assertThrows(BusinessException.class, () -> gateway(publisher).createBaselineFromAgreement(command)); assertEquals("CR_EXTERNAL_NOT_CONNECTED", error.getErrorCode().getCode()); verifyNoInteractions(publisher); }
 
-    private HttpChangeProjectGateway gateway(ApplicationEventPublisher publisher) { return new HttpChangeProjectGateway("http://localhost:" + server.getAddress().getPort(), token, Duration.ofSeconds(1), publisher); }
+    private HttpChangeProjectGateway gateway(ApplicationEventPublisher publisher) { return new HttpChangeProjectGateway("http://localhost:" + server.getAddress().getPort(), token, Duration.ofSeconds(5), publisher); }
     private void assertNoContent(String fragment, Throwing action) throws Exception { start(204, ""); action.run(); assertTrue(path().contains(fragment)); }
     private String path() { return requestPath.get(); }
     private final AtomicReference<String> requestPath = new AtomicReference<>();

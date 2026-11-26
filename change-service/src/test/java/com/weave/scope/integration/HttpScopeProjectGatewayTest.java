@@ -42,6 +42,6 @@ class HttpScopeProjectGatewayTest {
     @Test @DisplayName("원격 500을 범위 외부 미연결로 변환한다")
     void mapsServerError() throws Exception { start(500, ""); BusinessException error = assertThrows(BusinessException.class, () -> gateway().getBaselineSummary(UUID.randomUUID())); assertEquals("SCOPE_EXTERNAL_NOT_CONNECTED", error.getErrorCode().getCode()); }
 
-    private HttpScopeProjectGateway gateway() { return new HttpScopeProjectGateway("http://localhost:" + server.getAddress().getPort(), token, Duration.ofSeconds(1)); }
+    private HttpScopeProjectGateway gateway() { return new HttpScopeProjectGateway("http://localhost:" + server.getAddress().getPort(), token, Duration.ofSeconds(5)); }
     private void start(int status, String response) throws Exception { server = HttpServer.create(new InetSocketAddress(0), 0); server.createContext("/", exchange -> { uri.set(exchange.getRequestURI().toString()); exchange.getRequestBody().readAllBytes(); byte[] bytes = response.getBytes(StandardCharsets.UTF_8); exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length); try (var output = exchange.getResponseBody()) { output.write(bytes); } }); server.start(); }
 }

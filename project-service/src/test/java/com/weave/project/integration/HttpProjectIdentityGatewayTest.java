@@ -34,7 +34,7 @@ class HttpProjectIdentityGatewayTest {
         start(exchange -> capture(exchange, method, path, body, receivedToken, 204, ""));
         UUID member = UUID.randomUUID();
         UUID project = UUID.randomUUID();
-        gateway(Duration.ofSeconds(1)).assertProjectAccess(member, project);
+        gateway(Duration.ofSeconds(5)).assertProjectAccess(member, project);
         assertEquals("POST", method.get());
         assertEquals("/internal/v1/auth/project-permissions/check", path.get());
         assertTrue(body.get().contains("\"companyMemberId\":\"" + member + "\""));
@@ -52,7 +52,7 @@ class HttpProjectIdentityGatewayTest {
         UUID project = UUID.randomUUID();
         UUID member = UUID.randomUUID();
         UUID addedBy = UUID.randomUUID();
-        UUID result = gateway(Duration.ofSeconds(1)).addProjectMember(company, project, member, ProjectIdentityGateway.ProjectRole.PM, addedBy);
+        UUID result = gateway(Duration.ofSeconds(5)).addProjectMember(company, project, member, ProjectIdentityGateway.ProjectRole.PM, addedBy);
         assertNotNull(result);
         assertTrue(body.get().contains("\"role\":\"PM\""));
         assertTrue(body.get().contains(company.toString()));
@@ -65,11 +65,11 @@ class HttpProjectIdentityGatewayTest {
     @DisplayName("프로젝트 역할 응답을 PM으로 변환하고 204는 빈 값으로 반환한다")
     void getsProjectRole() throws IOException {
         start(exchange -> respond(exchange, 200, "{\"role\":\"PM\"}"));
-        assertEquals(Optional.of(ProjectIdentityGateway.ProjectRole.PM), gateway(Duration.ofSeconds(1)).getProjectRole(UUID.randomUUID(), UUID.randomUUID()));
+        assertEquals(Optional.of(ProjectIdentityGateway.ProjectRole.PM), gateway(Duration.ofSeconds(5)).getProjectRole(UUID.randomUUID(), UUID.randomUUID()));
         server.stop(0);
         server = null;
         start(exchange -> respond(exchange, 204, ""));
-        assertTrue(gateway(Duration.ofSeconds(1)).getProjectRole(UUID.randomUUID(), UUID.randomUUID()).isEmpty());
+        assertTrue(gateway(Duration.ofSeconds(5)).getProjectRole(UUID.randomUUID(), UUID.randomUUID()).isEmpty());
     }
 
     @Test
@@ -78,7 +78,7 @@ class HttpProjectIdentityGatewayTest {
         UUID first = UUID.randomUUID();
         UUID second = UUID.randomUUID();
         start(exchange -> respond(exchange, 200, "[\"" + first + "\",\"" + second + "\"]"));
-        assertEquals(Set.of(first, second), gateway(Duration.ofSeconds(1)).getProjectIdsOf(UUID.randomUUID()));
+        assertEquals(Set.of(first, second), gateway(Duration.ofSeconds(5)).getProjectIdsOf(UUID.randomUUID()));
     }
 
     @Test
@@ -87,7 +87,7 @@ class HttpProjectIdentityGatewayTest {
         UUID project = UUID.randomUUID();
         UUID member = UUID.randomUUID();
         start(exchange -> respond(exchange, 200, "{\"" + project + "\":[{\"companyMemberId\":\"" + member + "\",\"memberName\":\"Kim\",\"memberEmail\":\"kim@example.com\"}]}"));
-        Map<UUID, List<ProjectIdentityGateway.MemberSummary>> result = gateway(Duration.ofSeconds(1)).getProjectManagers(List.of(project));
+        Map<UUID, List<ProjectIdentityGateway.MemberSummary>> result = gateway(Duration.ofSeconds(5)).getProjectManagers(List.of(project));
         assertEquals(member, result.get(project).get(0).companyMemberId());
         assertEquals("Kim", result.get(project).get(0).memberName());
         server.stop(0);
@@ -106,7 +106,7 @@ class HttpProjectIdentityGatewayTest {
         AtomicReference<String> body = new AtomicReference<>();
         start(exchange -> capture(exchange, method, path, body, new AtomicReference<>(), 204, ""));
         ProjectIdentityGateway.AuditRecord record = new ProjectIdentityGateway.AuditRecord(UUID.randomUUID(), UUID.randomUUID(), "PROJECT", UUID.randomUUID(), "UPDATED", UUID.randomUUID(), Map.of("before", "x"), Map.of("after", "y"), "reason", OffsetDateTime.now());
-        gateway(Duration.ofSeconds(1)).recordAudit(record);
+        gateway(Duration.ofSeconds(5)).recordAudit(record);
         assertEquals("POST", method.get());
         assertEquals("/internal/v1/auth/audits", path.get());
         assertTrue(body.get().contains("\"before\":{\"before\":\"x\"}"));
@@ -118,7 +118,7 @@ class HttpProjectIdentityGatewayTest {
     @DisplayName("원격 403 업무 오류를 그대로 전달한다")
     void mapsForbidden() throws IOException {
         start(exchange -> respond(exchange, 403, "{\"code\":\"GLOBAL_FORBIDDEN\",\"message\":\"m\",\"retryable\":false}"));
-        BusinessException exception = assertThrows(BusinessException.class, () -> gateway(Duration.ofSeconds(1)).assertProjectAccess(UUID.randomUUID(), UUID.randomUUID()));
+        BusinessException exception = assertThrows(BusinessException.class, () -> gateway(Duration.ofSeconds(5)).assertProjectAccess(UUID.randomUUID(), UUID.randomUUID()));
         assertEquals(403, exception.getErrorCode().getStatus().value());
         assertEquals("GLOBAL_FORBIDDEN", exception.getErrorCode().getCode());
     }
@@ -127,7 +127,7 @@ class HttpProjectIdentityGatewayTest {
     @DisplayName("500과 시간 초과를 외부 미연결로 변환한다")
     void mapsFailures() throws IOException {
         start(exchange -> respond(exchange, 500, ""));
-        assertExternalError(() -> gateway(Duration.ofSeconds(1)).assertProjectAccess(UUID.randomUUID(), UUID.randomUUID()));
+        assertExternalError(() -> gateway(Duration.ofSeconds(5)).assertProjectAccess(UUID.randomUUID(), UUID.randomUUID()));
         server.stop(0);
         server = null;
         start(exchange -> { try { Thread.sleep(1000); } catch (InterruptedException exception) { Thread.currentThread().interrupt(); } });

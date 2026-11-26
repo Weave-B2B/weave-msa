@@ -114,6 +114,10 @@ subprojects {
 
     tasks.named('test') {
         useJUnitPlatform()
+        // DB 테스트(WEAVE_DB_TEST=true)는 테스트 컨텍스트마다 연결 풀을 만들고 캐시한다. 모듈들이 동시에 돌면
+        // 기본 풀(10개) × 컨텍스트 수가 Postgres 연결 한도(100)를 넘으므로 테스트에서만 풀을 작게 둔다
+        systemProperty 'spring.datasource.hikari.maximum-pool-size', '3'
+        systemProperty 'spring.datasource.hikari.minimum-idle', '1'
     }
 
     // 모듈 사이 의존 규칙: 서비스 모듈은 shared-lib만, shared-lib는 어떤 모듈도 의존하지 않는다.

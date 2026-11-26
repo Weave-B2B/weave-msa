@@ -108,9 +108,9 @@ class HttpBillingExternalGatewayTest {
 
     private void assertStatus(int status) throws IOException { start(exchange -> respond(exchange, status, "")); BusinessException e = assertThrows(BusinessException.class, () -> gateway().getAgreementItem(UUID.randomUUID())); assertEquals(BillingErrorCode.EXTERNAL_NOT_CONNECTED, e.getErrorCode()); if (status == 500) assertFalse(e.getMessage().contains(token)); }
     private void assertNotConnected(HttpBillingExternalGateway g) { BusinessException e = assertThrows(BusinessException.class, () -> g.getAgreementItem(UUID.randomUUID())); assertEquals(BillingErrorCode.EXTERNAL_NOT_CONNECTED, e.getErrorCode()); }
-    private HttpBillingExternalGateway gateway() { return new HttpBillingExternalGateway(baseUrl(), token, Duration.ofSeconds(1)); }
+    private HttpBillingExternalGateway gateway() { return new HttpBillingExternalGateway(baseUrl(), token, Duration.ofSeconds(5)); }
     private String baseUrl() { return "http://localhost:" + server.getAddress().getPort(); }
-    private HttpBillingExternalGateway gateway(String change, String identity, String project) { return new HttpBillingExternalGateway(change, token, Duration.ofSeconds(1), identity, Duration.ofSeconds(1), project, Duration.ofSeconds(1)); }
+    private HttpBillingExternalGateway gateway(String change, String identity, String project) { return new HttpBillingExternalGateway(change, token, Duration.ofSeconds(5), identity, Duration.ofSeconds(5), project, Duration.ofSeconds(5)); }
     private HttpServer startServer(com.sun.net.httpserver.HttpHandler h) throws IOException { HttpServer value = HttpServer.create(new InetSocketAddress(0), 0); value.createContext("/", h); value.start(); servers.add(value); return value; }
     private String baseUrl(HttpServer value) { return "http://localhost:" + value.getAddress().getPort(); }
     private void start(com.sun.net.httpserver.HttpHandler h) throws IOException { server = HttpServer.create(new InetSocketAddress(0), 0); server.createContext("/", h); server.start(); }

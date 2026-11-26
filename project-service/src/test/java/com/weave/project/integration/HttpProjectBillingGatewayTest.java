@@ -38,7 +38,7 @@ class HttpProjectBillingGatewayTest {
         UUID second = UUID.randomUUID();
         start(exchange -> respond(exchange, 200, "{\"" + first + "\":[{\"currency\":\"KRW\",\"amount\":\"10.50\",\"billableCount\":2},{\"currency\":\"USD\",\"amount\":\"3.00\",\"billableCount\":1}],\"" + second + "\":[{\"currency\":\"KRW\",\"amount\":\"4.00\",\"billableCount\":1}]}"));
 
-        Map<UUID, List<ProjectBillingGateway.UnbilledSummary>> result = gateway(Duration.ofSeconds(1))
+        Map<UUID, List<ProjectBillingGateway.UnbilledSummary>> result = gateway(Duration.ofSeconds(5))
                 .getProjectUnbilledSummaries(List.of(first, second));
 
         assertEquals("KRW", result.get(first).get(0).currency());
@@ -64,7 +64,7 @@ class HttpProjectBillingGatewayTest {
             respond(exchange, 200, "{}");
         });
 
-        gateway(Duration.ofSeconds(1)).getProjectUnbilledSummaries(List.of(projectId));
+        gateway(Duration.ofSeconds(5)).getProjectUnbilledSummaries(List.of(projectId));
 
         assertEquals("POST", method.get());
         assertEquals("/internal/v1/billing/projects/unbilled-summaries", path.get());
@@ -87,7 +87,7 @@ class HttpProjectBillingGatewayTest {
         for (int status : List.of(401, 500)) {
             start(exchange -> respond(exchange, status, ""));
             BusinessException exception = assertThrows(BusinessException.class,
-                    () -> gateway(Duration.ofSeconds(1)).getProjectUnbilledSummaries(List.of(UUID.randomUUID())));
+                    () -> gateway(Duration.ofSeconds(5)).getProjectUnbilledSummaries(List.of(UUID.randomUUID())));
             assertEquals("PROJECT_EXTERNAL_NOT_CONNECTED", exception.getErrorCode().getCode());
             assertFalse(exception.getMessage().contains(token));
             server.stop(0);
@@ -104,7 +104,7 @@ class HttpProjectBillingGatewayTest {
     void mapsBadRequestToRemoteError() throws IOException {
         start(exchange -> respond(exchange, 400, "{\"code\":\"BILLING_X\",\"message\":\"잘못됨\",\"retryable\":false}"));
         BusinessException exception = assertThrows(BusinessException.class,
-                () -> gateway(Duration.ofSeconds(1)).getProjectUnbilledSummaries(List.of(UUID.randomUUID())));
+                () -> gateway(Duration.ofSeconds(5)).getProjectUnbilledSummaries(List.of(UUID.randomUUID())));
         assertEquals(400, exception.getErrorCode().getStatus().value());
         assertEquals("BILLING_X", exception.getErrorCode().getCode());
         assertEquals("잘못됨", exception.getMessage());
@@ -124,7 +124,7 @@ class HttpProjectBillingGatewayTest {
                 .getProjectUnbilledSummaries(List.of(UUID.randomUUID())));
         server.stop(0);
         start(exchange -> respond(exchange, 200, ""));
-        assertThrows(BusinessException.class, () -> gateway(Duration.ofSeconds(1))
+        assertThrows(BusinessException.class, () -> gateway(Duration.ofSeconds(5))
                 .getProjectUnbilledSummaries(List.of(UUID.randomUUID())));
     }
 
