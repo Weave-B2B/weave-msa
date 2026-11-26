@@ -6,9 +6,7 @@
 
 ```text
 weave-msa/
-├─ src/main/                         루트 조립 앱: WeaveApplication과 연결 계층
-│  ├─ java/com/weave/integration/    루트 동기 연결
-│  └─ java/com/weave/common/integration/ 공통 연결 계층
+├─ architecture-test/                전체 모듈 구조 규칙 테스트 전용
 ├─ project-service/                  프로젝트·문서
 ├─ billing-service/                  청구
 ├─ identity-service/                 인증·조직
@@ -16,7 +14,6 @@ weave-msa/
 ├─ shared-lib/                       공통 라이브러리
 ├─ scripts/cutover/                  서비스별 전환 리허설
 ├─ docs/contracts/                   내부 API 계약
-├─ Dockerfile                        루트 이미지
 └─ <서비스>/Dockerfile               독립 서비스 이미지
 ```
 
@@ -26,12 +23,12 @@ weave-msa/
 | `project-service` | 프로젝트·문서 | `project`, `global/storage` | `:project-service:bootRun`, 8083 | `project` | `project-service/Dockerfile` |
 | `billing-service` | 청구 | `billing` | `:billing-service:bootRun`, 8082 | `billing` | `billing-service/Dockerfile` |
 | `identity-service` | 인증·조직 | `common`(AI 제외), `global/auth` | `:identity-service:bootRun`, 8084 | `identity` | `identity-service/Dockerfile` |
-| `change-service` | 변경 처리·메일 | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common.ai`, `mail` | 루트 `:bootRun`에 포함, 8080 | 루트 `public` | 루트 `Dockerfile` |
-| 루트 | 조립 앱·연결 계층 | `WeaveApplication`, `integration`, `common/integration` | `:bootRun`, 8080 | `public` | `Dockerfile` |
+| `change-service` | 변경 처리·메일 | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common.ai`, `mail` | `:change-service:bootRun`, 8085 | `change` | `change-service/Dockerfile` |
+| `architecture-test` | 구조 규칙 검사 | `ErrorCodeConventionTest`, `ModuleBoundaryTest` | `:architecture-test:test` | 없음 | 없음 |
 
 모든 서비스는 아직 실제 전환 전이다. 위 독립 실행은 모듈과 내부 API를 검증하기 위한 형태이며, 운영 트래픽·기존 데이터·외부 경로는 모놀리스에 남아 있다.
 
-`change-service`의 `mail`은 별도 서비스가 아니라 변경 처리 모듈 안에 있다. 루트 `src/main`에는 `WeaveApplication`과 연결 계층만 있다.
+`change-service`의 `mail`은 별도 서비스가 아니라 변경 처리 모듈 안에 있다. 루트 프로젝트는 실행 앱이 아니라 Gradle 빌드 묶음이다.
 
 ## 모놀리스 반영 현황
 
@@ -125,12 +122,10 @@ com.weave.<module>
 | 청구 빌드·테스트 | `./gradlew :billing-service:build` |
 | 인증·조직 빌드·테스트 | `./gradlew :identity-service:build` |
 | 변경 처리 빌드·테스트 | `./gradlew :change-service:build` |
-| 루트 앱 테스트 | `./gradlew :test` |
-| 루트 앱 실행 | `./gradlew :bootRun` |
+| 구조 규칙 테스트 | `./gradlew :architecture-test:test` |
 | 이미지 빌드 | `docker build -f project-service/Dockerfile -t weave-project:local .` |
 | 이미지 빌드 | `docker build -f billing-service/Dockerfile -t weave-billing:local .` |
 | 이미지 빌드 | `docker build -f identity-service/Dockerfile -t weave-identity:local .` |
-| 루트 이미지 빌드 | `docker build -t weave-msa-root:local .` |
 
 이미지 명령을 포함한 모든 명령은 반드시 레포 루트에서 실행한다. `./gradlew :test`의 앞 `:`는 루트 프로젝트만 테스트한다는 뜻이다. JWT 키 로테이션은 [docs/jwt-key-rotation.md](docs/jwt-key-rotation.md)를 참고한다. 변경 처리 DB·전체 앱 통합 테스트는 `WEAVE_DB_TEST=true`와 테스트 DB 설정으로 켜며, fixture 원본은 `change-service/src/test/resources`다. 모듈 이동은 `python3 scripts/move-change-module.py`로 계획을 보고 필요할 때 `--apply`를 붙인다.
 
@@ -141,7 +136,7 @@ docker compose up -d
 DB_URL=jdbc:postgresql://localhost:5432/weave DB_USERNAME=weave DB_PASSWORD=weave \
   ./gradlew :billing-service:bootRun
 
-# 합의(루트 앱 8080)·인증(8084)·프로젝트(8083)를 HTTP로 부른다. 넣지 않은 주소의 기능은 503이다.
+# 합의(change-service 8085)·인증(8084)·프로젝트(8083)를 HTTP로 부른다. 넣지 않은 주소의 기능은 503이다.
 IDENTITY_SERVICE_BASE_URL=http://localhost:8084 CHANGE_SERVICE_BASE_URL=http://localhost:8080 PROJECT_SERVICE_BASE_URL=http://localhost:8083 \
 INTERNAL_SERVICE_TOKEN=<같은-내부-토큰> APP_JWT_SECRET_BASE64=<같은-base64-키> \
 ./gradlew :billing-service:bootRun
@@ -156,23 +151,23 @@ INTERNAL_SERVICE_TOKEN=<같은-내부-토큰> APP_JWT_SECRET_BASE64=<같은-base
 
 ```
 weave DB
-├─ public   ← 루트 앱: flyway_schema_history (V0~V9)와 기존 테이블·데이터
+├─ public   ← 모놀리스에서 전환하는 기존 테이블·데이터
 ├─ billing  ← 청구 서비스: 청구 마이그레이션·테이블
 ├─ identity ← 인증·조직 서비스: 인증 마이그레이션·테이블
 └─ project  ← 프로젝트 서비스: 프로젝트 마이그레이션·테이블
 ```
 
 - 서비스 마이그레이션은 `billing-service/src/main/resources/db/billing`, `identity-service/src/main/resources/db/identity`, `project-service/src/main/resources/db/project`에 둔다. 서비스별 버전 번호를 분리한다.
-- 서비스마다 폴더 이름을 다르게 두는 이유는 루트가 서비스 모듈을 임시 의존할 때 리소스가 루트 classpath에도 올라가기 때문이다. 모두 `db/migration`이면 루트 Flyway가 같은 버전을 중복으로 읽는다.
+- 서비스마다 폴더 이름을 다르게 두어 서비스별 Flyway 리소스를 분리한다.
 - Flyway는 자기 기록표의 체크섬을 검증한다. 적용된 마이그레이션 파일은 **절대 고치지 않는다**. 변경은 새 버전 파일로 추가한다.
 - 새 서비스 스키마는 빈 테이블로 시작하고 기존 `public` 데이터는 복사·검증·트래픽 전환 후 별도 정리한다.
 - 스키마 생성 권한이 없는 환경은 인프라에서 스키마를 미리 만들고 `FLYWAY_CREATE_SCHEMAS=false`로 실행한다.
 
 ### 로컬 실행과 전환 리허설
 
-`docker compose up -d`로 로컬 의존성을 준비하고 루트 8080, billing 8082, project 8083, identity 8084를 local 프로필로 실행한다.
+`docker compose up -d`로 로컬 의존성을 준비하고 change 8085, billing 8082, project 8083, identity 8084를 local 프로필로 실행한다.
 
-identity 리허설은 `./gradlew bootJar :identity-service:bootJar && bash scripts/cutover/identity/rehearsal.sh`, project 리허설은 `./gradlew bootJar :project-service:bootJar && bash scripts/cutover/project/rehearsal.sh`로 실행한다. 실제 절차는 `docs/cutover/` 문서를 따른다.
+identity 리허설은 `MONOLITH_DIR=../weave-backend ./gradlew :identity-service:bootJar && MONOLITH_DIR=../weave-backend bash scripts/cutover/identity/rehearsal.sh`, project 리허설은 `MONOLITH_DIR=../weave-backend ./gradlew :project-service:bootJar && MONOLITH_DIR=../weave-backend bash scripts/cutover/project/rehearsal.sh`로 실행한다. 실제 절차는 `docs/cutover/` 문서를 따른다.
 
 ## 모놀리스 변경 반영
 
@@ -209,16 +204,16 @@ git fetch monolith
 | 메일 | `mail.exception.MailErrorCode` | `MAIL_` |
 | 실행 | `run.exception.RunErrorCode` | `RUN_` |
 
-규칙은 파트 접두어로 의미를 구분하고, HTTP 숫자를 코드에 넣지 않으며, 프론트·로그는 `code`를 사용하고, 전 파트 코드 문자열을 중복하지 않는다. GLOBAL 오류를 중복 정의하지 않으며 다른 파트의 `exception` 패키지를 import하지 않는다. `ErrorCodeConventionTest`는 루트 `src/test`에서 shared-lib·identity-service·change-service·project-service의 enum을 검사한다.
+규칙은 파트 접두어로 의미를 구분하고, HTTP 숫자를 코드에 넣지 않으며, 프론트·로그는 `code`를 사용하고, 전 파트 코드 문자열을 중복하지 않는다. GLOBAL 오류를 중복 정의하지 않으며 다른 파트의 `exception` 패키지를 import하지 않는다. `architecture-test`의 `ErrorCodeConventionTest`는 shared-lib·identity-service·project-service·billing-service·change-service의 enum을 검사한다.
 
-## 루트 앱 로컬 실행
+## 서비스 로컬 실행
 
 ```bash
 docker compose up -d
-./gradlew :bootRun
+./gradlew :change-service:bootRun
 ```
 
-루트 앱은 local 프로필과 `public` 스키마를 사용한다. 스키마 변경은 `src/main/resources/db/migration/V<번호>__<설명>.sql`로 추가하며 자세한 절차는 [docs/migrations/README.md](docs/migrations/README.md)를 따른다.
+루트는 빌드 묶음이며 실행 앱이 아니다. 스키마 변경은 각 서비스의 `src/main/resources/db/<서비스>/`에 추가하며 자세한 절차는 [docs/migrations/README.md](docs/migrations/README.md)를 따른다.
 
 ## 메모
 

@@ -1,72 +1,12 @@
 plugins {
-    id 'java'
-    id 'org.springframework.boot' version '3.5.6'
-    id 'io.spring.dependency-management' version '1.1.7'
+    id 'org.springframework.boot' version '3.5.6' apply false
+    id 'io.spring.dependency-management' version '1.1.7' apply false
 }
 
 group = 'com.weave'
 version = '0.0.1-SNAPSHOT'
 
-java {
-    toolchain {
-        languageVersion = JavaLanguageVersion.of(25)
-    }
-}
-
-configurations {
-    compileOnly {
-        extendsFrom annotationProcessor
-    }
-}
-
-repositories {
-    mavenCentral()
-}
-
-dependencies {
-    // 공통 모듈
-    implementation project(':shared-lib')
-    // 전환 기간의 루트 조립 앱에서만 포함한다. 서비스별 Docker 부분 빌드에서는 없을 수 있다.
-    ['identity-service', 'change-service', 'project-service'].each { name ->
-        if (findProject(":" + name) != null) {
-            implementation project(":" + name)
-        }
-    }
-    implementation 'org.springframework.boot:spring-boot-starter-actuator'
-    runtimeOnly 'io.micrometer:micrometer-registry-prometheus'
-    implementation 'org.springframework.boot:spring-boot-starter-web'
-    implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
-    implementation 'org.springframework.boot:spring-boot-starter-validation'
-    implementation 'org.springframework.boot:spring-boot-starter-oauth2-resource-server'
-    // 인증번호·비밀번호 재설정 메일 (SMTP)
-    implementation 'org.springframework.boot:spring-boot-starter-mail'
-    implementation 'com.google.api-client:google-api-client:2.9.2'
-    implementation 'io.jsonwebtoken:jjwt-api:0.13.0'
-    runtimeOnly 'io.jsonwebtoken:jjwt-impl:0.13.0'
-    runtimeOnly 'io.jsonwebtoken:jjwt-jackson:0.13.0'
-    // S3 (로컬은 LocalStack) — 업로드/다운로드 Presigned URL, 업로드 확인
-    implementation platform('software.amazon.awssdk:bom:2.31.0')
-    implementation 'software.amazon.awssdk:s3'
-    implementation 'software.amazon.awssdk:sqs'
-    runtimeOnly 'org.postgresql:postgresql'
-    // 스키마 마이그레이션. 운영(ddl-auto: validate)에서 빈 DB로 기동하려면 테이블 생성 SQL이 필요하다
-    implementation 'org.flywaydb:flyway-core'
-    implementation 'org.flywaydb:flyway-database-postgresql'
-    compileOnly 'org.projectlombok:lombok'
-    annotationProcessor 'org.projectlombok:lombok'
-
-    testImplementation 'org.springframework.boot:spring-boot-starter-test'
-    testImplementation 'com.tngtech.archunit:archunit-junit5:1.5.1'
-    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-}
-
-tasks.named('test') {
-    useJUnitPlatform()
-}
-
 // ── 모듈 공통 설정 ────────────────────────────────────────────────────────────
-// 루트는 인증·조직·프로젝트·메일과 변경 처리의 로컬 연결 계층을 조립하는 앱이기도 하다.
-// 아래는 shared-lib와 서비스 모듈(*-service)에만 적용하고, 위의 루트 앱 설정과 섞지 않는다.
 ext {
     archunitVersion = '1.5.1'   // 구조 규칙 테스트 (테스트 전용, 이미지에는 들어가지 않음)
 }
@@ -94,7 +34,7 @@ subprojects {
         mavenCentral()
     }
 
-    // 루트와 같은 Spring Boot 버전의 의존성 버전 목록을 쓴다
+    // 모든 모듈이 같은 Spring Boot 버전의 의존성 버전 목록을 쓴다
     dependencyManagement {
         imports {
             mavenBom org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES
@@ -118,6 +58,7 @@ subprojects {
         // 기본 풀(10개) × 컨텍스트 수가 Postgres 연결 한도(100)를 넘으므로 테스트에서만 풀을 작게 둔다
         systemProperty 'spring.datasource.hikari.maximum-pool-size', '3'
         systemProperty 'spring.datasource.hikari.minimum-idle', '1'
+        systemProperty 'repository.root', rootProject.projectDir.absolutePath
     }
 
     // 모듈 사이 의존 규칙: 서비스 모듈은 shared-lib만, shared-lib는 어떤 모듈도 의존하지 않는다.
@@ -126,10 +67,11 @@ subprojects {
     def module = it
     configurations.configureEach { conf ->
         conf.dependencies.withType(ProjectDependency).configureEach { dep ->
-            boolean allowed = module.name.endsWith('-service') && dep.path == ':shared-lib'
+            boolean architectureTestDependency = module.name == 'architecture-test' && conf.name.startsWith('test')
+            boolean allowed = (module.name.endsWith('-service') && dep.path == ':shared-lib') || architectureTestDependency
             if (!allowed) {
                 throw new GradleException("${module.path}는 ${dep.path}를 의존할 수 없습니다 (${conf.name}). " +
-                        "서비스 모듈은 :shared-lib만, :shared-lib는 어떤 모듈도 의존할 수 없습니다. " +
+                        "서비스 모듈은 :shared-lib만, architecture-test는 테스트 구성에서만 전체 모듈을 의존할 수 있습니다. " +
                         "다른 서비스와는 HTTP API·이벤트로 주고받습니다.")
             }
         }
@@ -145,5 +87,3 @@ tasks.register('calculationFixtureClasspath') {
     }
 }
 
-// 루트 통합 테스트도 변경 처리 소유 fixture를 재사용한다. 복사본은 만들지 않는다.
-sourceSets.test.resources.srcDir('change-service/src/test/resources')
