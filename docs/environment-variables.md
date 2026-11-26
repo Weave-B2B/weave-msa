@@ -78,6 +78,30 @@ cp src/main/resources/application-secret.example.yml src/main/resources/applicat
 
 ## 2. 로컬 인프라 (`compose.yaml`)
 
+## 2-1. project-service
+
+project-service는 아래 환경 변수를 읽는다. DB·JWT·내부 서비스 연결 변수는 identity/billing과 같은 이름을 사용한다.
+
+| 변수 | 기본값 | 용도 |
+|---|---|---|
+| `DB_URL` / `DB_USERNAME` / `DB_PASSWORD` | 없음 | PostgreSQL 연결과 `project` 스키마 |
+| `APP_JWT_SECRET_BASE64` | 빈 값 | HS256 JWT 검증 키 |
+| `APP_JWT_JWK_SET_URI` | 빈 값 | RS256 JWT JWKS 주소 |
+| `IDENTITY_SERVICE_BASE_URL` | 빈 값 | identity-service 주소 |
+| `IDENTITY_SERVICE_TIMEOUT` | `3s` | identity-service 연결 타임아웃 |
+| `INTERNAL_SERVICE_TOKEN` | 빈 값 | 내부 서비스 인증 토큰 |
+| `S3_BUCKET` | `weave-files` (local: `weave-dev-files`) | 파일 저장 버킷 |
+| `AWS_REGION` | `ap-northeast-2` | S3/SQS 리전 |
+| `S3_ENDPOINT` / `S3_PUBLIC_ENDPOINT` | localstack / 빈 값 | local S3 endpoint와 presigned URL endpoint |
+| `SQS_ENABLED` | `false` | 문서 색인 SQS 사용 여부 |
+| `SQS_ENDPOINT` | 빈 값 (local: `http://localhost:4566`) | SQS endpoint |
+| `SQS_INDEX_REQUEST_URL` / `SQS_INDEX_RESULT_URL` | 빈 값 (localstack 기본 URL) | 색인 요청·결과 큐 |
+| `SQS_RESULT_VISIBILITY_SECONDS` | `60` | 결과 큐 visibility timeout |
+| `SQS_MAX_RECEIVE_COUNT` | `3` | 결과 메시지 최대 수신 횟수 |
+| `FLYWAY_CREATE_SCHEMAS` | `true` | `project` 스키마 자동 생성 |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost:5173,http://localhost:3000` | CORS 허용 Origin |
+| `SERVER_PORT` | `8083` (local) | HTTP 포트 |
+
 | 서비스 | 변수 | 값 |
 |---|---|---|
 | postgres | `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | `weave` / `weave` / `weave` |

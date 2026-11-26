@@ -27,7 +27,7 @@ dependencies {
     // 공통 모듈
     implementation project(':shared-lib')
     // 전환 기간의 루트 조립 앱에서만 포함한다. 서비스별 Docker 부분 빌드에서는 없을 수 있다.
-    ['identity-service', 'change-service'].each { name ->
+    ['identity-service', 'change-service', 'project-service'].each { name ->
         if (findProject(":" + name) != null) {
             implementation project(":" + name)
         }

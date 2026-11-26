@@ -11,7 +11,7 @@
 | `shared-lib` | `src/{main,test}/java/com/weave/global` (`global/storage`, `JwtCurrentMemberProvider`, `LocalCurrentMemberProvider` 제외) | `2b19794` | 2026-11-23 | 모듈 분리됨. `042d968..2b19794`(#113) 확인, 해당 변경 없음 |
 | `change-service` | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common/ai` | `d99d22f` | 2026-11-23 | #3 코드 모듈 이동·경계 정리 완료. #113·#111 담당 변경 반영. 실행·동기 연결·public 스키마는 루트에서 유지. 임시 DB 전체 빌드 검증, 독립 배포 전 |
 | `identity-service` | `src/{main,test}/java/com/weave/common` (`common/ai` 제외), `global/auth`의 현재 사용자 구현 | `97d74fb` | 2026-11-25 | 모듈 분리됨. `042d968..97d74fb` 확인, 해당 패키지 변경 없음 |
-| (루트) 프로젝트·문서 | `project`, `global/storage` | `042d968` | 2026-11-23 | 작업 전 (루트 `src/`에 그대로) |
+| `project-service` | `project`, `global/storage` | `988e57d` | 2026-11-26 | 모듈 분리됨. #92 `ProjectListService` 미청구 합산 미반영(청구 연결 후) |
 
 `042d968` = `042d968b54e772ab5e2ba672004342c4cca1317b` (복사 시점의 모놀리스 `dev`)
 `2b19794` = 모놀리스 `dev`에 #113(`feat/#59-workbook-rate-card-and-run-sync`)이 머지된 커밋. 바뀐 곳은 `project`, `run`, `estimate`, 마이그레이션 `V7`(`run_input` 변경, 단가표 가져오기 이력 테이블), 로컬 설정으로, 모두 루트(아직 안 나눈 코드)에 해당한다. 변경 처리는 #3에서 해당 변경을 Gateway 계약에 맞춰 반영했다. 프로젝트·문서는 Java 코드와 엑셀 템플릿 이관이 남아 있어 기준을 유지한다. 공유 루트의 새 V7은 원본 그대로 추가했으며 기존 마이그레이션은 수정하지 않았다.
@@ -23,7 +23,10 @@
 
 `97d74fb` = 모놀리스 `dev`에 #93(`feat/#92-project-unbilled-summary`)이 머지된 커밋. 이 범위에서 바뀐 곳은 `common/ai`와 마이그레이션 `V7~V9`이며 인증·조직 대상이 아니다.
 
-**곧 들어올 변경:** 모놀리스 `feat/#92-project-unbilled-summary`(아직 `dev` 머지 전)가 `BillingFacade`·`BillingFacadeTest`(`billing-service`에서 고친 파일)를 바꾸고, 프로젝트 목록(`ProjectListService`)이 `BillingFacade`를 부르게 한다. 머지되면 ① `billing-service`로 가져올 때 import 줄이 충돌하고 새 메서드가 쓰는 `agreementFacade`를 `externalGateway`로 바꿔야 하며, ② 프로젝트·문서 → 청구 호출은 MSA에서 계약(청구 API를 화면에서 조합 등)으로 바꿔야 한다.
+`988e57d`에는 모놀리스 #92가 이미 머지되어 있지만, MSA 프로젝트·문서에는 미청구 합산을 반영하지 않고 `List.of()`로 남겼다. 청구 연결 방식(청구 내부 API 또는 화면 조합)이 정해진 뒤 반영한다.
+#92 커밋 `f10465f`는 프로젝트 목록 CSV 내보내기 맨 앞의 BOM(`﻿`)도 지웠다(`ProjectListService`와 `ProjectListServiceTest`의 기대값 모두). 엑셀에서 한글 CSV가 깨지지 않게 넣어 둔 문자라 의도인지 확인되지 않아 MSA에서는 BOM을 유지했다. #92를 반영할 때 이 줄이 의도한 변경인지 작성자에게 확인한 뒤 가져온다.
+
+**곧 들어올 변경:** 프로젝트·문서 → 청구 호출은 MSA에서 계약(청구 API를 화면에서 조합 등)으로 바꿔야 한다.
 
 ## 반영하는 방법 (요약)
 

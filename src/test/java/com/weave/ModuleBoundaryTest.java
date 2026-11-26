@@ -30,7 +30,8 @@ class ModuleBoundaryTest {
     void 다른_파트는_facade와_dto만_참조한다() throws IOException {
         List<String> violations = new ArrayList<>();
         for (Path root : List.of(Path.of("src/main/java/com/weave"),
-                Path.of("change-service/src/main/java/com/weave"))) {
+                Path.of("change-service/src/main/java/com/weave"),
+                Path.of("project-service/src/main/java/com/weave"))) {
             try (Stream<Path> files = Files.walk(root)) {
                 for (Path file : files.filter(p -> p.toString().endsWith(".java")).toList()) {
                     String owner = root.relativize(file).getName(0).toString();

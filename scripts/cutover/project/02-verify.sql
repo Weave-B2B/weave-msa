@@ -1,0 +1,51 @@
+-- Every query returns only mismatches. Empty result sets are the success signal.
+WITH counts(table_name, public_count, project_count) AS (
+    VALUES
+        ('project', (SELECT count(*) FROM public.project), (SELECT count(*) FROM project.project)),
+        ('job_role', (SELECT count(*) FROM public.job_role), (SELECT count(*) FROM project.job_role)),
+        ('file_object', (SELECT count(*) FROM public.file_object), (SELECT count(*) FROM project.file_object)),
+        ('document', (SELECT count(*) FROM public.document), (SELECT count(*) FROM project.document)),
+        ('document_version', (SELECT count(*) FROM public.document_version), (SELECT count(*) FROM project.document_version)),
+        ('document_chunk', (SELECT count(*) FROM public.document_chunk), (SELECT count(*) FROM project.document_chunk)),
+        ('baseline', (SELECT count(*) FROM public.baseline), (SELECT count(*) FROM project.baseline)),
+        ('baseline_document', (SELECT count(*) FROM public.baseline_document), (SELECT count(*) FROM project.baseline_document)),
+        ('rate_card_version', (SELECT count(*) FROM public.rate_card_version), (SELECT count(*) FROM project.rate_card_version)),
+        ('role_rate', (SELECT count(*) FROM public.role_rate), (SELECT count(*) FROM project.role_rate)),
+        ('rate_card_import_history', (SELECT count(*) FROM public.rate_card_import_history), (SELECT count(*) FROM project.rate_card_import_history))
+)
+SELECT table_name, public_count, project_count FROM counts WHERE public_count <> project_count;
+
+WITH id_sets(table_name, missing, extra) AS (
+    SELECT 'project', (SELECT count(*) FROM (SELECT project_id FROM public.project EXCEPT SELECT project_id FROM project.project) x), (SELECT count(*) FROM (SELECT project_id FROM project.project EXCEPT SELECT project_id FROM public.project) x)
+    UNION ALL SELECT 'job_role', (SELECT count(*) FROM (SELECT job_role_id FROM public.job_role EXCEPT SELECT job_role_id FROM project.job_role) x), (SELECT count(*) FROM (SELECT job_role_id FROM project.job_role EXCEPT SELECT job_role_id FROM public.job_role) x)
+    UNION ALL SELECT 'file_object', (SELECT count(*) FROM (SELECT file_object_id FROM public.file_object EXCEPT SELECT file_object_id FROM project.file_object) x), (SELECT count(*) FROM (SELECT file_object_id FROM project.file_object EXCEPT SELECT file_object_id FROM public.file_object) x)
+    UNION ALL SELECT 'document', (SELECT count(*) FROM (SELECT document_id FROM public.document EXCEPT SELECT document_id FROM project.document) x), (SELECT count(*) FROM (SELECT document_id FROM project.document EXCEPT SELECT document_id FROM public.document) x)
+    UNION ALL SELECT 'document_version', (SELECT count(*) FROM (SELECT document_version_id FROM public.document_version EXCEPT SELECT document_version_id FROM project.document_version) x), (SELECT count(*) FROM (SELECT document_version_id FROM project.document_version EXCEPT SELECT document_version_id FROM public.document_version) x)
+    UNION ALL SELECT 'document_chunk', (SELECT count(*) FROM (SELECT document_chunk_id FROM public.document_chunk EXCEPT SELECT document_chunk_id FROM project.document_chunk) x), (SELECT count(*) FROM (SELECT document_chunk_id FROM project.document_chunk EXCEPT SELECT document_chunk_id FROM public.document_chunk) x)
+    UNION ALL SELECT 'baseline', (SELECT count(*) FROM (SELECT baseline_id FROM public.baseline EXCEPT SELECT baseline_id FROM project.baseline) x), (SELECT count(*) FROM (SELECT baseline_id FROM project.baseline EXCEPT SELECT baseline_id FROM public.baseline) x)
+    UNION ALL SELECT 'baseline_document', (SELECT count(*) FROM (SELECT baseline_document_id FROM public.baseline_document EXCEPT SELECT baseline_document_id FROM project.baseline_document) x), (SELECT count(*) FROM (SELECT baseline_document_id FROM project.baseline_document EXCEPT SELECT baseline_document_id FROM public.baseline_document) x)
+    UNION ALL SELECT 'rate_card_version', (SELECT count(*) FROM (SELECT rate_card_version_id FROM public.rate_card_version EXCEPT SELECT rate_card_version_id FROM project.rate_card_version) x), (SELECT count(*) FROM (SELECT rate_card_version_id FROM project.rate_card_version EXCEPT SELECT rate_card_version_id FROM public.rate_card_version) x)
+    UNION ALL SELECT 'role_rate', (SELECT count(*) FROM (SELECT role_rate_id FROM public.role_rate EXCEPT SELECT role_rate_id FROM project.role_rate) x), (SELECT count(*) FROM (SELECT role_rate_id FROM project.role_rate EXCEPT SELECT role_rate_id FROM public.role_rate) x)
+    UNION ALL SELECT 'rate_card_import_history', (SELECT count(*) FROM (SELECT import_history_id FROM public.rate_card_import_history EXCEPT SELECT import_history_id FROM project.rate_card_import_history) x), (SELECT count(*) FROM (SELECT import_history_id FROM project.rate_card_import_history EXCEPT SELECT import_history_id FROM public.rate_card_import_history) x)
+)
+SELECT table_name, missing, extra FROM id_sets WHERE missing <> 0 OR extra <> 0;
+
+WITH project_counts AS (
+    SELECT p.project_id,
+      (SELECT count(*) FROM public.document d WHERE d.project_id = p.project_id) AS public_documents,
+      (SELECT count(*) FROM project.document d WHERE d.project_id = p.project_id) AS project_documents,
+      (SELECT count(*) FROM public.document_version v JOIN public.document d ON d.document_id=v.document_id WHERE d.project_id=p.project_id) AS public_versions,
+      (SELECT count(*) FROM project.document_version v JOIN project.document d ON d.document_id=v.document_id WHERE d.project_id=p.project_id) AS project_versions,
+      (SELECT count(*) FROM public.baseline b WHERE b.project_id=p.project_id) AS public_baselines,
+      (SELECT count(*) FROM project.baseline b WHERE b.project_id=p.project_id) AS project_baselines,
+      (SELECT count(*) FROM public.rate_card_version r WHERE r.project_id=p.project_id) AS public_rate_cards,
+      (SELECT count(*) FROM project.rate_card_version r WHERE r.project_id=p.project_id) AS project_rate_cards
+    FROM public.project p
+)
+SELECT * FROM project_counts WHERE public_documents<>project_documents OR public_versions<>project_versions OR public_baselines<>project_baselines OR public_rate_cards<>project_rate_cards;
+
+WITH active AS (
+ SELECT (SELECT count(*) FROM public.baseline WHERE baseline_status='ACTIVE') public_count,
+        (SELECT count(*) FROM project.baseline WHERE baseline_status='ACTIVE') project_count
+)
+SELECT 'active_baselines' check_name, public_count, project_count FROM active WHERE public_count<>project_count;
