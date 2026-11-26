@@ -60,3 +60,6 @@ app:
   change:
     base-url: ${CHANGE_SERVICE_BASE_URL:}
     timeout: ${CHANGE_SERVICE_TIMEOUT:3s}
+  project:
+    base-url: ${PROJECT_SERVICE_BASE_URL:}
+    timeout: ${PROJECT_SERVICE_TIMEOUT:3s}

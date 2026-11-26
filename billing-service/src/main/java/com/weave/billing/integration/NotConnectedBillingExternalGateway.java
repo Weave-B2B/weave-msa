@@ -7,6 +7,7 @@ import java.util.Collection;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
+import org.springframework.context.annotation.Fallback;
 
 /**
  * 임시 구현: 청구가 부르는 다른 서비스(합의·프로젝트·권한·감사)와 아직 연결되지 않았다.
@@ -14,6 +15,7 @@ import org.springframework.stereotype.Component;
  * 서비스 간 계약(HTTP API·이벤트)이 정해지면 이 클래스를 그 계약대로 호출하는 구현으로 바꾼다.
  */
 @Component
+@Fallback
 public class NotConnectedBillingExternalGateway implements BillingExternalGateway {
 
     @Override
