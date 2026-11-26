@@ -10,9 +10,10 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = {
     "change": ("changerequest", "scope", "estimate", "agreement", "run", "common/ai"),
     "billing": ("billing",),
+    "mail": ("mail",),
 }
 ROWS = {"change": ("(루트) 변경 처리", "change-service", "request-ai"),
-        "billing": ("billing-service",)}
+        "billing": ("billing-service",), "mail": ("change-service/mail",)}
 
 
 def git(*args):
@@ -55,7 +56,7 @@ def main():
     print(git("diff", "--stat", span, "--", *paths) or "변경 없음")
     print("\n[MSA 적용 위치: 기존 파일 기준]")
     changed = git("diff", "--name-only", span, "--", *paths).splitlines()
-    module = "change-service" if args.service == "change" else "billing-service"
+    module = "change-service" if args.service in ("change", "mail") else "billing-service"
     for path in changed:
         candidates = [p for p in (f"{module}/{path}", path) if (ROOT / p).is_file()]
         print(f"{path} -> {', '.join(candidates) if candidates else '신규/삭제 파일: 이관 규칙 확인'}")

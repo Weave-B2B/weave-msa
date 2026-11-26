@@ -3,12 +3,10 @@ package com.weave.mail.controller;
 import com.weave.global.auth.CurrentMember;
 import com.weave.mail.dto.SenderRuleRequest;
 import com.weave.mail.dto.SenderRuleView;
-import com.weave.mail.repository.MailConnectionRepository;
+import com.weave.mail.service.MailConnectionService;
 import com.weave.mail.service.MailSenderRuleService;
 import com.weave.mail.service.MailSyncService;
 import com.weave.mail.service.MailSyncService.SyncSummary;
-import com.weave.global.exception.BusinessException;
-import com.weave.mail.exception.MailErrorCode;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.UUID;
@@ -31,7 +29,7 @@ public class MailSenderRuleController {
 
     private final MailSenderRuleService ruleService;
     private final MailSyncService syncService;
-    private final MailConnectionRepository connectionRepository;
+    private final MailConnectionService connections;
 
     @GetMapping("/sender-rules")
     public ResponseEntity<List<SenderRuleView>> list(CurrentMember member) {
@@ -57,9 +55,7 @@ public class MailSenderRuleController {
     @PostMapping("/sync")
     public ResponseEntity<SyncSummary> sync(CurrentMember member,
                                             @RequestParam(value = "sinceDays", required = false) Integer sinceDays) {
-        UUID connectionId = connectionRepository.findByCompanyMemberId(member.companyMemberId())
-                .orElseThrow(() -> new BusinessException(MailErrorCode.CONNECTION_NOT_FOUND))
-                .getMailConnectionId();
+        UUID connectionId = connections.requireConnectionId(member.companyMemberId());
         return ResponseEntity.ok(sinceDays == null
                 ? syncService.sync(connectionId)
                 : syncService.resync(connectionId, sinceDays));

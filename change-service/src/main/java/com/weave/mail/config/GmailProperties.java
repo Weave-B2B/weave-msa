@@ -17,6 +17,7 @@ import org.springframework.util.StringUtils;
  * @param pushServiceAccount  Pub/Sub push 구독에 설정한 서비스 계정 이메일. 웹훅 검증에 쓴다
  * @param tokenKeyBase64      refresh token 암호화 키 (AES-256, 32바이트를 Base64로)
  * @param watchLabel          watch할 라벨. 기본 INBOX
+ * @param refreshTokenTtlDays refresh token 유효 일수. OAuth 앱이 Testing 상태면 7, 정식 게시 후에는 비운다(만료 안내 끔)
  */
 @ConfigurationProperties(prefix = "app.gmail")
 public record GmailProperties(
@@ -29,7 +30,8 @@ public record GmailProperties(
         String pushAudience,
         String pushServiceAccount,
         String tokenKeyBase64,
-        @DefaultValue("INBOX") String watchLabel
+        @DefaultValue("INBOX") String watchLabel,
+        Integer refreshTokenTtlDays
 ) {
 
     /** OAuth 연결에 필요한 값이 모두 있는지 */

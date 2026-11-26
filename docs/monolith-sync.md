@@ -9,6 +9,7 @@
 | --- | --- | --- | --- | --- |
 | `billing-service` | `src/{main,test}/java/com/weave/billing` | `2b19794` | 2026-11-23 | 모듈 분리됨, 다른 서비스 연결 전. `042d968..2b19794`(#113) 확인, 해당 변경 없음 |
 | `shared-lib` | `src/{main,test}/java/com/weave/global` (`global/storage`, `JwtCurrentMemberProvider`, `LocalCurrentMemberProvider` 제외) | `2b19794` | 2026-11-23 | 모듈 분리됨. `042d968..2b19794`(#113) 확인, 해당 변경 없음 |
+| `change-service/mail` | `src/{main,test}/java/com/weave/mail` | `988e57d` | — | Gmail 수집 코드 및 원본 V8·V9 반영. V8은 적용 순서를 위해 포함한 nullable 제목 컬럼이며 Agent1 제목·요약 기능 코드는 변경 처리 행 기준으로 별도 추적. |
 | `change-service` | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common/ai` | `d99d22f` | 2026-11-23 | #3 코드 모듈 이동·경계 정리 완료. #113·#111 담당 변경 반영. 실행·동기 연결·public 스키마는 루트에서 유지. 임시 DB 전체 빌드 검증, 독립 배포 전 |
 | `identity-service` | `src/{main,test}/java/com/weave/common` (`common/ai` 제외), `global/auth`의 현재 사용자 구현 | `97d74fb` | 2026-11-25 | 모듈 분리됨. `042d968..97d74fb` 확인, 해당 패키지 변경 없음 |
 | `project-service` | `project`, `global/storage` | `988e57d` | 2026-11-26 | 모듈 분리됨. #92 `ProjectListService` 미청구 합산 미반영(청구 연결 후) |

@@ -13,6 +13,8 @@ import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -74,9 +76,9 @@ public class MailSyncService {
             connection.synced(latest, now());
             return new SyncSummary(mailConnectionId, "OK", outcomes);
         } catch (GmailTokenRevokedException e) {
-            connection.revoke(now());
-            log.warn("[Gmail] 토큰 폐기 → REVOKED. mailConnectionId={}", mailConnectionId);
-            return new SyncSummary(mailConnectionId, "REVOKED", outcomes);
+            connection.expire(now());
+            log.warn("[Gmail] 토큰 만료·폐기 → EXPIRED. mailConnectionId={}", mailConnectionId);
+            return new SyncSummary(mailConnectionId, "EXPIRED", outcomes);
         } catch (RuntimeException e) {               // GmailApiException 포함
             // historyId를 올리지 않는다. 다음 push 또는 보정 동기화에서 다시 시도
             log.warn("[Gmail] 동기화 중단(다음에 재시도). mailConnectionId={}, error={}",
@@ -102,13 +104,17 @@ public class MailSyncService {
         }
         String refreshToken = tokenCipher.decrypt(connection.getRefreshTokenEnc());
         try {
-            for (String id : gmailApiClient.searchMessageIds(refreshToken, "newer_than:" + sinceDays + "d", RECOVERY_MAX)) {
+            // Gmail 검색은 최신 메일부터 준다. 같은 스레드의 원래 메일이 회신보다 먼저 수집되도록 오래된 것부터 처리한다
+            List<String> ids = new ArrayList<>(
+                    gmailApiClient.searchMessageIds(refreshToken, "newer_than:" + sinceDays + "d", RECOVERY_MAX));
+            Collections.reverse(ids);
+            for (String id : ids) {
                 outcomes.merge(ingestOne(connection, refreshToken, id), 1, Integer::sum);
             }
             return new SyncSummary(mailConnectionId, "OK", outcomes);
         } catch (GmailTokenRevokedException e) {
-            connection.revoke(now());
-            return new SyncSummary(mailConnectionId, "REVOKED", outcomes);
+            connection.expire(now());
+            return new SyncSummary(mailConnectionId, "EXPIRED", outcomes);
         } catch (RuntimeException e) {
             log.warn("[Gmail] 기간 재수집 중단. mailConnectionId={}, error={}", mailConnectionId, describe(e));
             return new SyncSummary(mailConnectionId, "RETRY_LATER", outcomes);

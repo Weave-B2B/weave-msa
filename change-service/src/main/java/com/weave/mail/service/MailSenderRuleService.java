@@ -1,7 +1,7 @@
 package com.weave.mail.service;
 
-import com.weave.common.dto.ChangeRequestAction;
-import com.weave.common.facade.CommonFacade;
+import com.weave.change.integration.ChangeIdentityGateway.ChangeRequestAction;
+import com.weave.change.integration.ChangeIdentityGateway;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.mail.dto.SenderRuleRequest;
@@ -26,7 +26,7 @@ public class MailSenderRuleService {
 
     private final MailConnectionRepository connectionRepository;
     private final MailSenderRuleRepository ruleRepository;
-    private final CommonFacade commonFacade;
+    private final ChangeIdentityGateway identityGateway;
     private final Clock clock;
 
     @Transactional(readOnly = true)
@@ -39,7 +39,7 @@ public class MailSenderRuleService {
     /** 같은 발신자가 이미 있으면 프로젝트를 바꾸지 않고 다시 켠다 (발신자 1명 → 프로젝트 1개) */
     @Transactional
     public SenderRuleView add(UUID memberId, SenderRuleRequest request) {
-        commonFacade.assertChangeRequestPermission(memberId, request.projectId(), ChangeRequestAction.CREATE);
+        identityGateway.assertChangeRequestPermission(memberId, request.projectId(), ChangeRequestAction.CREATE);
         MailConnection connection = connection(memberId);
         String sender = MailConnection.normalize(request.senderEmail());
         var existing = ruleRepository.findAllByMailConnection_MailConnectionIdOrderByCreatedAtAsc(
