@@ -48,8 +48,17 @@ cp src/main/resources/application-secret.example.yml src/main/resources/applicat
 | `IDENTITY_SERVICE_TIMEOUT` | `PT3S` | billing→identity 연결·읽기 타임아웃 |
 | `CHANGE_SERVICE_BASE_URL` | (비어 있음) | billing이 합의 내부 API(루트 앱)를 부를 주소. 비어 있으면 합의 조회가 503 `BILLING_EXTERNAL_NOT_CONNECTED` |
 | `CHANGE_SERVICE_TIMEOUT` | `3s` | billing→루트 앱(합의) 연결·읽기 타임아웃 |
+| `PROJECT_SERVICE_BASE_URL` | (비어 있음) | billing·identity가 project-service 내부 API를 부를 주소 |
+| `PROJECT_SERVICE_TIMEOUT` | `3s` | billing·identity→project-service 연결·읽기 타임아웃 |
 | `BILLING_SERVICE_BASE_URL` | (비어 있음) | 루트 앱이 프로젝트 목록 미청구를 받으려고 부르는 청구 주소. 비어 있으면 미청구는 빈 목록 |
 | `BILLING_SERVICE_TIMEOUT` | `3s` | 루트 앱→billing 연결·읽기 타임아웃 |
+
+project-service 호출 설정:
+
+| 변수 | 기본값 | 용도 |
+|---|---|---|
+| `CHANGE_SERVICE_BASE_URL` | (비어 있음) | project-service가 change-service 내부 API를 부를 주소 |
+| `CHANGE_SERVICE_TIMEOUT` | `3s` | project-service→change-service 연결·읽기 타임아웃 |
 
 ### Gmail 자동 수집 (선택, #111)
 
