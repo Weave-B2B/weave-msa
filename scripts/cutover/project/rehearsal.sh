@@ -13,6 +13,8 @@
 # local 프로필은 IDENTITY_SERVICE_BASE_URL이 비어 있으면 JWT 대신 개발용 헤더만 받기 때문이다.
 # 그래서 데이터 이전과 서비스 간 내부 API까지만 확인한다.
 set -Eeuo pipefail
+# 호출한 쪽의 표준 입력을 읽지 않는다(아래 docker exec -i가 붙여 넣은 다음 명령 줄을 삼키지 않게). 파일·heredoc 입력은 그대로 동작한다
+exec </dev/null
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "$repo_root"

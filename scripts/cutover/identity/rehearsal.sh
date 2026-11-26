@@ -8,6 +8,8 @@
 # 필요: 로컬 Postgres 컨테이너 weave-postgres (docker compose up -d), python3, openssl
 # 새 DB(identity_cutover_rehearsal)를 만들어 쓰고 끝나면 지운다. 비밀키·RSA 키는 실행 중 생성하고 지운다.
 set -Eeuo pipefail
+# 호출한 쪽의 표준 입력을 읽지 않는다(아래 docker exec -i가 붙여 넣은 다음 명령 줄을 삼키지 않게). 파일·heredoc 입력은 그대로 동작한다
+exec </dev/null
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "$repo_root"

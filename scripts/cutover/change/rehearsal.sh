@@ -6,6 +6,8 @@
 # 실행: MONOLITH_DIR=../weave-backend bash scripts/cutover/change/rehearsal.sh
 # 내부 토큰·JWT 키는 실행 중 만들고 출력하지 않는다.
 set -Eeuo pipefail
+# 호출한 쪽의 표준 입력을 읽지 않는다(아래 docker exec -i가 붙여 넣은 다음 명령 줄을 삼키지 않게). 파일·heredoc 입력은 그대로 동작한다
+exec </dev/null
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"; cd "$repo_root"
 work_dir="$(mktemp -d)"; db_name=change_cutover_rehearsal; monolith_pid=""; change_pid=""; identity_pid=""; project_pid=""
 monolith_dir="${MONOLITH_DIR:-$repo_root/../weave-backend}"; port_monolith=18180; port_change=18185; port_identity=18184; port_project=18183
