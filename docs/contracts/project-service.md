@@ -1,0 +1,40 @@
+# project-service 내부 API 계약
+
+## 공통
+
+모든 `/internal/**` 요청은 `X-Internal-Token`이 필요하다. `INTERNAL_SERVICE_TOKEN`은 project-service와 호출 서비스에 같은 값으로 설정하며, 비어 있으면 모든 요청을 거부한다. 누락·불일치는 `401`과 `{"code":"GLOBAL_UNAUTHORIZED","message":"내부 서비스 인증에 실패했습니다.","retryable":false}`다.
+
+검증·assert·require 성공은 `204`이며 Facade 예외의 HTTP 상태와 `code`를 그대로 전달한다. `ProjectErrorCode`의 일반 업무 오류는 `400`, import 충돌은 `409`, 외부·원본 오류는 `503`이다. Optional 빈 결과는 오류가 아닌 `204`이며 호출자는 `Optional.empty()`로 처리한다. 5xx·연결 실패·timeout은 호출 서비스가 `503`으로 변환한다. enum은 문자열, 날짜는 ISO-8601이며 응답 필드는 추가만 한다. 호출 서비스 설정은 `PROJECT_SERVICE_BASE_URL`, `PROJECT_SERVICE_TIMEOUT`을 권장한다.
+
+`createBaselineFromAgreement`는 합의 저장과 `BEFORE_COMMIT` 재분석 표시를 한 트랜잭션에 묶어야 하므로 기획 결정 전 제외한다.
+
+## 엔드포인트
+
+각 정상 예시는 목 서버가 그대로 반환할 수 있는 JSON이다. 검증 성공은 본문 없는 `204`다.
+
+| 메서드 | 경로 | 호출 창구 → Facade | 정상 응답 예시 | 대표 오류 예시 |
+|---|---|---|---|---|
+| POST | `/internal/v1/projects/{projectId}/job-roles/{jobRoleId}/validate` | billing `validateJobRole` → `validateActualEffortJobRole` | `204` | `{"code":"PROJECT_JOB_ROLE_NOT_IN_PROJECT","message":"프로젝트 회사의 직무가 아닙니다.","retryable":false}` |
+| POST | `/internal/v1/projects/{projectId}/acceptance-evidence/validate` | billing `validateAcceptanceEvidenceFiles` → `validateAcceptanceEvidenceFiles` | `204` | `{"code":"PROJECT_FILE_PROJECT_MISMATCH","message":"다른 프로젝트의 파일입니다.","retryable":false}` |
+| POST | `/internal/v1/projects/{projectId}/billing-evidence/validate` | billing `validateBillingEvidenceFiles` → `validateBillingEvidenceFiles` | `204` | `{"code":"PROJECT_FILE_NOT_FOUND","message":"파일을 찾을 수 없습니다.","retryable":false}` |
+| GET | `/internal/v1/projects/{projectId}/require` | Change `requireProject` → `requireProject` | `204` | `{"code":"PROJECT_NOT_FOUND","message":"프로젝트를 찾을 수 없습니다.","retryable":false}` |
+| POST | `/internal/v1/projects/{projectId}/request-attachments/validate` | Change `validateRequestAttachments` → `validateRequestAttachments` | `204` | `{"code":"PROJECT_FILE_PURPOSE_MISMATCH","message":"용도가 맞지 않는 파일입니다.","retryable":false}` |
+| POST | `/internal/v1/projects/{projectId}/agreement-evidence/validate` | Change `validateAgreementEvidenceFiles` → `validateAgreementEvidenceFiles` | `204` | `{"code":"PROJECT_FILE_TYPE_NOT_ALLOWED","message":"PDF 파일만 올릴 수 있습니다.","retryable":false}` |
+| POST | `/internal/v1/projects/files/query` | Change `getFileSummaries` → `getFileSummaries` | `{"...001":{"fileObjectId":"...001","fileName":"evidence.pdf","fileSize":12,"contentType":"application/pdf"}}` | `{"code":"GLOBAL_INVALID_INPUT","message":"요청이 올바르지 않습니다.","retryable":false}` |
+| GET | `/internal/v1/projects/{projectId}/membership` | identity `findCompanyId` → `findMembershipContext` | `{"projectId":"00000000-0000-0000-0000-000000000001","companyId":"00000000-0000-0000-0000-000000000002"}` | `204` |
+| GET | `/internal/v1/projects/{projectId}/baseline/active` | Change `hasActiveBaseline` → `hasActiveBaseline` | `{"active":true}` | `GLOBAL_UNAUTHORIZED` JSON |
+| GET | `/internal/v1/projects/{projectId}/baseline/current` | Change `getCurrentBaselineId` → `getCurrentBaselineId` | `{"baselineId":"00000000-0000-0000-0000-000000000003"}` | `{"code":"PROJECT_BASELINE_NOT_FOUND","message":"기준선을 찾을 수 없습니다.","retryable":false}` |
+| POST | `/internal/v1/projects/{projectId}/agreement-references/validate` | Change `validateAgreementReferences` → `validateAgreementReferences` | `204` | `{"code":"PROJECT_DOCUMENT_VERSION_NOT_FOUND","message":"문서 버전을 찾을 수 없습니다.","retryable":false}` |
+| POST | `/internal/v1/projects/{projectId}/impact-workbook/assert-current` | Estimate/Run `assertImpactWorkbookCurrent` → `assertImpactWorkbookCurrent` | `204` | `{"code":"GLOBAL_INVALID_INPUT","message":"일정·공수 자료가 변경되었습니다. 재산정 후 검토해주세요.","retryable":false}` |
+| GET | `/internal/v1/projects/{projectId}/rate-cards/{rateCardVersionId}` | Estimate/Run `findRateCardById` → `findRateCardById` | 단가표 JSON | `PROJECT_NOT_FOUND` JSON |
+| GET | `/internal/v1/projects/{projectId}/rate-cards/current` | Estimate/Run `findCurrentRateCard` → `findCurrentRateCard` | 단가표 JSON | `204` |
+| GET | `/internal/v1/projects/rate-cards/by-role-rate/{roleRateId}` | Estimate `findRateCardByRoleRateId` → `findRateCardByRoleRateId` | 단가표 JSON | `PROJECT_RATE_CARD_NOT_FOUND` JSON |
+| GET | `/internal/v1/projects/{projectId}/job-roles` | Estimate `getJobRolesByProject` → `getJobRolesByProject` | `[{"jobRoleId":"...007","jobRoleCode":"BE","jobRoleName":"Backend"}]` | `PROJECT_NOT_FOUND` JSON |
+| GET | `/internal/v1/projects/{projectId}/impact-workbook/current` | Run `findCurrentImpactWorkbook` → `findCurrentImpactWorkbook` | `{"documentVersionId":"...004","sha256":"abc123"}` | `204` |
+| POST | `/internal/v1/projects/document-chunks/query` | Scope `getChunks` → `getChunks` | ChunkView Map JSON | `GLOBAL_UNAUTHORIZED` JSON |
+| GET | `/internal/v1/projects/document-chunks/find?documentVersionId={id}&paragraphRef=1.1&pageNumber=1` | Scope `findChunk` → `findChunk` | `{"documentChunkId":"...008"}` | `204` |
+| GET | `/internal/v1/projects/baselines/{baselineId}/summary` | Scope `getBaselineSummary` → `getBaselineSummary` | `{"baselineId":"...003","baselineEffectiveDate":"2026-01-01"}` | `{"code":"PROJECT_BASELINE_NOT_FOUND","message":"기준선을 찾을 수 없습니다.","retryable":false}` |
+
+파일 조회 요청은 `{"ids":["00000000-0000-0000-0000-000000000001"]}`이고 응답 필드는 `fileObjectId,fileName,fileSize,contentType`이다. ChunkView는 `documentChunkId,chunkText,pageNumber,paragraphRef,startOffset,endOffset,documentVersionId,documentVersionNo,documentId,documentTitle,documentType,baselineIds`를 포함한다. 단가표는 `rateCardVersionId,rateCardVersionNo,rateEffectiveDate,hoursPerMd,rateCurrency,roleRates,createdAt,createdBy`와 `roleRates[].{roleRateId,jobRoleId,jobRoleCode,jobRoleName,internalRate,sellingRate}`를 포함한다.
+
+`/internal/v1/projects/{id}/rate-card`, `/internal/v1/projects/{id}/impact-workbook`, `/internal/v1/rate-cards/{id}`, `/internal/v1/baselines/**`, `/internal/v1/document-versions/**`는 기존 AI 전용 경로이며 이 계약과 겹치지 않는다. `/internal/v1/projects/{projectId}/company`는 `/membership`과 중복되어 삭제했다.
