@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test;
 class TokenCipherTest {
 
     static GmailProperties props(String key) {
-        return new GmailProperties(true, "cid", "secret", "http://localhost/cb", null, null, null, null, key, "INBOX");
+        return new GmailProperties(true, "cid", "secret", "http://localhost/cb", null, null, null, null, key, "INBOX", null);
     }
 
     static String key(int fill) {

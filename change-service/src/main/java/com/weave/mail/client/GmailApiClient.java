@@ -51,14 +51,18 @@ public class GmailApiClient {
 
     private final GmailProperties properties;
 
-    /** 오프라인 접근(refresh token)과 동의 화면을 강제한 인가 URL */
-    public String authorizationUrl(String state) {
-        return new GoogleAuthorizationCodeRequestUrl(properties.clientId(), properties.redirectUri(), SCOPES)
+    /** 오프라인 접근(refresh token)과 동의 화면을 강제한 인가 URL. loginHint가 있으면 그 계정을 미리 고른다(재연결) */
+    public String authorizationUrl(String state, String loginHint) {
+        GoogleAuthorizationCodeRequestUrl url = new GoogleAuthorizationCodeRequestUrl(
+                properties.clientId(), properties.redirectUri(), SCOPES)
                 .setAccessType("offline")
-                .setState(state)
-                .set("prompt", "consent")
-                .set("include_granted_scopes", "true")
-                .build();
+                .setState(state);
+        url.set("prompt", "consent");
+        url.set("include_granted_scopes", "true");
+        if (loginHint != null && !loginHint.isBlank()) {
+            url.set("login_hint", loginHint);
+        }
+        return url.build();
     }
 
     /** 인가 코드 → refresh token + 연결한 Gmail 주소 */

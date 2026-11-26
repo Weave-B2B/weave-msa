@@ -92,6 +92,7 @@ app:
     # refresh token 암호화 키: 32바이트 Base64 (openssl rand -base64 32). 바꾸면 기존 연결은 재연결해야 한다
     token-key-base64: ${GMAIL_TOKEN_KEY_BASE64:}
     watch-label: ${GMAIL_WATCH_LABEL:INBOX}
+    refresh-token-ttl-days: ${GMAIL_REFRESH_TOKEN_TTL_DAYS:}
   # 백엔드 ↔ AI 비동기 연동 (SQS). false면 위 HTTP로 요청하고 결과는 /internal/** 로 받는다
   # true면 요청 큐에 발행하고 결과 큐를 받는다 (AI 쪽도 RESULT_TRANSPORT=sqs + 워커 필요). 배포는 Pod IAM 역할로 접근
   sqs:

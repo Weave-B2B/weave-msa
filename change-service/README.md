@@ -20,3 +20,8 @@
 [작업 기록](../docs/issue-3-change-service.md) 및
 [모놀리스 반영 기록](../docs/monolith-sync.md)을 따른다.
 전용 DB·독립 실행·원격 Gateway는 후속 단계다.
+
+Gmail 수집 코드와 테스트는 `com.weave.mail`에 둔다. Gmail 설정과 Flyway V6·V9는
+루트 앱에서 관리한다. 원본 V8도 순서대로 적용하도록 함께 포함했다.
+V8은 nullable 제목 컬럼만 추가하며 Agent1 제목·요약 기능 코드는 별도 작업이다.
+원본 변경 조회는 `python3 scripts/monolith-status.py mail`로 실행한다.

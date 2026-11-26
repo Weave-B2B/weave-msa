@@ -4,8 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.weave.mail.client.PubSubTokenVerifier;
 import com.weave.mail.config.GmailProperties;
-import com.weave.mail.entity.MailConnection;
-import com.weave.mail.repository.MailConnectionRepository;
+import com.weave.mail.service.MailConnectionService;
 import com.weave.mail.service.MailSyncService;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -29,17 +28,17 @@ import org.springframework.web.bind.annotation.RestController;
 public class GmailWebhookController {
 
     private final PubSubTokenVerifier tokenVerifier;
-    private final MailConnectionRepository connectionRepository;
+    private final MailConnectionService connections;
     private final MailSyncService syncService;
     private final GmailProperties properties;
     private final ObjectMapper objectMapper;
     private final Executor executor;
 
-    public GmailWebhookController(PubSubTokenVerifier tokenVerifier, MailConnectionRepository connectionRepository,
+    public GmailWebhookController(PubSubTokenVerifier tokenVerifier, MailConnectionService connections,
                                   MailSyncService syncService, GmailProperties properties, ObjectMapper objectMapper,
                                   @Qualifier("mailTaskExecutor") Executor executor) {
         this.tokenVerifier = tokenVerifier;
-        this.connectionRepository = connectionRepository;
+        this.connections = connections;
         this.syncService = syncService;
         this.properties = properties;
         this.objectMapper = objectMapper;
@@ -57,9 +56,8 @@ public class GmailWebhookController {
         if (email == null) {
             return ResponseEntity.noContent().build();
         }
-        connectionRepository.findByEmailAddress(MailConnection.normalize(email))
-                .filter(MailConnection::isActive)
-                .ifPresent(c -> executor.execute(() -> syncService.sync(c.getMailConnectionId())));
+        connections.findActiveConnectionId(email)
+                .ifPresent(id -> executor.execute(() -> syncService.sync(id)));
         return ResponseEntity.noContent().build();
     }
 
