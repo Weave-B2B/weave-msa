@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
 import org.springframework.boot.autoconfigure.web.servlet.WebMvcAutoConfiguration;
+import org.springframework.boot.autoconfigure.web.client.RestClientAutoConfiguration;
 import org.springframework.boot.autoconfigure.security.oauth2.resource.servlet.OAuth2ResourceServerAutoConfiguration;
 import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
 import org.springframework.boot.test.context.runner.WebApplicationContextRunner;
@@ -27,6 +28,8 @@ class SharedSecurityAutoConfigurationTest {
             .withConfiguration(AutoConfigurations.of(
                     JacksonAutoConfiguration.class,
                     WebMvcAutoConfiguration.class,
+                    RestClientAutoConfiguration.class,
+                    com.weave.global.auth.IdentityMemberLookupAutoConfiguration.class,
                     SecurityAutoConfiguration.class,
                     OAuth2ResourceServerAutoConfiguration.class,
                     SharedSecurityAutoConfiguration.class))
@@ -94,6 +97,32 @@ class SharedSecurityAutoConfigurationTest {
                     assertThat(context.getBeanProvider(CurrentMemberProvider.class).getIfAvailable())
                             .isSameAs(context.getBean("localMemberProvider"));
                 });
+    }
+
+    @Test
+    @DisplayName("identity base URL이 없거나 공백이면 HTTP MemberLookup을 등록하지 않는다")
+    void noHttpLookupWithoutBaseUrl() {
+        runner.run(context -> assertThat(context).doesNotHaveBean(MemberLookup.class));
+        runner.withPropertyValues("app.identity.base-url=").run(context -> assertThat(context).doesNotHaveBean(MemberLookup.class));
+        runner.withPropertyValues("app.identity.base-url=   ").run(context -> assertThat(context).doesNotHaveBean(MemberLookup.class));
+    }
+
+    @Test
+    @DisplayName("identity base URL이 있으면 HTTP MemberLookup과 JWT provider를 등록한다")
+    void registersHttpLookupAndProviderWithBaseUrl() {
+        runner.withPropertyValues("app.identity.base-url=http://identity", "app.internal.service-token=secret")
+                .run(context -> {
+                    assertThat(context).hasSingleBean(com.weave.global.auth.HttpMemberLookup.class);
+                    assertThat(context).hasSingleBean(CurrentMemberProvider.class);
+                });
+    }
+
+    @Test
+    @DisplayName("사용자 MemberLookup 빈이 있으면 HTTP 자동설정은 물러난다")
+    void backsOffWithExistingLookup() {
+        runner.withPropertyValues("app.identity.base-url=http://identity")
+                .withUserConfiguration(LookupConfiguration.class)
+                .run(context -> assertThat(context).doesNotHaveBean(com.weave.global.auth.HttpMemberLookup.class));
     }
 
     @Configuration(proxyBeanMethods = false)
