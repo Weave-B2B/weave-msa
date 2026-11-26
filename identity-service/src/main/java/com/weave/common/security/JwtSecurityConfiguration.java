@@ -7,6 +7,8 @@ import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import java.util.Map;
+import java.security.PublicKey;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
@@ -33,6 +35,8 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+import com.weave.identity.jwt.JwtSigningKeys;
+import com.weave.identity.jwt.RoutingJwtDecoder;
 
 @Configuration
 public class JwtSecurityConfiguration implements WebMvcConfigurer {
@@ -68,21 +72,28 @@ public class JwtSecurityConfiguration implements WebMvcConfigurer {
 
     @Bean
     JwtDecoder jwtDecoder(@Value("${app.security.jwt.secret-base64:}") String secretBase64,
+                          @Value("${app.security.jwt.rsa.private-key:}") String privateKey,
+                          @Value("${app.security.jwt.rsa.key-id:}") String keyId,
+                          @Value("${app.security.jwt.rsa.previous-public-keys:}") String previous,
+                          ObjectProvider<JwtSigningKeys> signingKeysProvider,
                           ObjectProvider<AuthSessionRepository> sessionRepositoryProvider) {
+        JwtSigningKeys signingKeys = signingKeysProvider.getIfAvailable(
+                () -> new JwtSigningKeys(privateKey, keyId, previous));
         AuthSessionRepository sessionRepository = sessionRepositoryProvider.getIfAvailable();
         if (sessionRepository == null) {
             return token -> { throw new org.springframework.security.oauth2.jwt.JwtException("Auth session repository is not configured"); };
         }
-        if (secretBase64 == null || secretBase64.isBlank()) {
+        if ((secretBase64 == null || secretBase64.isBlank()) && !signingKeys.hasRsaSigningKey())
             return token -> { throw new org.springframework.security.oauth2.jwt.JwtException("JWT signing key is not configured"); };
-        }
         try {
-            byte[] keyBytes = java.util.Base64.getDecoder().decode(secretBase64);
-            if (keyBytes.length < 32) {
-                return token -> { throw new org.springframework.security.oauth2.jwt.JwtException("JWT signing key must contain at least 256 bits"); };
+            NimbusJwtDecoder hs = null;
+            if (secretBase64 != null && !secretBase64.isBlank()) {
+                byte[] keyBytes = java.util.Base64.getDecoder().decode(secretBase64);
+                if (keyBytes.length < 32) throw new IllegalArgumentException("short key");
+                hs = NimbusJwtDecoder.withSecretKey(new SecretKeySpec(keyBytes, "HmacSHA256")).macAlgorithm(MacAlgorithm.HS256).build();
             }
-            SecretKey key = new SecretKeySpec(keyBytes, "HmacSHA256");
-            NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
+            Map<String, JwtDecoder> rsa = new java.util.HashMap<>();
+            for (var entry : signingKeys.publicKeys().entrySet()) rsa.put(entry.getKey(), NimbusJwtDecoder.withPublicKey(entry.getValue()).build());
             OAuth2TokenValidator<Jwt> issuerValidator = JwtValidators.createDefaultWithIssuer("weave-backend");
             OAuth2TokenValidator<Jwt> sessionValidator = jwt -> {
                 String sessionId = jwt.getClaimAsString("sid");
@@ -104,8 +115,14 @@ public class JwtSecurityConfiguration implements WebMvcConfigurer {
                     return OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "Invalid session id", null));
                 }
             };
-            decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(issuerValidator, sessionValidator));
-            return decoder;
+            JwtDecoder decoder = new RoutingJwtDecoder(hs, null, rsa);
+            // Apply the unchanged issuer/claim/session checks to both algorithm paths.
+            return token -> {
+                Jwt jwt = decoder.decode(token);
+                OAuth2TokenValidatorResult result = new DelegatingOAuth2TokenValidator<>(issuerValidator, sessionValidator).validate(jwt);
+                if (result.hasErrors()) throw new org.springframework.security.oauth2.jwt.JwtValidationException("Invalid JWT", result.getErrors());
+                return jwt;
+            };
         } catch (IllegalArgumentException e) {
             return token -> { throw new org.springframework.security.oauth2.jwt.JwtException("JWT signing key is invalid"); };
         }

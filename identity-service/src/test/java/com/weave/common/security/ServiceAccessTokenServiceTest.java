@@ -9,8 +9,12 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.io.Decoders;
 import io.jsonwebtoken.security.Keys;
+import java.security.KeyPairGenerator;
+import java.security.interfaces.RSAPublicKey;
 import java.util.Base64;
 import java.util.UUID;
+import com.weave.identity.jwt.JwtSigningKeys;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 class ServiceAccessTokenServiceTest {
@@ -55,5 +59,22 @@ class ServiceAccessTokenServiceTest {
         assertEquals(
                 CommonErrorCode.JWT_SIGNING_KEY_NOT_CONFIGURED,
                 exception.getErrorCode());
+    }
+
+    @Test
+    @DisplayName("RSA 개인키가 설정되면 RS256과 kid로 발급한다")
+    void issuesRs256TokenWithKeyId() throws Exception {
+        var pair = KeyPairGenerator.getInstance("RSA");
+        pair.initialize(2048);
+        var keys = pair.generateKeyPair();
+        String pem = "-----BEGIN " + "PRIVATE KEY-----\n"
+                + Base64.getMimeEncoder(64, new byte[]{'\n'}).encodeToString(keys.getPrivate().getEncoded())
+                + "\n-----END " + "PRIVATE KEY-----";
+        var service = new ServiceAccessTokenService("", 3600, new JwtSigningKeys(pem, "test-current", ""));
+        String token = service.issue(UUID.randomUUID(), "user@example.com", UUID.randomUUID()).value();
+        var jwt = Jwts.parser().verifyWith((RSAPublicKey) keys.getPublic()).build().parseSignedClaims(token);
+        assertEquals("RS256", jwt.getHeader().getAlgorithm());
+        assertEquals("test-current", jwt.getHeader().getKeyId());
+        assertEquals("access", jwt.getPayload().get("token_type", String.class));
     }
 }
