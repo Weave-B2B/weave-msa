@@ -55,6 +55,7 @@ weave-msa/
 | 현재 사용자 확인 | `CommonFacade` | `shared-lib`의 `HttpMemberLookup`→identity 내부 API | 호출하는 서비스에 `IDENTITY_SERVICE_BASE_URL`을 설정한다. |
 | 실행 | 앱 하나, 8080 | billing 8082, project 8083, identity 8084, change(메일 포함) 8085 (local 포트) | 서비스마다 `./gradlew :<모듈>:bootRun`. 다른 서비스 기능을 쓰려면 해당 서비스도 띄우고 주소를 넣는다. |
 | 이미지 | Dockerfile 하나 | 서비스마다 `<서비스>/Dockerfile` 4개 | Docker build context는 레포 루트다. |
+| 관측 | `application-observability.yml` 하나, 관리 포트 8081 | 서비스마다 `application-observability.yml`. 로컬 관리 포트 billing 9082, project 9083, identity 9084, change 9085(앱 포트 + 1000), `application` 태그는 서비스 이름. 네 이미지 모두 OpenTelemetry Java agent 포함 | 로컬 관리 포트는 겹치지 않게 임시로 정한 값이라 관측 담당이 바꿔도 된다. k8s는 프로필 대신 환경 변수(`MANAGEMENT_SERVER_PORT=8081` 등)로 켠다. |
 | 빌드·CI | 루트 빌드 | 모듈 빌드·전체 빌드, 구조 규칙(`architecture-test`), gitleaks, 서비스 이미지 4개 | 문서만 바뀐 CI는 빌드·이미지를 건너뛴다. |
 | 서비스 간 연결 | Facade 직접 호출 | 모든 창구 인터페이스가 HTTP 내부 API로 연결된다(아래 표). 트랜잭션을 넘는 흐름(프로젝트 생성 + PM 등록, 기준선 변경 → 재분석 표시)도 동기 HTTP다 | 주소 환경변수가 없으면 연결 전 구현(503 또는 빈 결과)이 쓰인다. 서비스마다 `*_SERVICE_BASE_URL`을 넣는다. |
 | 프런트 API | `/api/v1/…` | 같은 경로 유지 | 응답 형식·오류 코드는 유지하고 내부 API만 서비스 계약으로 추가한다. |
@@ -228,6 +229,7 @@ export IDENTITY_SERVICE_BASE_URL=http://localhost:8084 PROJECT_SERVICE_BASE_URL=
 
 - local 프로필은 identity 주소가 없으면 개발용 헤더(`X-Dev-*`)로 사용자를 받는다. 위처럼 identity를 띄우고 주소를 넣으면 JWT로 받는다.
 - 서비스를 하나만 띄우면 그 서비스가 부르는 다른 서비스 기능은 503(`…_EXTERNAL_NOT_CONNECTED`)이다.
+- Prometheus 지표를 보려면 `SPRING_PROFILES_ACTIVE=local,observability`로 띄운다. 지표는 관리 포트의 `/actuator/prometheus`(billing 9082, project 9083, identity 9084, change 9085)에 있다. 로컬 메일 서버(`MAIL_HOST`)가 없으면 identity의 `/actuator/health`는 메일 항목 때문에 503이다(모놀리스와 같음).
 - 컨테이너로 네 서비스 + AI + LocalStack을 함께 띄우는 스크립트와 결과는 project-docs `task/infra/1120-msa/test`에 있다.
 
 루트는 빌드 묶음이며 실행 앱이 아니다. 스키마 변경은 각 서비스의 `src/main/resources/db/<서비스>/`에 추가하며 자세한 절차는 [docs/migrations/README.md](docs/migrations/README.md)를 따른다.
