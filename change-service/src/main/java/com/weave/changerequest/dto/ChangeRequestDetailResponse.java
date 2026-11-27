@@ -22,6 +22,8 @@ public record ChangeRequestDetailResponse(
     public record SourceResponse(
             UUID requestSourceId,
             String originalText,
+            // Agent 1이 만든 원문 요약(1~3문장, #115). 분석 전이면 null
+            String summary,
             String requester,
             String recipient,
             String channel,

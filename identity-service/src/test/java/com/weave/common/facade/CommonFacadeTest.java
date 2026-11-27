@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.weave.common.dto.AuditRecord;
@@ -30,6 +31,7 @@ class CommonFacadeTest {
     private CompanyMemberRepository companyMembers;
     private ProjectMemberRepository projectMembers;
     private AuditEventService auditEvents;
+    private ProjectMembershipGateway membershipGateway;
     private CommonFacade facade;
 
     @BeforeEach
@@ -37,7 +39,8 @@ class CommonFacadeTest {
         companyMembers = mock(CompanyMemberRepository.class);
         projectMembers = mock(ProjectMemberRepository.class);
         auditEvents = mock(AuditEventService.class);
-        facade = new CommonFacade(companyMembers, projectMembers, auditEvents, mock(ProjectMembershipGateway.class));
+        membershipGateway = mock(ProjectMembershipGateway.class);
+        facade = new CommonFacade(companyMembers, projectMembers, auditEvents, membershipGateway);
     }
 
     @Test
@@ -79,6 +82,36 @@ class CommonFacadeTest {
         verify(auditEvents).record(isNull(), eq(memberId), eq(companyId), eq(record.projectId()), eq("UPDATE"),
                 eq("PROJECT"), eq(targetId), argThat(details -> details.get("before").equals(record.before())
                         && details.get("after").equals(record.after()) && "approved".equals(details.get("reason"))), isNull());
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("프로젝트 생성 멤버 등록은 프로젝트 회사 재조회를 하지 않는다")
+    void addProjectMemberForNewProjectTrustsCompanyIdAndIsIdempotent() {
+        UUID companyId = UUID.randomUUID();
+        UUID projectId = UUID.randomUUID();
+        UUID memberId = UUID.randomUUID();
+        UUID actorId = UUID.randomUUID();
+        CompanyMember target = member(companyId, memberId, "ACTIVE");
+        CompanyMember actor = member(companyId, actorId, "ACTIVE");
+        ProjectMember active = mock(ProjectMember.class);
+        UUID existingId = UUID.randomUUID();
+        when(active.getProjectMemberId()).thenReturn(existingId);
+        when(companyMembers.findByCompanyMemberIdAndCompany_CompanyId(memberId, companyId)).thenReturn(Optional.of(target));
+        when(companyMembers.findById(actorId)).thenReturn(Optional.of(actor));
+        when(projectMembers.findByProjectIdAndCompanyMember_CompanyMemberIdAndRemovedAtIsNull(projectId, memberId)).thenReturn(Optional.of(active));
+
+        assertEquals(existingId, facade.addProjectMemberForNewProject(companyId, projectId, memberId, ProjectRole.PM, actorId));
+
+        verifyNoInteractions(membershipGateway);
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("일반 멤버 등록에서 projectId가 null이면 프로젝트 조회를 하지 않고 400을 반환한다")
+    void addProjectMemberWithNullProjectIdRejectsBeforeLookup() {
+        org.junit.jupiter.api.Assertions.assertThrows(
+                com.weave.global.exception.BusinessException.class,
+                () -> facade.addProjectMember(UUID.randomUUID(), null, UUID.randomUUID(), ProjectRole.PM, UUID.randomUUID()));
+        verifyNoInteractions(membershipGateway);
     }
 
     private CompanyMember member(UUID companyId, UUID memberId, String status) {

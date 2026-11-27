@@ -17,12 +17,12 @@
 | `APP_JWT_RSA_KEY_ID` | identity 현재 RSA `kid` | 개인키 설정 시 필수 |
 | `APP_JWT_RSA_PREVIOUS_PUBLIC_KEYS` | 이전 공개키 목록 (`kid=Base64(X.509 DER 공개키)`, 쉼표 구분) | 키 로테이션 기간에만 설정 |
 | `APP_JWT_JWK_SET_URI` | 서비스가 읽을 identity JWKS 주소 | 예: `http://localhost:8084/.well-known/jwks.json` |
-| `INTERNAL_SERVICE_TOKEN` | identity 내부 API 인증 토큰 | identity와 billing에 같은 값으로 설정한다 |
+| `INTERNAL_SERVICE_TOKEN` | 서비스 간 내부 API 인증 토큰 | 네 서비스(identity·project·billing·change)에 같은 값으로 설정한다 |
 
 로컬에서는 `application-secret.example.yml`을 `application-secret.yml`로 복사해서 값을 채운다. 이 파일은 git에 올리지 않는다.
 
 ```bash
-cp src/main/resources/application-secret.example.yml src/main/resources/application-secret.yml
+cp <서비스>-service/src/main/resources/application-secret.example.yml <서비스>-service/src/main/resources/application-secret.yml
 ```
 
 같은 이름의 환경 변수가 있으면 환경 변수 값을 쓴다. 운영 환경에서는 환경 변수나 Secret으로 주입한다.
@@ -46,6 +46,17 @@ cp src/main/resources/application-secret.example.yml src/main/resources/applicat
 | `APP_WEB_BASE_URL` | `http://localhost:5173` | 비밀번호 재설정 메일 링크(`<주소>/#/password-new?token=…`)에 쓰는 프론트 주소 |
 | `IDENTITY_SERVICE_BASE_URL` | (비어 있음) | billing의 identity-service 주소. 로컬 billing은 `http://localhost:8084`를 secret 예시에 사용한다 |
 | `IDENTITY_SERVICE_TIMEOUT` | `PT3S` | billing→identity 연결·읽기 타임아웃 |
+| `CHANGE_SERVICE_BASE_URL` | (비어 있음) | billing이 합의 내부 API(change-service)를 부를 주소. 비어 있으면 합의 조회가 503 `BILLING_EXTERNAL_NOT_CONNECTED` |
+| `CHANGE_SERVICE_TIMEOUT` | `3s` | billing→change-service(합의) 연결·읽기 타임아웃 |
+| `PROJECT_SERVICE_BASE_URL` | (비어 있음) | billing·identity가 project-service 내부 API를 부를 주소 |
+| `PROJECT_SERVICE_TIMEOUT` | `3s` | billing·identity→project-service 연결·읽기 타임아웃 |
+
+project-service 호출 설정:
+
+| 변수 | 기본값 | 용도 |
+|---|---|---|
+| `CHANGE_SERVICE_BASE_URL` | (비어 있음) | project-service가 change-service 내부 API를 부를 주소 |
+| `CHANGE_SERVICE_TIMEOUT` | `3s` | project-service→change-service 연결·읽기 타임아웃 |
 
 ### Gmail 자동 수집 (선택, #111)
 
@@ -89,6 +100,8 @@ project-service는 아래 환경 변수를 읽는다. DB·JWT·내부 서비스 
 | `APP_JWT_JWK_SET_URI` | 빈 값 | RS256 JWT JWKS 주소 |
 | `IDENTITY_SERVICE_BASE_URL` | 빈 값 | identity-service 주소 |
 | `IDENTITY_SERVICE_TIMEOUT` | `3s` | identity-service 연결 타임아웃 |
+| `BILLING_SERVICE_BASE_URL` | 빈 값 | project-service가 청구 내부 API를 호출할 주소 |
+| `BILLING_SERVICE_TIMEOUT` | `3s` | project-service→billing 연결·읽기 타임아웃 |
 | `INTERNAL_SERVICE_TOKEN` | 빈 값 | 내부 서비스 인증 토큰 |
 | `S3_BUCKET` | `weave-files` (local: `weave-dev-files`) | 파일 저장 버킷 |
 | `AWS_REGION` | `ap-northeast-2` | S3/SQS 리전 |

@@ -60,6 +60,8 @@ public class RequestSource {
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
 
+    public static final int TITLE_MAX_LENGTH = 20;
+
     // 자동 수집 원문의 외부 메시지 ID(Gmail message id). 중복 수집 방지용, 수동 등록 원문은 null
     @Column(name = "external_message_id", length = 255, unique = true)
     private String externalMessageId;
@@ -71,6 +73,10 @@ public class RequestSource {
     // Agent 1이 만든 원문 요약. 원문(request_original_text)은 바꾸지 않고 요약만 갱신한다
     @Column(name = "summary", columnDefinition = "text")
     private String summary;
+
+    // Agent 1이 만든 목록용 짧은 제목(공백 포함 20자). 메일 원제목은 ChangeRequest에 그대로 둔다
+    @Column(name = "title", length = 20)
+    private String title;
 
     //원문을 가공하지 않고 저장할 객체를 생성한다.
     //sourceContentHash는 originalText의 UTF-8 바이트를 기준으로 계산한 SHA-256 해시를 전달.
@@ -120,5 +126,14 @@ public class RequestSource {
         if (summary != null && !summary.isBlank()) {
             this.summary = summary.strip();
         }
+    }
+
+    /** Agent 1 제목 갱신 (재분석하면 최신 제목으로 바뀐다). 빈 값은 저장하지 않고, 20자를 넘으면 자른다 */
+    public void updateTitle(String title) {
+        if (title == null || title.isBlank()) {
+            return;
+        }
+        String text = title.strip().replaceAll("\\s+", " ");
+        this.title = text.length() > TITLE_MAX_LENGTH ? text.substring(0, TITLE_MAX_LENGTH).stripTrailing() : text;
     }
 }

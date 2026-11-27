@@ -377,13 +377,16 @@ public class ChangeRequestFacade {
                 .save(projectId, changeRequestId, reviewVersionId, actorMemberId, request);
     }
 
-    /** 원문 요약 갱신 (AI 결과 반영용, #111). 원문 자체는 바꾸지 않는다 */
+    /** 원문 요약·제목 갱신 (AI 결과 반영용, #111·#115). 원문 자체는 바꾸지 않는다 */
     @Transactional
-    public void updateSourceSummary(UUID requestSourceId, String summary) {
-        if (requestSourceId == null || summary == null || summary.isBlank()) {
+    public void updateSourceAnalysis(UUID requestSourceId, String summary, String title) {
+        if (requestSourceId == null) {
             return;
         }
-        requestSourceRepository.findById(requestSourceId).ifPresent(source -> source.updateSummary(summary));
+        requestSourceRepository.findById(requestSourceId).ifPresent(source -> {
+            source.updateSummary(summary);
+            source.updateTitle(title);
+        });
     }
 
     /** 검토 버전 상세 (권한 검사는 호출하는 파트에서 수행한다) */

@@ -5,7 +5,9 @@ import com.weave.global.auth.CompanyRole;
 import com.weave.global.auth.CurrentMember;
 import com.weave.global.exception.BusinessException;
 import com.weave.project.dto.BaselineCreateRequest;
+import com.weave.project.dto.BaselineChangeRequest;
 import com.weave.project.dto.BaselineCreateResponse;
+import com.weave.project.dto.BaselineChangedEvent;
 import com.weave.project.dto.BaselineDetailResponse;
 import com.weave.project.dto.BaselineDocumentInput;
 import com.weave.project.entity.Baseline;
@@ -205,6 +207,28 @@ class BaselineServiceTest {
         var request = new BaselineCreateRequest(List.of(new BaselineDocumentInput(v.getDocumentVersionId(), JudgmentRole.REFERENCE)), null, null, null, null);
         assertThrows(BusinessException.class, () -> service.create(project.getProjectId(), pm, request));
         org.mockito.Mockito.verify(baselineRepository, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    void 합의로_새_버전을_만들면_기준선_변경_이벤트가_합의에서_왔음을_표시한다() {
+        DocumentVersion version = version(document("합의서", DocumentType.CONTRACT), 1, DocumentApprovalStatus.APPROVED);
+        when(documentVersionRepository.findAllInProject(anyList(), any(Project.class))).thenReturn(List.of(version));
+        when(baselineRepository.findMaxVersionNo(project)).thenReturn(0);
+        service.createWithNewVersionFromAgreement(project, version, new BaselineChangeRequest(LocalDate.of(2026, 11, 26), "합의 반영"), pm.companyMemberId());
+        ArgumentCaptor<BaselineChangedEvent> event = ArgumentCaptor.forClass(BaselineChangedEvent.class);
+        verify(eventPublisher).publishEvent(event.capture());
+        assertTrue(event.getValue().fromAgreement());
+    }
+
+    @Test
+    void 일반적인_새_버전은_기준선_변경_이벤트를_합의에서_왔다고_표시하지_않는다() {
+        DocumentVersion version = version(document("계약서", DocumentType.CONTRACT), 1, DocumentApprovalStatus.APPROVED);
+        when(documentVersionRepository.findAllInProject(anyList(), any(Project.class))).thenReturn(List.of(version));
+        when(baselineRepository.findMaxVersionNo(project)).thenReturn(0);
+        service.createWithNewVersion(project, version, new BaselineChangeRequest(LocalDate.of(2026, 11, 26), "변경 반영"), pm.companyMemberId());
+        ArgumentCaptor<BaselineChangedEvent> event = ArgumentCaptor.forClass(BaselineChangedEvent.class);
+        verify(eventPublisher).publishEvent(event.capture());
+        assertTrue(!event.getValue().fromAgreement());
     }
 
 }

@@ -16,7 +16,9 @@ public record Agent1Response(
         List<QuestionDto> questions,
         MetaDto meta,
         // 원문 요약 1~3문장 (#111). 맥락 미지원 AI 서버는 null
-        String summary
+        String summary,
+        // 목록용 짧은 제목(공백 포함 20자, #115). 미지원 AI 서버는 null
+        String title
 ) {
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record SpanDto(

@@ -4,6 +4,9 @@ import com.weave.project.dto.ChunkView;
 import com.weave.project.dto.FileSummary;
 import com.weave.project.dto.JobRoleResponse;
 import com.weave.project.dto.RateCardResponse;
+import com.weave.project.dto.AgreementBaselineCommand;
+import com.weave.project.dto.BaselineCreationResult;
+import java.time.LocalDate;
 import com.weave.project.facade.ProjectFacade;
 import com.weave.project.internal.dto.InternalProjectDtos;
 import java.util.List;
@@ -27,6 +30,12 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class ProjectServiceInternalController {
     private final ProjectFacade project;
+
+    @PostMapping("/{projectId}/baselines/from-agreement")
+    public BaselineCreationResult fromAgreement(@PathVariable UUID projectId, @RequestBody AgreementRequest body) {
+        return project.createBaselineFromAgreement(new AgreementBaselineCommand(projectId, body.previousBaselineId(), body.changeAgreementId(), body.agreementDocumentVersionId(), body.baselineEffectiveDate(), body.changeReason(), body.requestedBy()));
+    }
+    public record AgreementRequest(UUID previousBaselineId, UUID changeAgreementId, UUID agreementDocumentVersionId, LocalDate baselineEffectiveDate, String changeReason, UUID requestedBy) {}
 
     // requireProject 창구 → ProjectFacade.requireProject
     @GetMapping("/{projectId}/require")

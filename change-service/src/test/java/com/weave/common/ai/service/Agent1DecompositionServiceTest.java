@@ -87,7 +87,7 @@ class Agent1DecompositionServiceTest {
     @Test
     @DisplayName("동기 요청은 AI 서버로 보내지 않고 직접 호출한 뒤 결과를 complete로 넣는다 (항목 저장은 결과 처리기)")
     void decomposeAndSave_completesWithoutDispatch() {
-        Agent1Response response = new Agent1Response(null, "READY", List.of(), List.of(), null, null);
+        Agent1Response response = new Agent1Response(null, "READY", List.of(), List.of(), null, null, null);
         when(agent1Client.itemize(any(Agent1Request.class))).thenReturn(response);
         ReviewDetailResponse detail = mock(ReviewDetailResponse.class);
         when(changeRequestFacade.getReviewDetail(projectId, changeRequestId, reviewVersionId)).thenReturn(detail);

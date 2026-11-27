@@ -1,0 +1,11 @@
+plugins {
+    id 'java'
+}
+
+dependencies {
+    testImplementation project(':shared-lib')
+    testImplementation project(':identity-service')
+    testImplementation project(':project-service')
+    testImplementation project(':billing-service')
+    testImplementation project(':change-service')
+}

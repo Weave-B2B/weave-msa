@@ -2,6 +2,8 @@ package com.weave.billing.facade;
 
 import com.weave.billing.dto.AgreementBillingSummary;
 import com.weave.billing.dto.ExecutionStatusView;
+import com.weave.billing.dto.ProjectUnbilledSummary;
+import com.weave.billing.domain.BillingEligibilityStatus;
 import com.weave.billing.integration.BillingExternalGateway;
 import com.weave.billing.repository.BillingCandidateRepository;
 import com.weave.billing.repository.ExecutionRepository;
@@ -10,6 +12,12 @@ import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import java.math.BigDecimal;
 import java.util.Optional;
+import java.util.List;
+import java.util.Map;
+import java.util.LinkedHashMap;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.math.RoundingMode;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -24,6 +32,8 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class BillingFacade {
+    private static final BigDecimal PERCENT = new BigDecimal("100");
+    private static final int AMOUNT_SCALE = 2;
 
     private final ExecutionRepository executionRepository;
     private final BillingCandidateRepository candidateRepository;
@@ -53,5 +63,39 @@ public class BillingFacade {
                 candidate.map(value -> value.getBillingCandidateId()).orElse(null),
                 candidate.map(value -> value.getEligibilityStatus()).orElse(null),
                 agreementItem.agreedAmount(), issued, agreementItem.agreedAmount().subtract(issued));
+    }
+
+    /** 프로젝트의 청구 가능 후보 중 실제 발행액을 뺀 양수 잔액을 통화별로 반환한다. */
+    public List<ProjectUnbilledSummary> getProjectUnbilledSummary(UUID projectId) {
+        if (projectId == null) return List.of();
+        return getProjectUnbilledSummaries(List.of(projectId)).getOrDefault(projectId, List.of());
+    }
+
+    /** 후보를 한 번 조회한 뒤 프로젝트별·통화별로 미청구 잔액을 집계한다. */
+    public Map<UUID, List<ProjectUnbilledSummary>> getProjectUnbilledSummaries(List<UUID> projectIds) {
+        if (projectIds == null || projectIds.isEmpty()) return Map.of();
+        var candidates = candidateRepository.findByProjectIdInAndEligibilityStatus(projectIds, BillingEligibilityStatus.ELIGIBLE);
+        Map<UUID, Map<String, ProjectUnbilledSummary>> grouped = new LinkedHashMap<>();
+        for (var candidate : candidates) {
+            var item = externalGateway.getAgreementItem(candidate.getAgreementItemId());
+            var remaining = limit(item.agreedAmount(), candidate.getBillingRatio())
+                    .subtract(invoiceItemRepository.sumIssuedByCandidateId(candidate.getBillingCandidateId()));
+            if (remaining.signum() <= 0) continue;
+            var amount = remaining.setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+            grouped.computeIfAbsent(candidate.getProjectId(), k -> new LinkedHashMap<>())
+                    .merge(item.currency(), new ProjectUnbilledSummary(item.currency(), amount, 1L),
+                            (a, b) -> new ProjectUnbilledSummary(a.currency(), a.amount().add(b.amount()), a.billableCount() + b.billableCount()));
+        }
+        Map<UUID, List<ProjectUnbilledSummary>> result = new LinkedHashMap<>();
+        for (var id : projectIds) {
+            var values = new ArrayList<>(grouped.getOrDefault(id, Map.of()).values());
+            values.sort(Comparator.comparing(ProjectUnbilledSummary::currency));
+            result.put(id, List.copyOf(values));
+        }
+        return result;
+    }
+
+    private BigDecimal limit(BigDecimal agreedAmount, BigDecimal billingRatio) {
+        return agreedAmount.multiply(billingRatio).divide(PERCENT, AMOUNT_SCALE, RoundingMode.HALF_UP);
     }
 }

@@ -6,6 +6,10 @@ spring:
     url: ${DB_URL}
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
+    hikari:
+      # 연결마다 search_path를 project 스키마로 둔다. Hibernate default_schema는 네이티브 SQL·JdbcTemplate에
+      # 적용되지 않아, 이 설정이 없으면 그런 쿼리가 public 스키마를 본다
+      schema: project
   jpa:
     open-in-view: false
     hibernate.ddl-auto: validate
@@ -27,6 +31,12 @@ app:
   identity:
     base-url: ${IDENTITY_SERVICE_BASE_URL:}
     timeout: ${IDENTITY_SERVICE_TIMEOUT:3s}
+  billing:
+    base-url: ${BILLING_SERVICE_BASE_URL:}
+    timeout: ${BILLING_SERVICE_TIMEOUT:3s}
+  change:
+    base-url: ${CHANGE_SERVICE_BASE_URL:}
+    timeout: ${CHANGE_SERVICE_TIMEOUT:3s}
   sqs:
     enabled: ${SQS_ENABLED:false}
     region: ${AWS_REGION:ap-northeast-2}

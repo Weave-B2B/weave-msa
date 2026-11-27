@@ -4,6 +4,6 @@ rootProject.name = 'weave-msa'
 // 서비스별 Dockerfile은 자기 모듈과 shared-lib 폴더만 이미지에 복사하는데,
 // Gradle 9는 등록된 모듈의 폴더가 없으면 빌드를 실패시키기 때문이다.
 // 프로젝트·문서는 project-service에, 인증·조직·변경 처리는 각각 모듈에 있다.
-['shared-lib', 'billing-service', 'identity-service', 'change-service', 'project-service'].each { name ->
+['shared-lib', 'billing-service', 'identity-service', 'change-service', 'project-service', 'architecture-test'].each { name ->
     if (file(name).isDirectory()) include name
 }

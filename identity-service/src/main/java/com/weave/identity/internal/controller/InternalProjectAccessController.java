@@ -1,0 +1,94 @@
+package com.weave.identity.internal.controller;
+
+import com.weave.common.dto.AuditRecord;
+import com.weave.common.dto.MemberSummary;
+import com.weave.common.dto.ProjectRole;
+import com.weave.common.facade.CommonFacade;
+import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
+import com.weave.identity.internal.dto.AuditRecordRequest;
+import com.weave.identity.internal.dto.ProjectManagersRequest;
+import com.weave.identity.internal.dto.ProjectMemberRequest;
+import com.weave.identity.internal.dto.ProjectPermissionCheckRequest;
+import com.weave.identity.internal.dto.ChangeRequestPermissionRequest;
+import com.weave.identity.internal.dto.AssigneeValidationRequest;
+import com.weave.common.dto.ChangeRequestAction;
+import jakarta.validation.Valid;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/internal/v1/auth")
+@RequiredArgsConstructor
+public class InternalProjectAccessController {
+    private final CommonFacade commonFacade;
+
+    @PostMapping("/change-request-permissions/check")
+    public ResponseEntity<Void> changeRequestPermission(@Valid @RequestBody ChangeRequestPermissionRequest request) {
+        final ChangeRequestAction action;
+        try { action = ChangeRequestAction.valueOf(request.action().trim().toUpperCase()); }
+        catch (IllegalArgumentException exception) { throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "action은 READ, CREATE, UPDATE, ASSIGN, ANALYZE 중 하나여야 합니다."); }
+        commonFacade.assertChangeRequestPermission(request.companyMemberId(), request.projectId(), action);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/assignees/validate")
+    public ResponseEntity<Void> validateAssignee(@Valid @RequestBody AssigneeValidationRequest request) {
+        commonFacade.validateAssignee(request.projectId(), request.assigneeMemberId());
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/project-permissions/check")
+    public ResponseEntity<Void> check(@Valid @RequestBody ProjectPermissionCheckRequest request) {
+        switch (request.permission().trim().toUpperCase()) {
+            case "ACCESS" -> commonFacade.assertProjectAccess(request.companyMemberId(), request.projectId());
+            case "APPROVE" -> commonFacade.assertCanApprove(request.companyMemberId(), request.projectId());
+            case "MANAGE" -> commonFacade.validateExecutionPermission(request.companyMemberId(), request.projectId());
+            default -> throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "permission은 ACCESS, APPROVE, MANAGE 중 하나여야 합니다.");
+        }
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/project-members")
+    public Map<String, UUID> addMember(@Valid @RequestBody ProjectMemberRequest request) {
+        UUID projectMemberId = commonFacade.addProjectMemberForNewProject(
+                request.companyId(), request.projectId(), request.companyMemberId(), request.role(), request.addedBy());
+        return Map.of("projectMemberId", projectMemberId);
+    }
+
+    @GetMapping("/project-members/role")
+    public ResponseEntity<Map<String, ProjectRole>> role(@RequestParam UUID projectId, @RequestParam UUID companyMemberId) {
+        return commonFacade.getProjectRole(projectId, companyMemberId)
+                .map(value -> ResponseEntity.ok(Map.of("role", value)))
+                .orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
+    @GetMapping("/members/{companyMemberId}/project-ids")
+    public List<UUID> projectIds(@PathVariable UUID companyMemberId) {
+        return List.copyOf(commonFacade.getProjectIdsOf(companyMemberId));
+    }
+
+    @PostMapping("/project-managers/query")
+    public Map<UUID, List<MemberSummary>> managers(@Valid @RequestBody ProjectManagersRequest request) {
+        return commonFacade.getProjectManagers(request.projectIds());
+    }
+
+    @PostMapping("/audits")
+    public ResponseEntity<Void> audit(@Valid @RequestBody AuditRecordRequest request) {
+        commonFacade.recordAudit(new AuditRecord(
+                request.companyId(), request.projectId(), request.targetType(), request.targetId(),
+                request.action(), request.changedBy(), request.before(), request.after(), request.reason(),
+                request.occurredAt()));
+        return ResponseEntity.noContent().build();
+    }
+}

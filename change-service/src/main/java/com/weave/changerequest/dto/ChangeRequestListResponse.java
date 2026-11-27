@@ -21,6 +21,8 @@ public record ChangeRequestListResponse(
             UUID assigneeMemberId,
             String crNumber,
             String title,
+            // 첫 메일의 Agent 1 제목(공백 포함 20자, #115). 분석 전이거나 미지원이면 null
+            String aiTitle,
             String priority,
             String progressStatus,
             Boolean needsReanalysis,

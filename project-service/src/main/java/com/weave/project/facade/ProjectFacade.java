@@ -278,7 +278,7 @@ public class ProjectFacade {
                 .findFirst()
                 .orElseThrow(() -> new BusinessException(ProjectErrorCode.DOCUMENT_VERSION_NOT_FOUND));
 
-        BaselineCreateResponse created = baselineService.createWithNewVersion(project, agreementVersion,
+        BaselineCreateResponse created = baselineService.createWithNewVersionFromAgreement(project, agreementVersion,
                 new BaselineChangeRequest(command.baselineEffectiveDate(), command.changeReason()),
                 command.requestedBy());
         Baseline baseline = baselineRepository.findById(created.baselineId()).orElseThrow();

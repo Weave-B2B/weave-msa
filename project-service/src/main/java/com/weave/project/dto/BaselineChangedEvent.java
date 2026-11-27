@@ -26,6 +26,11 @@ public record BaselineChangedEvent(
         UUID newBaselineId,
         Integer newBaselineVersionNo,
         UUID changedBy,
-        OffsetDateTime changedAt
+        OffsetDateTime changedAt,
+        boolean fromAgreement
 ) {
+    public BaselineChangedEvent(UUID projectId, UUID previousBaselineId, UUID newBaselineId, Integer newBaselineVersionNo,
+                                UUID changedBy, OffsetDateTime changedAt) {
+        this(projectId, previousBaselineId, newBaselineId, newBaselineVersionNo, changedBy, changedAt, false);
+    }
 }

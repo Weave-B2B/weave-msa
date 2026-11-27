@@ -8,7 +8,7 @@ PACKAGES = ("changerequest", "scope", "estimate", "agreement", "run", "common/ai
 # 루트 앱·외부 Facade·조립 계층을 사용하는 통합 테스트는 루트에 유지한다.
 ROOT_TEST_MARKERS = ("@SpringBootTest", "@DataJpaTest", "@WebMvcTest", "com.weave.integration.",
                      "com.weave.project.", "com.weave.common.facade.", "com.weave.common.dto.",
-                     "com.weave.common.entity.", "com.weave.common.security.", "com.weave.WeaveApplication")
+                     "com.weave.common.entity.", "com.weave.common.security.")
 
 
 def main():

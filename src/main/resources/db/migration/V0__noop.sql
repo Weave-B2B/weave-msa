@@ -1,5 +1,0 @@
--- 빈 베이스라인 (실행할 DDL 없음).
--- application.yml의 spring.flyway.baseline-version: 0 과 함께 쓴다.
--- 이미 테이블이 있는 DB(개발 RDS)는 baseline-on-migrate가 이 V0만 기록하고 V1부터 정상 실행된다.
--- 빈 DB는 baseline이 필요 없어 V0 → V1 순서로 그대로 실행된다 (V0는 아무 것도 하지 않는다).
--- V1은 모든 객체를 IF NOT EXISTS로 만들기 때문에, 이미 있는 테이블이 있어도 기존 데이터를 건드리지 않는다.

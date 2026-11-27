@@ -42,7 +42,7 @@ import org.springframework.util.StringUtils;
 
 /**
  * 서비스 모듈용 보안 자동설정이다.
- * 루트 WeaveApplication도 shared-lib를 의존하면서 자체 JwtSecurityConfiguration 빈을 가지므로,
+ * 각 서비스 애플리케이션은 shared-lib를 의존하면서 자체 JwtSecurityConfiguration 빈을 가질 수 있으므로,
  * 자동설정으로 등록해 사용자 설정 이후 평가되게 하고 ConditionalOnMissingBean으로 루트 설정에 양보한다.
  * AutoConfiguration.imports에만 등록되어 component scan에는 포함되지 않는다.
  * 요청은 모놀리스와 같이 permitAll로 두고 CurrentMember resolver가 필요한 API에서 401을 반환한다.

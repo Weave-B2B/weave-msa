@@ -7,12 +7,12 @@
 
 | 모듈 | 모놀리스 경로 | 마지막으로 반영한 모놀리스 커밋 | 반영한 날 | 상태 |
 | --- | --- | --- | --- | --- |
-| `billing-service` | `src/{main,test}/java/com/weave/billing` | `2b19794` | 2026-11-23 | 모듈 분리됨, 다른 서비스 연결 전. `042d968..2b19794`(#113) 확인, 해당 변경 없음 |
-| `shared-lib` | `src/{main,test}/java/com/weave/global` (`global/storage`, `JwtCurrentMemberProvider`, `LocalCurrentMemberProvider` 제외) | `2b19794` | 2026-11-23 | 모듈 분리됨. `042d968..2b19794`(#113) 확인, 해당 변경 없음 |
-| `change-service/mail` | `src/{main,test}/java/com/weave/mail` | `988e57d` | — | Gmail 수집 코드 및 원본 V8·V9 반영. V8은 적용 순서를 위해 포함한 nullable 제목 컬럼이며 Agent1 제목·요약 기능 코드는 변경 처리 행 기준으로 별도 추적. |
-| `change-service` | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common/ai` | `d99d22f` | 2026-11-23 | #3 코드 모듈 이동·경계 정리 완료. #113·#111 담당 변경 반영. 실행·동기 연결·public 스키마는 루트에서 유지. 임시 DB 전체 빌드 검증, 독립 배포 전 |
-| `identity-service` | `src/{main,test}/java/com/weave/common` (`common/ai` 제외), `global/auth`의 현재 사용자 구현 | `97d74fb` | 2026-11-25 | 모듈 분리됨. `042d968..97d74fb` 확인, 해당 패키지 변경 없음 |
-| `project-service` | `project`, `global/storage` | `988e57d` | 2026-11-26 | 모듈 분리됨. #92 `ProjectListService` 미청구 합산 미반영(청구 연결 후) |
+| `billing-service` | `src/{main,test}/java/com/weave/billing` | `988e57d` | 2026-11-26 | #92 미청구 합산 반영. 외부 호출은 모두 `HttpBillingExternalGateway`로 연결(합의 → change, 소속·직무·증빙 → project, 권한·감사 → identity) |
+| `shared-lib` | `src/{main,test}/java/com/weave/global` (`global/storage`, `JwtCurrentMemberProvider`, `LocalCurrentMemberProvider` 제외) | `988e57d` | 2026-11-26 | `988e57d` 확인, 해당 패키지 변경 없음 |
+| `change-service/mail` | `src/{main,test}/java/com/weave/mail` | `988e57d` | 2026-11-26 | Gmail 수집 코드 및 원본 V8·V9 반영. Agent 1 제목·요약은 변경 처리 행 기준으로 별도 추적. |
+| `change-service` | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common/ai` | `988e57d` | 2026-11-26 | #115 Agent 1 제목·요약 반영. #18에서 독립 실행 앱(`change` 스키마)으로 전환, 프로젝트·인증은 HTTP 연결 |
+| `identity-service` | `src/{main,test}/java/com/weave/common` (`common/ai` 제외), `global/auth`의 현재 사용자 구현 | `988e57d` | 2026-11-26 | `988e57d` 확인, 해당 패키지 변경 없음 |
+| `project-service` | `project`, `global/storage` | `988e57d` | 2026-11-26 | #92 반영(청구 내부 API 연결, 연결 전 빈 목록), CSV BOM 제거 포함 |
 
 `042d968` = `042d968b54e772ab5e2ba672004342c4cca1317b` (복사 시점의 모놀리스 `dev`)
 `2b19794` = 모놀리스 `dev`에 #113(`feat/#59-workbook-rate-card-and-run-sync`)이 머지된 커밋. 바뀐 곳은 `project`, `run`, `estimate`, 마이그레이션 `V7`(`run_input` 변경, 단가표 가져오기 이력 테이블), 로컬 설정으로, 모두 루트(아직 안 나눈 코드)에 해당한다. 변경 처리는 #3에서 해당 변경을 Gateway 계약에 맞춰 반영했다. 프로젝트·문서는 Java 코드와 엑셀 템플릿 이관이 남아 있어 기준을 유지한다. 공유 루트의 새 V7은 원본 그대로 추가했으며 기존 마이그레이션은 수정하지 않았다.
@@ -21,13 +21,14 @@
 변경 처리의 ExternalMailIntakeFacade·테스트는 원본 그대로 반영했다.
 같은 커밋의 mail/MailSyncService·테스트 정렬 변경은 사람 2 범위 밖이라 미반영이다.
 변경 처리 반영 기준을 전체 메일 수집 흐름의 반영 기준으로 사용하지 않는다.
+mail은 이후 #16에서 `988e57d`까지 반영(`change-service/mail` 행)했다.
 
 `97d74fb` = 모놀리스 `dev`에 #93(`feat/#92-project-unbilled-summary`)이 머지된 커밋. 이 범위에서 바뀐 곳은 `common/ai`와 마이그레이션 `V7~V9`이며 인증·조직 대상이 아니다.
 
-`988e57d`에는 모놀리스 #92가 이미 머지되어 있지만, MSA 프로젝트·문서에는 미청구 합산을 반영하지 않고 `List.of()`로 남겼다. 청구 연결 방식(청구 내부 API 또는 화면 조합)이 정해진 뒤 반영한다.
-#92 커밋 `f10465f`는 프로젝트 목록 CSV 내보내기 맨 앞의 BOM(`﻿`)도 지웠다(`ProjectListService`와 `ProjectListServiceTest`의 기대값 모두). 엑셀에서 한글 CSV가 깨지지 않게 넣어 둔 문자라 의도인지 확인되지 않아 MSA에서는 BOM을 유지했다. #92를 반영할 때 이 줄이 의도한 변경인지 작성자에게 확인한 뒤 가져온다.
+`988e57d`의 모놀리스 #92를 반영해 프로젝트 목록의 미청구 합산은 청구 내부 API를 호출한다. 청구 주소가 없을 때 프로젝트는 연결 전 구현으로 빈 목록을 반환하고, 주소를 설정한 뒤 호출이 실패하면 오류를 숨기지 않는다.
+#92와 함께 프로젝트 목록 CSV 맨 앞 BOM 제거도 반영했다.
 
-**곧 들어올 변경:** 프로젝트·문서 → 청구 호출은 MSA에서 계약(청구 API를 화면에서 조합 등)으로 바꿔야 한다.
+`988e57d`는 모놀리스 PR #118 머지 커밋이며, 이 범위에서는 #92와 #115를 반영했다.
 
 ## 반영하는 방법 (요약)
 
@@ -36,11 +37,11 @@
 먼저 `git fetch monolith`를 실행한다. 도구는 코드를 적용하거나 반영 기준을 갱신하지 않는다.
 변경 처리의 #3 진행 및 미반영 항목은 [작업 기록](issue-3-change-service.md)에 있다.
 
-변경 처리 운영 코드는 `change-service/src/main/java`로 이동했다.
-독립 테스트·fixture도 모듈에 있고, 루트 앱·실제 DB·외부 Facade가 필요한 통합 테스트는
-루트 `src/test`에 남아 있다. 조회 도구의 "MSA 적용 위치"를 확인해 파일별로 반영한다.
-변경 처리 테스트 전체에 `--directory=change-service`를 일괄 적용하지 않는다.
-현재 루트 조립 앱을 유지하므로 설정·Flyway의 단일 원본도 루트에 있다.
+변경 처리 운영 코드·테스트·fixture는 모두 `change-service`에 있다(#18에서 루트 조립 앱과 루트 테스트를 없앴다).
+모놀리스 쪽 경로(`src/{main,test}/java/com/weave/<패키지>`)의 변경을 `--directory=<모듈>`로 붙이면 된다.
+단, 모놀리스에서 다른 파트 Facade를 직접 부르는 줄은 MSA의 창구 인터페이스 호출로 바꿔야 하고,
+DB 통합 테스트는 서비스 앱 컨텍스트와 창구 인터페이스 mock으로 바꿔야 한다(#18 반영 예 참고).
+마이그레이션은 패치하지 않고, 해당 서비스의 `db/<서비스>`에 새 버전 파일로 옮긴다.
 
 ```bash
 # 처음 한 번: 모놀리스를 원격 저장소로 추가 (원격 설정은 clone하면 따라오지 않음)

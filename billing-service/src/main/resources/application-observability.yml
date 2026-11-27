@@ -1,0 +1,26 @@
+# 관측 설정. 로컬에서 SPRING_PROFILES_ACTIVE=local,observability로 켠다 (모놀리스 application-observability.yml과 같은 내용)
+# actuator를 앱 포트(8082)와 분리한 관리 포트로 옮긴다. 로컬은 네 서비스가 한 컴퓨터에서 뜨므로 서비스마다 다르게 둔다
+#   billing 9082, project 9083, identity 9084, change 9085 (앱 포트 + 1000)
+#   TODO(관측 담당): 이 번호는 MSA 분리(#18) 때 로컬에서 겹치지 않게 임의로 정한 값이다(정해진 규칙 없음). 필요하면 바꿔도 된다
+#   바꾸면 weave-infra/observability/prometheus.yml의 수집 대상도 함께 바꾼다
+# k8s는 이 프로필 대신 환경 변수(MANAGEMENT_SERVER_PORT=8081 등)로 같은 설정을 켠다. 환경 변수가 이 파일보다 우선한다
+management:
+  server:
+    port: 9082
+
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+
+  endpoint:
+    health:
+      show-details: never
+
+  metrics:
+    tags:
+      application: ${spring.application.name}
+      environment: local
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true

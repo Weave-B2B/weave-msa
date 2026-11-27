@@ -5,6 +5,7 @@ import com.weave.project.integration.ProjectChangeRequestGateway;
 import com.weave.project.integration.ProjectIdentityGateway.MemberSummary;
 import com.weave.project.integration.ProjectIdentityGateway.ProjectRole;
 import com.weave.project.integration.ProjectIdentityGateway;
+import com.weave.project.integration.ProjectBillingGateway;
 import com.weave.global.auth.CurrentMember;
 import com.weave.global.response.PageRequests;
 import com.weave.project.dto.CustomerListResponse;
@@ -49,6 +50,7 @@ public class ProjectListService {
     private final ProjectRepository projectRepository;
     private final ObjectProvider<ProjectIdentityGateway> projectIdentityGatewayProvider;
     private final ProjectChangeRequestGateway projectChangeRequestGateway;
+    private final ProjectBillingGateway projectBillingGateway;
 
     /** A-02 프로젝트 목록 (회사 구성원) — 최근 등록순 */
     public ProjectListResponse list(CurrentMember member, ProjectListQuery query, int page, int size) {
@@ -80,7 +82,33 @@ public class ProjectListService {
                 new ProjectListSummaryResponse.NeedsReview(null, null, null),
                 new ProjectListSummaryResponse.InProgress(openCount, openProjects),
                 new ProjectListSummaryResponse.Negotiating(null, null),
-                List.of()); // TODO(F 연결): 모놀리스 #92(미청구 합산) 미반영. 청구(billing-service) 연결 방식이 정해진 뒤 반영
+                unbilled(projects));
+    }
+
+    /** F 연결: 프로젝트별 미청구를 통화별로 합산한다. 후보가 없으면 빈 목록 */
+    private List<ProjectListSummaryResponse.Unbilled> unbilled(List<Project> projects) {
+        if (projects.isEmpty()) {
+            return List.of();
+        }
+        // 프로젝트마다 facade를 부르지 않고 한 번에 넘긴다 (후보 조회가 프로젝트 수만큼 늘지 않게)
+        Map<UUID, List<ProjectBillingGateway.UnbilledSummary>> byProject = projectBillingGateway.getProjectUnbilledSummaries(
+                projects.stream().map(Project::getProjectId).toList());
+        Map<String, ProjectListSummaryResponse.Unbilled> byCurrency = new TreeMap<>();
+        for (List<ProjectBillingGateway.UnbilledSummary> summaries : byProject.values()) {
+            for (ProjectBillingGateway.UnbilledSummary summary : summaries) {
+                byCurrency.merge(summary.currency(),
+                        new ProjectListSummaryResponse.Unbilled(
+                                summary.currency(), summary.amount(), summary.billableCount()),
+                        ProjectListService::sumUnbilled);
+            }
+        }
+        return List.copyOf(byCurrency.values());
+    }
+
+    private static ProjectListSummaryResponse.Unbilled sumUnbilled(
+            ProjectListSummaryResponse.Unbilled left, ProjectListSummaryResponse.Unbilled right) {
+        return new ProjectListSummaryResponse.Unbilled(left.currency(),
+                left.amount().add(right.amount()), left.billableCount() + right.billableCount());
     }
 
     /** 고객사 필터 목록 — 조회 범위 안 프로젝트의 고객사 */
@@ -98,7 +126,7 @@ public class ProjectListService {
         List<Project> rows = scoped.projects().stream()
                 .filter(p -> matchesFilters(p, query) && matchesTab(p, query.tab())).toList();
         List<ProjectListResponse.Item> items = toItems(rows, scoped.myProjectIds(), member);
-        StringBuilder csv = new StringBuilder("﻿");
+        StringBuilder csv = new StringBuilder("");
         csv.append("프로젝트명,고객사,회사의 역할,담당 PM,계약 금액,통화,시작일,종료일,변경 요청 수,상태\r\n");
         for (ProjectListResponse.Item item : items) {
             csv.append(String.join(",", cell(item.projectName()), cell(item.customerName()),
