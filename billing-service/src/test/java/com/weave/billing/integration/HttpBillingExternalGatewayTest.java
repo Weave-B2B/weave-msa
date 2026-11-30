@@ -107,6 +107,27 @@ class HttpBillingExternalGatewayTest {
     @Test @DisplayName("identity 주소가 비어도 change 주소로 합의 항목을 조회한다")
     void usesChangeWhenIdentityIsEmpty() throws IOException { HttpServer change = startServer(e -> respond(e, 200, "{\"agreementItemId\":\"" + UUID.randomUUID() + "\",\"changeAgreementId\":\"" + UUID.randomUUID() + "\",\"projectId\":\"" + UUID.randomUUID() + "\",\"agreedAmount\":\"1\",\"currency\":\"KRW\",\"chargeType\":\"PAID\",\"completionRequired\":false,\"acceptanceRequired\":false}")); HttpBillingExternalGateway g = gateway(baseUrl(change), "", "http://127.0.0.1:1"); assertThrows(BusinessException.class, () -> g.assertProjectAccess(UUID.randomUUID(), UUID.randomUUID())); assertNotNull(g.getAgreementItem(UUID.randomUUID())); }
 
+    @Test @DisplayName("정산 조회 창구는 project·change 경로와 응답 필드를 매핑한다")
+    void mapsSettlementQueries() throws IOException {
+        UUID project = UUID.randomUUID(), agreement = UUID.randomUUID(), item = UUID.randomUUID(), request = UUID.randomUUID(), review = UUID.randomUUID();
+        AtomicReference<String> path = new AtomicReference<>();
+        HttpServer projectServer = startServer(e -> { path.set(e.getRequestURI().getPath()); respond(e, 200, e.getRequestURI().getPath().endsWith("financial-context") ? "{\"contractAmount\":\"100\",\"currency\":\"KRW\"}" : "{\"revision\":2,\"asOf\":\"2026-01-01\",\"contractRevenue\":\"100\",\"expectedDirectCost\":\"60\",\"includedAgreementIds\":[]}"); });
+        HttpServer changeServer = startServer(e -> { path.set(e.getRequestURI().getPath()); String p = e.getRequestURI().getPath(); if (p.endsWith("finalized-amounts")) respond(e, 200, "[{\"agreementId\":\""+agreement+"\",\"amount\":\"10\",\"currency\":\"KRW\",\"finalizedAt\":\"2026-01-01T00:00:00Z\"}]"); else if (p.endsWith("finalized-budget-items")) respond(e, 200, "[{\"agreementId\":\""+agreement+"\",\"requestItemId\":\""+item+"\",\"amount\":\"10\",\"currency\":\"KRW\",\"decision\":\"PAID\"}]"); else respond(e, 200, "{\"requestItemId\":\""+item+"\",\"changeRequestId\":\""+request+"\",\"projectId\":\""+project+"\",\"reviewVersionId\":\""+review+"\"}"); });
+        HttpBillingExternalGateway g = gateway(baseUrl(changeServer), "", baseUrl(projectServer));
+        assertEquals("KRW", g.financialContext(project).currency()); assertEquals(2, g.financialBasis(project).orElseThrow().revision());
+        assertEquals(agreement, g.listFinalizedAmounts(project).getFirst().agreementId()); assertEquals(item, g.finalizedBudgetItems(project).getFirst().requestItemId());
+        assertEquals(review, g.getRequestItemContext(item).reviewVersionId()); assertTrue(path.get().contains("request-items"));
+    }
+
+    @Test @DisplayName("정산 창구는 재무 기준 204를 빈 Optional로 매핑한다")
+    void mapsEmptyFinancialBasis() throws IOException { HttpServer projectServer = startServer(e -> respond(e, 204, "")); assertTrue(gateway("http://127.0.0.1:1", "", baseUrl(projectServer)).financialBasis(UUID.randomUUID()).isEmpty()); }
+
+    @Test @DisplayName("견적 요약 창구는 actor 헤더를 전달한다")
+    void sendsEstimateActorHeader() throws IOException { AtomicReference<String> actor = new AtomicReference<>(); UUID id = UUID.randomUUID(), member = UUID.randomUUID(); HttpServer change = startServer(e -> { actor.set(e.getRequestHeaders().getFirst("X-Actor-Member-Id")); respond(e, 200, "{\"currency\":\"KRW\",\"lines\":[]}"); }); assertEquals("KRW", gateway(baseUrl(change), "", "http://127.0.0.1:1").getEstimateSummary(id, member).currency()); assertEquals(member.toString(), actor.get()); }
+
+    @Test @DisplayName("청구 권한 창구는 identity에 MANAGE 권한을 전달한다")
+    void validatesInvoicePermission() throws IOException { AtomicReference<String> body = new AtomicReference<>(); HttpServer identity = startServer(e -> { body.set(new String(e.getRequestBody().readAllBytes())); respond(e, 204, ""); }); UUID member=UUID.randomUUID(), project=UUID.randomUUID(); gateway("http://127.0.0.1:1", baseUrl(identity), "http://127.0.0.1:1").validateInvoicePermission(member, project); assertTrue(body.get().contains(member.toString()) && body.get().contains(project.toString()) && body.get().contains("\"permission\":\"MANAGE\"")); }
+
     private void assertStatus(int status) throws IOException { start(exchange -> respond(exchange, status, "")); BusinessException e = assertThrows(BusinessException.class, () -> gateway().getAgreementItem(UUID.randomUUID())); assertEquals(BillingErrorCode.EXTERNAL_NOT_CONNECTED, e.getErrorCode()); if (status == 500) assertFalse(e.getMessage().contains(token)); }
     private void assertNotConnected(HttpBillingExternalGateway g) { BusinessException e = assertThrows(BusinessException.class, () -> g.getAgreementItem(UUID.randomUUID())); assertEquals(BillingErrorCode.EXTERNAL_NOT_CONNECTED, e.getErrorCode()); }
     private HttpBillingExternalGateway gateway() { return new HttpBillingExternalGateway(baseUrl(), token, Duration.ofSeconds(5)); }

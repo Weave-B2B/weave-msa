@@ -2,7 +2,7 @@
 
 ## 설계 결정
 
-기준선 변경은 standalone project에서 BEFORE_COMMIT 동기 HTTP(L-1)로 change-service의 `baseline-changed`를 호출한다. 실패하면 기준선 생성도 롤백한다. 합의 확정 경로(L-2)는 change-service가 project의 `from-agreement`를 호출하고, project는 `fromAgreement=true` 이벤트를 발행하되 change-service를 재호출하지 않는다. 합의 트랜잭션이 이미 변경 요청 잠금을 보유할 수 있어 중복 호출·잠금 엉킴 위험을 피하기 위해서다. 남는 위험은 두 서비스 간 동기 호출의 네트워크 장애와 분산 트랜잭션 경계다.
+기준선 변경은 standalone project에서 BEFORE_COMMIT 동기 HTTP(L-1)로 change-service의 `baseline-changed`를 호출한다. 실패하면 기준선 생성도 롤백한다. 합의 확정 경로(L-2)는 change-service가 project의 `from-agreement`를 호출하고, project는 같은 합의로 이미 만든 기준선이 있으면 그 결과를 다시 돌려준다. 기준선 변경 알림이 change에 재분석 필요 표시를 남긴 뒤 project 저장이 실패하면 표시만 남는 위험은 아직 있다. 합의 경로 이벤트는 `fromAgreement=true`이므로 project가 change-service를 재호출하지 않는다.
 
 프로젝트 생성 트랜잭션 안에서 identity의 PM 멤버 등록을 동기 HTTP로 호출한다. 실패하면 프로젝트 저장을 예외로 되돌린다. identity는 같은 프로젝트·회원 조합을 다시 등록해도 기존 멤버를 반환하도록 멱등 처리한다. 멤버 등록 성공 뒤 프로젝트 커밋이 실패하면 프로젝트가 없어 화면에 나오지 않는 고아 멤버 행이 남을 수 있으며, 정기 정리 또는 후속 정리 작업으로 처리한다.
 
@@ -17,13 +17,19 @@
 | 부르는 쪽 | 불리는 쪽 | 내부 API | 구현 |
 | --- | --- | --- | --- |
 | 모든 서비스 | identity | `/internal/v1/auth/members` | HTTP |
-| billing | change | agreements 내부 API | HTTP |
+| project | change | 변경 요청 집계·기준선 변경 알림·마진·문서 검토 발송·판정 근거 (`/internal/v1/change-requests/counts`, `/internal/v1/change-requests/reanalysis-targets/count`, `/internal/v1/change-requests/baseline-changed`, `/internal/v1/agreements/finalized-amounts`, `/internal/v1/agreements/finalized-items/exists`, `/internal/v1/change-requests/{id}/current-review-items`, `/internal/v1/estimates/review-versions/{id}/current`, `/internal/v1/change-requests/{id}/review-versions/{id}`, `/internal/v1/estimates/review-versions/{id}/summary`, `/internal/v1/estimates/review-versions/{id}/calculation-current`, `/internal/v1/change-requests/{id}/impact-invalidated`, `/internal/v1/ai-analyses/document-reviews`, `/internal/v1/judgments/document-refs/query`) | HTTP |
 | project | billing | `/internal/v1/billing/projects/unbilled-summaries` | HTTP |
-| project | identity | 프로젝트 권한·멤버·감사 API | HTTP |
-| project | change | 변경 요청 집계 API | HTTP |
-| billing | identity/project | 권한·감사·검증·멤버십 API | HTTP |
-| identity | project | 프로젝트 멤버십 API | HTTP |
-| change | project/identity | 기존 루트 창구 | 루트 내부 호출 |
+| project | identity | 프로젝트 접근·멤버 등록/역할/참여 프로젝트·PM/회원 요약·감사·변경 권한 (`/internal/v1/auth/project-permissions/check`, `/internal/v1/auth/project-members`, `/internal/v1/auth/project-members/role`, `/internal/v1/auth/members/{id}/project-ids`, `/internal/v1/auth/project-managers/query`, `/internal/v1/auth/members/summaries/query`, `/internal/v1/auth/audits`, `/internal/v1/auth/change-request-permissions/check`) | HTTP |
+| change | project | 프로젝트 존재·첨부·멤버십·기준선·단가·라벨·문서 청크·영향 워크북·문서 검토 결과 (`/internal/v1/projects/{id}/require`, `/internal/v1/projects/{id}/request-attachments/validate`, `/internal/v1/projects/files/query`, `/internal/v1/projects/{id}/membership`, `/internal/v1/projects/{id}/baseline/active`, `/internal/v1/projects/{id}/baseline/current`, `/internal/v1/projects/{id}/agreement-evidence/validate`, `/internal/v1/projects/{id}/agreement-references/validate`, `/internal/v1/projects/{id}/baselines/from-agreement`, `/internal/v1/projects/labels/query`, `/internal/v1/projects/{id}/baselines/{id}/version`, `/internal/v1/projects/rate-versions/query`, `/internal/v1/projects/baselines/{id}/summary`, `/internal/v1/projects/{id}/rate-cards/{id}`, `/internal/v1/projects/{id}/rate-cards/current`, `/internal/v1/projects/{id}/impact-workbook/current`, `/internal/v1/projects/{id}/impact-workbook/assert-current`, `/internal/v1/projects/document-chunks/query`, `/internal/v1/projects/document-chunks/find`, `/internal/v1/document-reviews/{id}/ai-result`, `/internal/v1/document-reviews/ai-failures`) | HTTP |
+| change | identity | 승인자·프로젝트/변경 요청 권한·회원 참여 프로젝트·담당자 검증·감사 (`/internal/v1/auth/projects/{id}/approvers`, `/internal/v1/auth/project-permissions/check`, `/internal/v1/auth/change-request-permissions/check`, `/internal/v1/auth/members/{id}/project-ids`, `/internal/v1/auth/assignees/validate`, `/internal/v1/auth/audits`) | HTTP |
+| billing | change | 합의 항목/프로젝트·최종 합의 금액·최종 예산 항목·견적 요약·요청 항목 맥락 (`/internal/v1/agreements/items/{id}`, `/internal/v1/agreements/{id}/project`, `/internal/v1/agreements/finalized-amounts`, `/internal/v1/agreements/finalized-budget-items`, `/internal/v1/estimates/review-versions/{id}/summary`, `/internal/v1/change-requests/request-items/{id}/context`) | HTTP |
+| billing | project | 재무 정보·재무 기준·직무·증빙·멤버십 (`/internal/v1/projects/{id}/financial-context`, `/internal/v1/projects/{id}/financial-basis`, `/internal/v1/projects/{id}/job-roles/{id}/validate`, `/internal/v1/projects/{id}/acceptance-evidence/validate`, `/internal/v1/projects/{id}/billing-evidence/validate`, `/internal/v1/projects/{id}/membership`) | HTTP |
+| billing | identity | 권한·감사 API (`/internal/v1/auth/project-permissions/check`, `/internal/v1/auth/audits`) | HTTP |
+| identity | project | 프로젝트 멤버십 회사 조회 (`/internal/v1/projects/{id}/membership`) | HTTP |
+| AI server | change | Run 상태·입력·결과·조율·실행 선점 (`/internal/v1/runs`, `/internal/v1/runs/{id}`, `/internal/v1/runs/{id}/inputs`, `/internal/v1/runs/{id}/results/{id}`, `/internal/v1/runs/{id}/coordination`, `/internal/v1/runs/{id}/executions/acquire` 등), AI 분석 완료·실패 (`/internal/v1/ai-analyses/{id}/complete`, `/internal/v1/ai-analyses/{id}/fail`), 견적 계산 (`/internal/v1/estimates/calculations`, `/internal/v1/estimates/schedules`) | HTTP |
+| AI server | project | 기준선 청크 (`/internal/v1/baselines/{id}/chunks`), 단가표 (`/internal/v1/projects/{id}/rate-card`, `/internal/v1/rate-cards/{id}`), 영향 워크북 (`/internal/v1/projects/{id}/impact-workbook`), 문서 색인 결과 (`/internal/v1/document-versions/{id}/ingest-result`), 문서 검토 원문 (`/internal/v1/document-reviews/{id}/source`, #127 — AI 쪽 구현은 아직 없음) | HTTP |
+
+AI는 백엔드 주소 하나만 받으므로, 위처럼 change·project로 나뉜 경로를 한 주소로 받으려면 경로 분배(라우터)가 필요하다(인프라 후속).
 
 ## 공통 호출 도구
 

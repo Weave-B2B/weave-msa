@@ -26,6 +26,10 @@ public interface BaselineRepository extends JpaRepository<Baseline, UUID> {
 
     Optional<Baseline> findByBaselineIdAndProject(UUID baselineId, Project project);
 
+    Optional<Baseline> findByChangeAgreementId(UUID changeAgreementId);
+
+    Optional<Baseline> findByProjectAndBaselineVersionNo(Project project, Integer baselineVersionNo);
+
     /** ProjectFacade: 다른 파트에 현재 기준선을 알려줄 때 */
     Optional<Baseline> findFirstByProjectProjectIdAndBaselineStatus(UUID projectId, BaselineStatus baselineStatus);
 

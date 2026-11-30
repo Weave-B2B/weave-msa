@@ -28,6 +28,11 @@ public class InternalAgreementController {
         return facade.listFinalizedAmounts(projectId);
     }
 
+    @GetMapping("/internal/v1/agreements/finalized-budget-items")
+    public List<AgreementFacade.FinalizedBudgetItem> finalizedBudgetItems(@RequestParam UUID projectId) {
+        return facade.finalizedBudgetItems(projectId);
+    }
+
     @PostMapping("/internal/v1/agreements/finalized-items/exists")
     public Exists finalizedItems(@RequestBody Ids request) {
         return new Exists(facade.hasFinalizedItems(request.ids()));

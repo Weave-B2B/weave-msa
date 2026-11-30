@@ -8,6 +8,8 @@ import java.time.Duration;
 import java.util.Collection;
 import java.util.Map;
 import java.util.UUID;
+import java.util.List;
+import java.util.Optional;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
@@ -58,6 +60,12 @@ public class HttpBillingExternalGateway implements BillingExternalGateway {
     public UUID getAgreementProjectId(UUID agreementId) {
         return changeClient.get("/internal/v1/agreements/{agreementId}/project", ProjectResponse.class, agreementId).projectId();
     }
+    @Override public FinancialContext financialContext(UUID projectId) { return projectClient.get("/internal/v1/projects/{projectId}/financial-context", FinancialContext.class, projectId); }
+    @Override public Optional<FinancialBasis> financialBasis(UUID projectId) { return projectClient.getOptional("/internal/v1/projects/{projectId}/financial-basis", FinancialBasis.class, projectId); }
+    @Override public List<FinalizedAmount> listFinalizedAmounts(UUID projectId) { return changeClient.get("/internal/v1/agreements/finalized-amounts?projectId={projectId}", new org.springframework.core.ParameterizedTypeReference<List<FinalizedAmount>>() {}, projectId); }
+    @Override public List<FinalizedBudgetItem> finalizedBudgetItems(UUID projectId) { return changeClient.get("/internal/v1/agreements/finalized-budget-items?projectId={projectId}", new org.springframework.core.ParameterizedTypeReference<List<FinalizedBudgetItem>>() {}, projectId); }
+    @Override public RequestItemContext getRequestItemContext(UUID requestItemId) { return changeClient.get("/internal/v1/change-requests/request-items/{requestItemId}/context", RequestItemContext.class, requestItemId); }
+    @Override public EstimateSummary getEstimateSummary(UUID reviewVersionId, UUID actorId) { return changeClient.getWithHeader("/internal/v1/estimates/review-versions/{reviewVersionId}/summary", EstimateSummary.class, "X-Actor-Member-Id", actorId, reviewVersionId); }
 
     @Override
     public void assertProjectAccess(UUID actorId, UUID projectId) {
@@ -73,6 +81,7 @@ public class HttpBillingExternalGateway implements BillingExternalGateway {
     public void assertCanExecute(UUID actorId, UUID projectId) {
         permission(actorId, projectId, "MANAGE");
     }
+    @Override public void validateInvoicePermission(UUID actorId, UUID projectId) { permission(actorId, projectId, "MANAGE"); }
 
     @Override
     public void assertCanManageInvoice(UUID actorId, UUID projectId) {

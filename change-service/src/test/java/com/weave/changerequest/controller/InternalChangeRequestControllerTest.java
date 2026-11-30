@@ -18,6 +18,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import com.weave.changerequest.dto.RequestItemContext;
 
 class InternalChangeRequestControllerTest {
     private static final String TOKEN = UUID.randomUUID().toString();
@@ -27,6 +28,24 @@ class InternalChangeRequestControllerTest {
     private MockMvc mvc;
     private final UUID project = UUID.randomUUID();
     private final UUID baseline = UUID.randomUUID();
+
+    @Test
+    @DisplayName("정산용 요청 항목 컨텍스트 API는 토큰과 필드 이름을 검증한다")
+    void requestItemContextReturnsFieldsWithToken() throws Exception {
+        UUID item = UUID.randomUUID(), request = UUID.randomUUID(), review = UUID.randomUUID();
+        when(facade.getRequestItemContext(item)).thenReturn(new RequestItemContext(item, request, project, review, null, null));
+        mvc.perform(get("/internal/v1/change-requests/request-items/{id}/context", item).header("X-Internal-Token", TOKEN))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.requestItemId").value(item.toString()))
+                .andExpect(jsonPath("$.changeRequestId").value(request.toString())).andExpect(jsonPath("$.projectId").value(project.toString()))
+                .andExpect(jsonPath("$.reviewVersionId").value(review.toString()));
+    }
+
+    @Test
+    @DisplayName("정산용 요청 항목 컨텍스트 API는 토큰이 없으면 401이다")
+    void requestItemContextWithoutTokenReturns401() throws Exception {
+        mvc.perform(get("/internal/v1/change-requests/request-items/{id}/context", UUID.randomUUID()))
+                .andExpect(status().isUnauthorized());
+    }
 
     @BeforeEach
     void setUp() {

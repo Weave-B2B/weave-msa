@@ -6,6 +6,8 @@ import com.weave.global.exception.BusinessException;
 import java.util.Collection;
 import java.util.Map;
 import java.util.UUID;
+import java.util.List;
+import java.util.Optional;
 import org.springframework.stereotype.Component;
 import org.springframework.context.annotation.Fallback;
 
@@ -42,6 +44,7 @@ public class NotConnectedBillingExternalGateway implements BillingExternalGatewa
     public void assertCanExecute(UUID actorId, UUID projectId) {
         throw notConnected("실행 권한 확인");
     }
+    @Override public void validateInvoicePermission(UUID actorId, UUID projectId) { throw notConnected("청구서 권한 확인"); }
 
     @Override
     public void assertCanManageInvoice(UUID actorId, UUID projectId) {
@@ -73,6 +76,12 @@ public class NotConnectedBillingExternalGateway implements BillingExternalGatewa
             UUID actorId, String reason, Map<String, Object> before, Map<String, Object> after) {
         throw notConnected("감사 기록");
     }
+    @Override public FinancialContext financialContext(UUID projectId) { throw notConnected("재무 컨텍스트 조회"); }
+    @Override public Optional<FinancialBasis> financialBasis(UUID projectId) { throw notConnected("재무 기준 조회"); }
+    @Override public List<FinalizedAmount> listFinalizedAmounts(UUID projectId) { throw notConnected("최종 합의 금액 조회"); }
+    @Override public List<FinalizedBudgetItem> finalizedBudgetItems(UUID projectId) { throw notConnected("최종 합의 항목 조회"); }
+    @Override public RequestItemContext getRequestItemContext(UUID requestItemId) { throw notConnected("요청 항목 컨텍스트 조회"); }
+    @Override public EstimateSummary getEstimateSummary(UUID reviewVersionId, UUID actorId) { throw notConnected("견적 요약 조회"); }
 
     private static BusinessException notConnected(String operation) {
         return new BusinessException(BillingErrorCode.EXTERNAL_NOT_CONNECTED,
