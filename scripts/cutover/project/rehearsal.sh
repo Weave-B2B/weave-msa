@@ -30,7 +30,7 @@ monolith_dir="${MONOLITH_DIR:-$repo_root/../weave-backend}"
 "$monolith_dir/gradlew" -p "$monolith_dir" bootJar -x test --quiet
 monolith_jar="$(ls "$monolith_dir"/build/libs/*.jar | grep -v plain | head -1)"
 project_jar="$(ls project-service/build/libs/*.jar | grep -v plain | head -1)"
-tables="project job_role file_object document document_version document_chunk baseline baseline_document rate_card_version role_rate rate_card_import_history"
+tables="project job_role file_object document document_version document_chunk baseline baseline_document rate_card_version role_rate rate_card_import_history project_margin_basis document_review document_review_finding"
 
 export DB_URL="jdbc:postgresql://localhost:5432/$db_name" DB_USERNAME=weave DB_PASSWORD=weave GOOGLE_CLIENT_ID=rehearsal
 export SPRING_PROFILES_ACTIVE=local SQS_ENABLED=false
@@ -113,6 +113,7 @@ kill "$monolith_pid"; wait "$monolith_pid" 2>/dev/null || true; monolith_pid=""
 # 문서·파일·기준선·청크·엑셀 이력은 S3·AI가 있어야 API로 만들 수 있으므로, 위 프로젝트에 붙여 public에 직접 넣는다
 file_id=00000000-0000-0000-0000-000000000105
 version_id=00000000-0000-0000-0000-000000000107
+chunk_id=00000000-0000-0000-0000-000000000108
 psql_db -d "$db_name" -v project_id="$project_id" -v rate_card_id="$rate_card_id" <<'SQL'
 CREATE TEMP TABLE ids AS SELECT
     p.project_id, p.company_id, p.created_by AS user_id,
@@ -122,23 +123,50 @@ CREATE TEMP TABLE ids AS SELECT
     '00000000-0000-0000-0000-000000000108'::uuid AS chunk_id,
     '00000000-0000-0000-0000-000000000109'::uuid AS baseline_id,
     '00000000-0000-0000-0000-000000000110'::uuid AS baseline_document_id,
+    '00000000-0000-0000-0000-000000000114'::uuid AS document_review_id,
+    '00000000-0000-0000-0000-000000000115'::uuid AS document_review_finding_id,
     '00000000-0000-0000-0000-000000000113'::uuid AS import_id,
     :'rate_card_id'::uuid AS rate_card_id
 FROM public.project p WHERE p.project_id = :'project_id'::uuid;
 INSERT INTO public.file_object SELECT file_id, company_id, now(), user_id, 'CONTRACT_DOCUMENT', 'application/pdf',
     'cutover/rehearsal.pdf', 'rehearsal.pdf', repeat('a', 64), 12, 'UPLOADED', project_id FROM ids;
-INSERT INTO public.document SELECT document_id, now(), user_id, 'rehearsal', 'REQUIREMENT', project_id, 'CUTOVER-001' FROM ids;
-INSERT INTO public.document_version (document_version_id, created_at, created_by, document_approval_status,
-    document_version_no, extraction_status, document_id, file_object_id)
-    SELECT version_id, now(), user_id, 'APPROVED', 1, 'COMPLETED', document_id, file_id FROM ids;
-INSERT INTO public.document_chunk (document_chunk_id, chunk_origin, chunk_text, document_version_id)
-    SELECT chunk_id, 'MANUAL', 'rehearsal chunk', version_id FROM ids;
+INSERT INTO public.document
+    (document_id, created_at, created_by, document_title, document_type, document_subtype, project_id, document_code)
+    SELECT document_id, now(), user_id, 'rehearsal', 'FUNCTIONAL_SPEC', 'REQUIREMENTS_DEFINITION', project_id, 'CUTOVER-001' FROM ids;
+INSERT INTO public.document_version
+    (document_version_id, created_at, created_by, document_approval_status,
+     document_version_no, extraction_status, document_id, file_object_id, version_note)
+    SELECT version_id, now(), user_id, 'APPROVED', 1, 'READY', document_id, file_id,
+        '전환 리허설 버전 메모' FROM ids;
+INSERT INTO public.document_chunk
+    (document_chunk_id, chunk_origin, chunk_text, page_number, page_end, document_version_id)
+    SELECT chunk_id, 'MANUAL', 'rehearsal chunk', 1, 1, version_id FROM ids;
 INSERT INTO public.baseline (baseline_id, baseline_status, baseline_version_no, created_at, created_by, project_id)
     SELECT baseline_id, 'ACTIVE', 1, now(), user_id, project_id FROM ids;
 INSERT INTO public.baseline_document SELECT baseline_document_id, baseline_id, version_id, 'BASELINE' FROM ids;
 INSERT INTO public.rate_card_import_history SELECT import_id, project_id, company_id, version_id, repeat('b', 64),
     repeat('c', 64), rate_card_id, 'cutover-rehearsal', 'COMPLETED', user_id, now() FROM ids;
+INSERT INTO public.document_review
+    (document_review_id, project_id, target_key, targets, as_of, page_count,
+     review_status, requested_by, requested_at, completed_at, coverage)
+    SELECT document_review_id, project_id, 'cutover-review',
+        jsonb_build_array(jsonb_build_object('documentVersionId', version_id,
+        'documentId', document_id, 'documentVersionNo', 1)), current_date, 1,
+        'COMPLETED', user_id, now(), now(), '{"checked":1,"total":1}'::jsonb FROM ids;
+INSERT INTO public.document_review_finding
+    (document_review_finding_id, document_review_id, finding_no, finding_type,
+     finding_source, title, item_keys, handling_status)
+    SELECT document_review_finding_id, document_review_id, 1, 'UNCHECKED',
+        'system', '전환 리허설 후보', jsonb_build_array('cutover'), 'UNREVIEWED' FROM ids;
+INSERT INTO public.project_margin_basis
+    (revision, project_id, currency, as_of, contract_revenue, expected_direct_cost,
+     included_agreement_ids, created_by, created_at)
+    SELECT 1, project_id, 'KRW', current_date, 100, 60, '[]'::jsonb, user_id, now() FROM ids
+    UNION ALL
+    SELECT 2, project_id, 'KRW', current_date, 120, 70, '[]'::jsonb, user_id, now() FROM ids;
 SQL
+
+echo "  마진 기준값 2건을 public에 준비(IDENTITY 전환 검증)"
 
 echo "[2/5] project-service를 한 번 띄워 Flyway로 project 스키마·빈 테이블 생성"
 APP_JWT_SECRET_BASE64="$hs_secret" INTERNAL_SERVICE_TOKEN="$internal_token" SERVER_PORT=$port_project \
@@ -157,6 +185,21 @@ done
 verify="$(psql_db -d "$db_name" -At < scripts/cutover/project/02-verify.sql)"
 echo "  02-verify.sql 결과: ${verify:-(0행, 차이 없음)}"
 [[ -z "$verify" ]] || exit 1
+document_fields="$(psql_db -d "$db_name" -At -c "select d.document_subtype || ' / ' || v.version_note from project.document d join project.document_version v using (document_id) where d.document_id = '00000000-0000-0000-0000-000000000106'")"
+echo "  문서 세부 유형·버전 메모 → $document_fields"
+[[ "$document_fields" == "REQUIREMENTS_DEFINITION / 전환 리허설 버전 메모" ]] || exit 1
+margin_revision="$(psql_db -d "$db_name" -At -v project_id="$project_id" <<'SQL'
+BEGIN;
+INSERT INTO project.project_margin_basis
+    (project_id, currency, as_of, contract_revenue, expected_direct_cost, included_agreement_ids, created_by, created_at)
+SELECT p.project_id, 'KRW', current_date, 140, 80, '[]'::jsonb, p.created_by, now()
+FROM project.project p WHERE p.project_id = :'project_id'::uuid
+RETURNING revision;
+ROLLBACK;
+SQL
+)"
+[[ "$margin_revision" -gt 2 ]] || { echo "  전환 후 마진 revision이 시퀀스 충돌 없이 증가하지 않았습니다" >&2; exit 1; }
+echo "  전환 후 마진 기본 revision → $margin_revision (롤백됨, 2보다 큼)"
 if psql_db -d "$db_name" < scripts/cutover/project/01-migrate.sql >/dev/null 2>"$work_dir/repeat.err"; then
     echo "  두 번째 실행이 중단되지 않았습니다" >&2; exit 1
 fi
@@ -175,6 +218,17 @@ echo "  직무 목록 → $(internal "$base/$project_id/job-roles"), $(python3 -
 body="{\"ids\":[\"$file_id\"]}"
 code="$(internal -X POST "$base/files/query" -H 'Content-Type: application/json' -d "$body")"
 echo "  파일 요약 → $code, 파일 이름 $(out "['$file_id']['fileName']")"
+body="{\"ids\":[\"$chunk_id\"]}"
+code="$(internal -X POST "$base/document-chunks/query" -H 'Content-Type: application/json' -d "$body")"
+echo "  이전된 문서 청크 → $code, 본문 $(out "['$chunk_id']['chunkText']")"
+[[ "$(out "['$chunk_id']['chunkText']")" == "rehearsal chunk" ]] || exit 1
+code="$(internal "$base/document-chunks/find?documentVersionId=$version_id&pageNumber=1")"
+if [[ "$code" != 200 ]]; then
+    echo "  이전된 문서 버전의 청크 → 기대 200, 실제 $code" >&2
+    exit 1
+fi
+echo "  이전된 문서 버전의 청크 → $code, ID $(out "['documentChunkId']")"
+[[ "$(out "['documentChunkId']")" == "$chunk_id" ]] || exit 1
 echo "  현재 기준선 있음 → $(internal "$base/$project_id/baseline/active"), active=$(out "['active']")"
 echo "  AI용 기존 단가표 API → $(internal "$base/$project_id/rate-card")"
 echo "  토큰 없이 내부 API → $(status "$base/$project_id/require") (401이어야 함)"
