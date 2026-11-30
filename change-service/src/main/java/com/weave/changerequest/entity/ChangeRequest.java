@@ -138,6 +138,11 @@ public class ChangeRequest {
         needsReanalysis = true;
     }
 
+    /** 현재 입력과 일치하는 분석의 완료를 확인한 경우에만 호출한다. */
+    public void clearNeedsReanalysis() {
+        needsReanalysis = false;
+    }
+
     /** 진행 상태 변경 (자동 수집 CR의 종결·재개 등). 값 검증은 호출하는 쪽에서 한다 */
     public void changeProgressStatus(String progressStatus) {
         if (progressStatus == null || progressStatus.isBlank() || progressStatus.length() > 30) {

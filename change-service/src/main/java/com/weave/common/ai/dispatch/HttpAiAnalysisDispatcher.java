@@ -21,7 +21,7 @@ public class HttpAiAnalysisDispatcher implements AiAnalysisDispatcher {
 
     static final String PATH = "/internal/v1/analyses";
     static final String TOKEN_HEADER = "X-Internal-Token";
-    static final Set<String> SUPPORTED = Set.of("DECOMPOSITION", "SCOPE", "IMPACT");
+    static final Set<String> SUPPORTED = Set.of("DECOMPOSITION", "SCOPE", "IMPACT", "DOC_REVIEW");
 
     private final AiServerProperties properties;
     private final String serviceToken;

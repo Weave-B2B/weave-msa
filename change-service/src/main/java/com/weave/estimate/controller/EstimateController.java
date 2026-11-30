@@ -36,6 +36,20 @@ public class EstimateController {
         );
     }
 
+    @PostMapping("/reviews/{reviewVersionId}/lines")
+    public ResponseEntity<EstimateLineResponse> addLine(CurrentMember member, @PathVariable UUID reviewVersionId,
+            @Valid @RequestBody com.weave.estimate.dto.EstimateDtos.LineAddRequest request) {
+        return ResponseEntity.ok(estimateService.addLine(reviewVersionId, request, member.companyMemberId()));
+    }
+    @GetMapping("/reviews/{reviewVersionId}/reviewers")
+    public java.util.List<com.weave.estimate.integration.EstimateAuthorizationGateway.MemberSummary> reviewers(CurrentMember member, @PathVariable UUID reviewVersionId) {
+        return estimateService.reviewers(reviewVersionId, member.companyMemberId());
+    }
+    @PostMapping("/proposals/{proposalVersionId}/review-requests")
+    public ResponseEntity<InternalApprovalResponse> requestReview(CurrentMember member, @PathVariable UUID proposalVersionId,
+            @Valid @RequestBody com.weave.estimate.dto.EstimateDtos.ReviewRequest request) {
+        return ResponseEntity.ok(estimateService.requestReview(proposalVersionId, request, member.companyMemberId()));
+    }
     @PatchMapping("/reviews/{reviewVersionId}/pricing")
     public ResponseEntity<EstimateSummaryResponse> updatePricing(CurrentMember member, @PathVariable UUID reviewVersionId,
             @Valid @RequestBody com.weave.estimate.dto.CalculationDtos.PricingEdit request) {

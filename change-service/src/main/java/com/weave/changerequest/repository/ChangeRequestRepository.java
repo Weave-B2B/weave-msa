@@ -32,6 +32,9 @@ public interface ChangeRequestRepository
             @Param("changeRequestId") UUID changeRequestId
     );
 
+    @Query("select cr.crNumber from ChangeRequest cr where cr.projectId = :projectId")
+    List<String> findCrNumbersByProjectId(@Param("projectId") UUID projectId);
+
     @Override
     @EntityGraph(attributePaths = "reviewVersion")
     Page<ChangeRequest> findAll(Specification<ChangeRequest> specification, Pageable pageable);

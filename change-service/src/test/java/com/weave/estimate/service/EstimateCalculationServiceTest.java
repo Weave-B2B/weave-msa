@@ -129,7 +129,7 @@ class EstimateCalculationServiceTest {
         when(projectFacade.findRateCardById(projectId, rateCardId)).thenReturn(Optional.of(card()));
         assertThatThrownBy(() -> service("CONFIRMED", false).calculate(new CalculationRequest(
                 rateCardId.toString(), projectId.toString(),
-                List.of(new LineInput("L1", "FE", new BigDecimal("0.25"), null, null)), null, null)))
+                List.of(new LineInput("L1", "FE", new BigDecimal("0.3"), null, null)), null, null)))
                 .isInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> service("CONFIRMED", false).calculate(new CalculationRequest(
                 "not-a-uuid", projectId.toString(), List.of(), null, null)))

@@ -25,24 +25,36 @@ public final class AgreementDtos {
 
     public record AiDraftResponse(UUID aiAnalysisId, String status) {}
 
+    public record RegistrationDetails(@Size(max=300) String title, @Size(max=500) String recipient,
+            java.time.LocalDate validUntil, @Size(max=1000) String deliveryImpact) {}
+
     public record ProposalCreateRequest(@NotNull UUID reviewVersionId,
             @NotBlank String proposalText,
             @NotNull @DecimalMin("0.00") BigDecimal proposedAmount,
             @NotBlank @Pattern(regexp = "[A-Z]{3}") String currency,
-            @Pattern(regexp="[a-f0-9]{64}") String calculationSnapshotHash) {
+            @Pattern(regexp="[a-f0-9]{64}") String calculationSnapshotHash, @Valid RegistrationDetails registrationDetails) {
+        public ProposalCreateRequest(UUID review,String text,BigDecimal amount,String currency,String hash) { this(review,text,amount,currency,hash,null); }
         public ProposalCreateRequest(UUID reviewVersionId,String proposalText,BigDecimal proposedAmount,String currency) {
-            this(reviewVersionId,proposalText,proposedAmount,currency,null);
+            this(reviewVersionId,proposalText,proposedAmount,currency,null,null);
         }
     }
 
     public record ProposalUpdateRequest(@NotBlank String proposalText,
             @NotNull @DecimalMin("0.00") BigDecimal proposedAmount,
-            @NotBlank @Pattern(regexp = "[A-Z]{3}") String currency) {}
+            @NotBlank @Pattern(regexp = "[A-Z]{3}") String currency, @Valid RegistrationDetails registrationDetails,
+            @Pattern(regexp="[a-f0-9]{64}") String calculationSnapshotHash,
+            @Pattern(regexp="[a-f0-9]{64}") String expectedContentHash) {
+        public ProposalUpdateRequest(String text,BigDecimal amount,String currency) { this(text,amount,currency,null,null,null); }
+    }
 
     public record ProposalResponse(UUID proposalVersionId, UUID reviewVersionId, int versionNo,
             String proposalText, BigDecimal proposedAmount, String currency, String contentHash,
             ProposalStatus status, OffsetDateTime frozenAt, OffsetDateTime createdAt, UUID createdBy,
-            String calculationSnapshotHash) {
+            String calculationSnapshotHash, RegistrationDetails registrationDetails) {
+        public ProposalResponse(UUID id,UUID review,int version,String text,BigDecimal amount,String currency,String hash,
+                ProposalStatus status,OffsetDateTime frozenAt,OffsetDateTime createdAt,UUID createdBy,String calc) {
+            this(id,review,version,text,amount,currency,hash,status,frozenAt,createdAt,createdBy,calc,null);
+        }
         public ProposalResponse(UUID id,UUID review,int version,String text,BigDecimal amount,String currency,String hash,
                 ProposalStatus status,OffsetDateTime frozenAt,OffsetDateTime createdAt,UUID createdBy) {
             this(id,review,version,text,amount,currency,hash,status,frozenAt,createdAt,createdBy,null);

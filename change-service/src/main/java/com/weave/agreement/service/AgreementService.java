@@ -120,7 +120,8 @@ public class AgreementService {
         int version = latest.map(p -> p.getProposalVersionNo() + 1).orElse(1);
         ProposalVersion saved = proposalRepository.save(ProposalVersion.create(request.reviewVersionId(), version,
                 request.proposalText(), money(request.proposedAmount()), request.currency(),
-                hash(request.proposalText(), request.proposedAmount(), request.currency(), request.calculationSnapshotHash()), actorId, now(), request.calculationSnapshotHash())) ;
+                hash(request.proposalText(), request.proposedAmount(), request.currency(), request.calculationSnapshotHash(), request.registrationDetails()), actorId, now(), request.calculationSnapshotHash()));
+        saved.registerDetails(request.registrationDetails());
         recordAudit(review.projectId(), "PROPOSAL_VERSION", saved.getProposalVersionId(), "CREATED",
                 actorId, Map.of(), proposalAuditValues(saved), null, saved.getCreatedAt());
         return toProposal(saved);
@@ -158,10 +159,21 @@ public class AgreementService {
         UUID projectId = assertProposalAccess(proposal, actorId);
         if (proposal.getFrozenAt() != null)
             throw new BusinessException(AgreementErrorCode.PROPOSAL_ALREADY_DELIVERED);
+        if (request.expectedContentHash()!=null && !request.expectedContentHash().equals(proposal.getProposalContentHash()))
+            throw new BusinessException(AgreementErrorCode.PROPOSAL_DRAFT_EXISTS, "다른 사용자가 초안을 수정했습니다. 최신 내용을 확인해 주세요.");
+        if (request.calculationSnapshotHash()!=null && !request.calculationSnapshotHash().equals(proposal.getCalculationSnapshotHash())) {
+            var summary = estimateFacade.getEstimateSummary(proposal.getReviewVersionId(), actorId);
+            if (summary.pricing()==null || !request.calculationSnapshotHash().equals(summary.pricing().path("input_hash").asText())
+                    || summary.supplyAmount().compareTo(request.proposedAmount())!=0)
+                throw new BusinessException(AgreementErrorCode.AMOUNT_MISMATCH);
+            proposal.rebindCalculation(request.calculationSnapshotHash());
+        }
         Map<String, Object> before = proposalAuditValues(proposal);
         estimateFacade.invalidateProposalApproval(proposalId);
+        var details = request.registrationDetails()!=null ? request.registrationDetails() : proposal.getRegistrationDetails();
+        proposal.registerDetails(details);
         proposal.updateDraft(request.proposalText(), money(request.proposedAmount()), request.currency(),
-                hash(request.proposalText(), request.proposedAmount(), request.currency(), proposal.getCalculationSnapshotHash()));
+                hash(request.proposalText(), request.proposedAmount(), request.currency(), proposal.getCalculationSnapshotHash(), details));
         recordAudit(projectId, "PROPOSAL_VERSION", proposalId, "UPDATED", actorId,
                 before, proposalAuditValues(proposal), null, now());
         return toProposal(proposal);
@@ -389,7 +401,7 @@ public class AgreementService {
         return new ProposalResponse(p.getProposalVersionId(), p.getReviewVersionId(), p.getProposalVersionNo(),
                 p.getProposalText(), p.getProposedAmount(), p.getProposalCurrency(), p.getProposalContentHash(),
                 p.getFrozenAt() == null ? ProposalStatus.DRAFT : ProposalStatus.DELIVERED,
-                p.getFrozenAt(), p.getCreatedAt(), p.getCreatedBy(), p.getCalculationSnapshotHash());
+                p.getFrozenAt(), p.getCreatedAt(), p.getCreatedBy(), p.getCalculationSnapshotHash(), p.getRegistrationDetails());
     }
 
     private DeliveryResponse toDelivery(DeliveryRecord d, UUID proposalId) {
@@ -411,6 +423,11 @@ public class AgreementService {
 
     private OffsetDateTime now() { return OffsetDateTime.now(clock); }
 
+    private String hash(String text, BigDecimal amount, String currency, String snapshotHash, RegistrationDetails details) {
+        if (details == null) return hash(text, amount, currency, snapshotHash);
+        try { return hash(text + "\nregistration:" + objectMapper.writeValueAsString(details), amount, currency, snapshotHash); }
+        catch (com.fasterxml.jackson.core.JsonProcessingException ex) { throw new IllegalArgumentException("invalid registration details", ex); }
+    }
     private String hash(String text, BigDecimal amount, String currency) { return hash(text,amount,currency,null); }
     private String hash(String text, BigDecimal amount, String currency, String snapshotHash) {
         try {

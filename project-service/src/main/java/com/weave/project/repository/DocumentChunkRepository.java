@@ -42,4 +42,7 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, UU
     /** Agent2 내부 조회: 기준선 문서 버전들의 AI 색인 청크 */
     List<DocumentChunk> findByDocumentVersionInAndChunkOriginOrderByPageNumberAscStartOffsetAscDocumentChunkIdAsc(
             Collection<DocumentVersion> versions, String chunkOrigin);
+
+    List<DocumentChunk> findByDocumentVersionInOrderByPageNumberAscStartOffsetAscDocumentChunkIdAsc(
+            Collection<DocumentVersion> versions);
 }

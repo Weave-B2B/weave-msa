@@ -1,4 +1,5 @@
 package com.weave.global.internalapi;
+import java.net.InetAddress;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -17,6 +18,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import org.slf4j.LoggerFactory;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -122,7 +126,16 @@ class InternalApiClientTest {
     @Test
     @DisplayName("형식이 아닌 4xx 본문은 외부 미연결이다")
     void mapsInvalidErrorBodies() throws Exception {
-        for (String body : List.of("<html>bad</html>", "", "{\"message\":\"m\"}")) { start(exchange -> respond(exchange, 400, body)); assertNotConnected(() -> client().get("/error", Item.class)); server.stop(0); server = null; }
+        for (String body : List.of("<html>bad</html>", "", "{\"message\":\"m\"}")) { start(exchange -> respond(exchange, 400, body)); BusinessException exception = assertThrows(BusinessException.class, () -> client().get("/error", Item.class)); assertNotNull(exception.getCause()); server.stop(0); server = null; }
+    }
+
+    @Test
+    @DisplayName("잘못된 성공 응답 본문은 원인 예외를 보존한다")
+    void preservesResponseDecodeCause() throws Exception {
+        start(exchange -> respond(exchange, 200, "{bad-json"));
+        BusinessException exception = assertThrows(BusinessException.class, () -> client().get("/bad", Item.class));
+        assertEquals(GlobalErrorCode.SERVICE_UNAVAILABLE, exception.getErrorCode());
+        assertNotNull(exception.getCause());
     }
 
     @Test
@@ -130,8 +143,52 @@ class InternalApiClientTest {
     void mapsNetworkFailures() throws Exception {
         start(exchange -> { try { Thread.sleep(500); } catch (InterruptedException exception) { Thread.currentThread().interrupt(); } });
         BusinessException timeout = assertThrows(BusinessException.class, () -> new InternalApiClient(baseUrl(), token, Duration.ofMillis(200), GlobalErrorCode.SERVICE_UNAVAILABLE).get("/slow", Item.class));
+        assertNotNull(timeout.getCause());
         assertFalse(timeout.getMessage().contains(token));
-        assertNotConnected(() -> new InternalApiClient("http://localhost:1", token, Duration.ofMillis(200), GlobalErrorCode.SERVICE_UNAVAILABLE).get("/items", Item.class));
+        BusinessException refused = assertThrows(BusinessException.class, () -> new InternalApiClient("http://127.0.0.1:1", token, Duration.ofMillis(200), GlobalErrorCode.SERVICE_UNAVAILABLE).get("/items", Item.class));
+        assertNotNull(refused.getCause());
+    }
+
+    @Test
+    @DisplayName("실패 로그에 내부 토큰을 남기지 않는다")
+    void doesNotLogInternalToken() {
+        var logger = (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(InternalApiClient.class);
+        var appender = new ListAppender<ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            BusinessException exception = assertThrows(BusinessException.class,
+                    () -> new InternalApiClient("http://127.0.0.1:1", token, Duration.ofMillis(200), GlobalErrorCode.SERVICE_UNAVAILABLE)
+                            .get("/token-check?memberId={memberId}", Item.class, "00000000-0000-0000-0000-000000000099"));
+            assertNotNull(exception.getCause());
+            assertTrue(appender.list.stream().allMatch(event -> !event.getFormattedMessage().contains(token)));
+            String logs = appender.list.stream().map(ILoggingEvent::getFormattedMessage).reduce("", String::concat);
+            assertFalse(logs.contains("00000000-0000-0000-0000-000000000099"));
+            assertTrue(logs.contains("ConnectException"));
+        } finally {
+            logger.detachAppender(appender);
+        }
+    }
+
+    @Test
+    @DisplayName("시간 초과 로그에는 가장 안쪽 원인만 남긴다")
+    void logsSpecificTimeoutCause() throws Exception {
+        var logger = (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(InternalApiClient.class);
+        var appender = new ListAppender<ILoggingEvent>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            start(exchange -> {
+                try { Thread.sleep(500); } catch (InterruptedException exception) { Thread.currentThread().interrupt(); }
+            });
+            assertThrows(BusinessException.class, () -> new InternalApiClient(baseUrl(), token, Duration.ofMillis(100), GlobalErrorCode.SERVICE_UNAVAILABLE)
+                    .get("/slow?memberId={memberId}", Item.class, "00000000-0000-0000-0000-000000000098"));
+            String logs = appender.list.stream().map(ILoggingEvent::getFormattedMessage).reduce("", String::concat);
+            assertFalse(logs.contains("00000000-0000-0000-0000-000000000098"));
+            assertTrue(logs.contains("SocketTimeoutException"));
+        } finally {
+            logger.detachAppender(appender);
+        }
     }
 
     @Test
@@ -143,8 +200,8 @@ class InternalApiClientTest {
 
     private void assertNotConnected(Runnable executable) { BusinessException exception = assertThrows(BusinessException.class, executable::run); assertEquals(GlobalErrorCode.SERVICE_UNAVAILABLE, exception.getErrorCode()); assertFalse(exception.getMessage().contains(token)); }
     private InternalApiClient client() { return new InternalApiClient(baseUrl(), token, Duration.ofSeconds(1), GlobalErrorCode.SERVICE_UNAVAILABLE); }
-    private String baseUrl() { return "http://localhost:" + server.getAddress().getPort(); }
-    private void start(com.sun.net.httpserver.HttpHandler handler) throws IOException { server = HttpServer.create(new InetSocketAddress(0), 0); server.createContext("/", handler); server.start(); }
+    private String baseUrl() { return "http://127.0.0.1:" + server.getAddress().getPort(); }
+    private void start(com.sun.net.httpserver.HttpHandler handler) throws IOException { server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0); server.createContext("/", handler); server.start(); }
     private static void respond(HttpExchange exchange, int status, String body) throws IOException { byte[] bytes = body.getBytes(StandardCharsets.UTF_8); exchange.getResponseHeaders().set("Content-Type", "application/json"); exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length); if (bytes.length > 0) exchange.getResponseBody().write(bytes); exchange.close(); }
     private record Item(String value) {}
     private record Request(String name) {}

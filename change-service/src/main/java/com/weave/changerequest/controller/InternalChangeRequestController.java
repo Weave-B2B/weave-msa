@@ -2,6 +2,7 @@ package com.weave.changerequest.controller;
 
 import com.weave.changerequest.dto.ChangeRequestCountsResponse;
 import com.weave.changerequest.dto.CountResponse;
+import com.weave.changerequest.dto.CurrentReviewItems;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
@@ -11,12 +12,14 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import com.weave.changerequest.service.ReanalysisMarker;
+import com.weave.run.facade.OrchestrationFacade;
 import java.time.OffsetDateTime;
 
 @RestController
@@ -24,9 +27,12 @@ import java.time.OffsetDateTime;
 public class InternalChangeRequestController {
     private final ChangeRequestFacade changeRequestFacade;
     private final ReanalysisMarker reanalysisMarker;
-    public InternalChangeRequestController(ChangeRequestFacade changeRequestFacade, ReanalysisMarker reanalysisMarker) {
+    private final OrchestrationFacade orchestrationFacade;
+    public InternalChangeRequestController(ChangeRequestFacade changeRequestFacade, ReanalysisMarker reanalysisMarker,
+                                           OrchestrationFacade orchestrationFacade) {
         this.changeRequestFacade = changeRequestFacade;
         this.reanalysisMarker = reanalysisMarker;
+        this.orchestrationFacade = orchestrationFacade;
     }
 
     @PostMapping("/baseline-changed")
@@ -45,6 +51,24 @@ public class InternalChangeRequestController {
     public ResponseEntity<CountResponse> reanalysisCount(@RequestParam @NotNull UUID baselineId) {
         return ResponseEntity.ok(new CountResponse(changeRequestFacade.countReanalysisTargets(baselineId)));
     }
+
+    @GetMapping("/{requestId}/current-review-items")
+    public CurrentReviewItems currentReviewItems(@PathVariable UUID requestId) {
+        return changeRequestFacade.getCurrentReviewItems(requestId);
+    }
+
+    @GetMapping("/{requestId}/review-versions/{reviewVersionId}")
+    public com.weave.changerequest.dto.ReviewDetailResponse reviewDetail(
+            @PathVariable UUID requestId, @PathVariable UUID reviewVersionId, @RequestParam UUID projectId) {
+        return changeRequestFacade.getReviewDetail(projectId, requestId, reviewVersionId);
+    }
+
+    @GetMapping("/{requestId}/impact-invalidated")
+    public Exists impactInvalidated(@PathVariable UUID requestId) {
+        return new Exists(orchestrationFacade.hasInvalidatedImpact(requestId));
+    }
+
+    public record Exists(boolean exists) {}
 
     public record ProjectIdsRequest(@NotNull List<@NotNull UUID> projectIds) {
     }

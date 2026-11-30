@@ -71,6 +71,7 @@ public class DocumentReviewService {
     private final DocumentChunkRepository documentChunkRepository;
     private final ProjectAccessChecker accessChecker;
     private final ProjectDocumentReviewGateway documentReviewGateway;
+    private final DocumentJudgmentRefReader documentJudgmentRefReader;
     private final ObjectMapper objectMapper;
     private final Clock clock;
 
@@ -166,7 +167,7 @@ public class DocumentReviewService {
         if (documentVersionRepository.findAllInProject(List.of(documentVersionId), project).isEmpty()) {
             throw new BusinessException(ProjectErrorCode.DOCUMENT_REVIEW_TARGET_INVALID);
         }
-        return new JudgmentRefsResponse(documentReviewGateway.getAiJudgmentRefs(projectId, List.of(documentVersionId)));
+        return new JudgmentRefsResponse(documentJudgmentRefReader.read(projectId, List.of(documentVersionId)));
     }
 
     /** AI 워커 내부 조회 (서비스 토큰) */
@@ -184,7 +185,7 @@ public class DocumentReviewService {
                         || Objects.equals(c.getExtractionVersion(), c.getDocumentVersion().getExtractionVersion()))
                 .map(InternalBaselineChunksResponse.Chunk::from).toList();
         return new InternalReviewSource(review.getDocumentReviewId(), review.getProjectId(), review.getAsOf(), targets, chunks,
-                documentReviewGateway.getAiJudgmentRefs(review.getProjectId(), ids));
+                documentJudgmentRefReader.read(review.getProjectId(), ids));
     }
 
     // ---- 내부 ----

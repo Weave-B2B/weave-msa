@@ -967,7 +967,8 @@ public class RunCoordinationService {
             throw invalid("현재 검토 버전의 최신 산정만 수정할 수 있습니다.");
         }
         String previousId = run.agent(AgentType.AGENT3).getCurrentResultId();
-        if (previousId == null) throw invalid("수정할 Agent 3 산정 결과가 없습니다.");
+        if (previousId == null) return; // A failed first analysis may still save a PM manual draft/calculation.
+        // No artificial Agent result is manufactured; Supervisor must retry its failed stage before final review.
         RunCoordination coord = coordinations.findByRunId(run.getRunId()).orElseThrow();
         if (!parseLeases(coord.getExecutionLeases()).isEmpty()) throw invalid("Agent 실행이 끝난 후 수정해주세요.");
         RunResult previous = results.findByRunIdAndResultId(run.getRunId(), previousId).orElseThrow();
@@ -996,13 +997,14 @@ public class RunCoordinationService {
             ObjectNode byRole = objectMapper.createObjectNode();
             for (var line : lines) {
                 ObjectNode row = rows.addObject();
-                row.put("task", line.task()); row.put("role", line.jobRoleCode()); row.put("md", line.estimatedMd());
+                row.put("task", line.task()); row.put("role", line.jobRoleCode()); row.put("md", line.estimatedMd()); row.put("billable", !Boolean.FALSE.equals(line.billable()));
                 row.put("assumption", line.assumptions() == null ? "" : line.assumptions());
+                if (line.effortRule() != null) row.set("effort_rule", objectMapper.valueToTree(line.effortRule()));
                 if (line.sharedWorkKey() != null) row.put("shared_work_key", line.sharedWorkKey());
                 var linked = row.putArray("item_ids"); line.itemIds().forEach(id -> linked.add(id.toString()));
                 md = md.add(line.estimatedMd());
                 cost = cost.add(line.estimatedMd().multiply(line.internalRateSnapshot()));
-                price = price.add(line.estimatedMd().multiply(line.sellingRateSnapshot()));
+                price = price.add((Boolean.FALSE.equals(line.billable()) ? BigDecimal.ZERO : line.estimatedMd()).multiply(line.sellingRateSnapshot()));
                 byRole.put(line.jobRoleCode(), byRole.path(line.jobRoleCode()).decimalValue().add(line.estimatedMd()));
             }
             cost = cost.setScale(0, java.math.RoundingMode.HALF_UP);

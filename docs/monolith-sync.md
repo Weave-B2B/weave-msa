@@ -9,8 +9,8 @@
 | --- | --- | --- | --- | --- |
 | `billing-service` | `src/{main,test}/java/com/weave/billing` | `988e57d` | 2026-11-26 | #92 미청구 합산 반영. 외부 호출은 모두 `HttpBillingExternalGateway`로 연결(합의 → change, 소속·직무·증빙 → project, 권한·감사 → identity) |
 | `shared-lib` | `src/{main,test}/java/com/weave/global` (`global/storage`, `JwtCurrentMemberProvider`, `LocalCurrentMemberProvider` 제외) | `2ad232d` | 2026-11-30 | #59 `JsonFingerprint` 및 테스트 추가. |
-| `change-service/mail` | `src/{main,test}/java/com/weave/mail` | `988e57d` | 2026-11-30 | #122 웹훅 경로의 앱 JWT 제외 설정·보안 회귀 테스트 반영. 나머지 mail 변경은 #22 범위. |
-| `change-service` | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common/ai` | `988e57d` | 2026-11-26 | #115 Agent 1 제목·요약 반영. #18에서 독립 실행 앱(`change` 스키마)으로 전환, 프로젝트·인증은 HTTP 연결 |
+| `change-service/mail` | `src/{main,test}/java/com/weave/mail` | `2ad232d` | 2026-11-30 | 변경 없음, #122는 #20에서 반영 |
+| `change-service` | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common/ai` | `2ad232d` | 2026-11-30 | 2단계: #59·#120 advisory lock·#124·#127 change 영역, #21 요청 API 8개 구현 |
 | `identity-service` | `src/{main,test}/java/com/weave/common` (`common/ai` 제외), `global/auth`의 현재 사용자 구현 | `2ad232d` | 2026-11-30 | #59 승인 가능 프로젝트 멤버 내부 API와 모놀리스 동일 조건·응답 테스트 반영. |
 | `project-service` | `project`, `global/storage` | `2ad232d` | 2026-11-30 | 1·2단계 반영: #59 마진, #124 라벨, #125 기준선, #126 문서 세부 정보, #127 문서 검토 반영(change 연결은 #22). #120·#59 행 잠금은 다른 서비스 트랜잭션에서 제공하지 않으며 대안은 #22·#23에서 결정. |
 
@@ -37,7 +37,7 @@ mail은 이후 #16에서 `988e57d`까지 반영(`change-service/mail` 행)했다
 먼저 `git fetch monolith`를 실행한다. 도구는 코드를 적용하거나 반영 기준을 갱신하지 않는다.
 변경 처리의 #3 진행 및 미반영 항목은 [작업 기록](issue-3-change-service.md)에 있다.
 
-변경 처리 운영 코드·테스트·fixture는 모두 `change-service`에 있다(#18에서 루트 조립 앱과 루트 테스트를 없앴다).
+변경 처리 운영 코드·테스트·fixture는 모두 `change-service`에 있다. 상태: 2단계 — #59·#120(advisory lock)·#124·#127 change 영역 및 #21 요청 API 8개 구현, 기준 커밋: `2ad232d`.
 모놀리스 쪽 경로(`src/{main,test}/java/com/weave/<패키지>`)의 변경을 `--directory=<모듈>`로 붙이면 된다.
 단, 모놀리스에서 다른 파트 Facade를 직접 부르는 줄은 MSA의 창구 인터페이스 호출로 바꿔야 하고,
 DB 통합 테스트는 서비스 앱 컨텍스트와 창구 인터페이스 mock으로 바꿔야 한다(#18 반영 예 참고).

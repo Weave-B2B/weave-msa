@@ -23,6 +23,7 @@ public class ScopeFacade {
 
     private final ScopeSummaryService scopeSummaryService;
     private final JudgmentService judgmentService;
+    private final com.weave.scope.service.DocumentJudgmentRefService documentJudgmentRefService;
 
     /**
      * 여러 CR의 범위 요약 (B CR-02 목록 화면의 "범위 판단" 표시용).
@@ -42,5 +43,14 @@ public class ScopeFacade {
      */
     public List<ConfirmedJudgmentView> getConfirmedJudgments(UUID reviewVersionId) {
         return judgmentService.getConfirmedJudgments(reviewVersionId);
+    }
+
+    /**
+     * 문서 버전들의 청크를 AI 근거로 쓴 기존 변경 요청 판정 (#127 문서 검토·관련 AI 판단 화면).
+     * 제외된 근거·은퇴한 항목은 빼고, 같은 항목이 여러 청크를 근거로 쓰면 청크마다 한 줄이다.
+     */
+    public java.util.List<com.weave.scope.dto.DocumentJudgmentRef> getAiJudgmentRefs(UUID projectId,
+                                                                                       java.util.Collection<UUID> documentChunkIds) {
+        return documentJudgmentRefService.find(projectId, documentChunkIds);
     }
 }

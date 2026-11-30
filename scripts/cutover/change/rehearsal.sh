@@ -81,8 +81,8 @@ echo '[3/6] 변경 요청·검토 버전·항목은 모놀리스 API로, 기준�
 psql_db -d "$db_name" -v project_id="$project_id" -v company_id="$company_id" -v member_id="$member_id" <<'SQL'
 INSERT INTO public.file_object(file_object_id,company_id,created_at,created_by,file_purpose,mime_type,object_key,original_filename,sha256,size_bytes,upload_status,project_id)
 VALUES ('00000000-0000-0000-0000-000000000810',:'company_id'::uuid,now(),:'member_id'::uuid,'CONTRACT_DOCUMENT','application/pdf','rehearsal/baseline.pdf','baseline.pdf',repeat('0',64),1,'UPLOADED',:'project_id'::uuid);
-INSERT INTO public.document(document_id,created_at,created_by,document_title,document_type,project_id,document_code)
-VALUES ('00000000-0000-0000-0000-000000000811',now(),:'member_id'::uuid,'rehearsal baseline','CONTRACT',:'project_id'::uuid,'CTR-001');
+INSERT INTO public.document(document_id,created_at,created_by,document_title,document_type,document_subtype,project_id,document_code)
+VALUES ('00000000-0000-0000-0000-000000000811',now(),:'member_id'::uuid,'rehearsal baseline','CONTRACT','CONTRACT',:'project_id'::uuid,'CTR-001');
 INSERT INTO public.document_version(document_version_id,created_at,created_by,document_approval_status,document_effective_date,document_version_no,extraction_status,document_id,file_object_id)
 VALUES ('00000000-0000-0000-0000-000000000812',now(),:'member_id'::uuid,'APPROVED','2026-11-26',1,'READY','00000000-0000-0000-0000-000000000811','00000000-0000-0000-0000-000000000810');
 INSERT INTO public.baseline(baseline_id,baseline_effective_date,baseline_status,baseline_version_no,change_reason,created_at,created_by,project_id)
@@ -100,7 +100,7 @@ rv_id="$(field "['reviewVersionId']")"
 body='{"expectedItemRevision":0,"reason":"cutover rehearsal","items":[{"itemType":"FUNCTIONAL","content":"rehearsal item","predecessorItemIds":[]}]}'
 expect 200 '검토 항목 저장(API)' -X PUT "$api/projects/$project_id/change-requests/$cr_id/review-versions/$rv_id/items" "${auth[@]}" -d "$body"
 item_id="$(field "['items'][0]['requestItemId']")"
-psql_db -d "$db_name" -v project_id="$project_id" -v member_id="$member_id" -v item_id="$item_id" <<'SQL'
+psql_db -d "$db_name" -v project_id="$project_id" -v member_id="$member_id" -v item_id="$item_id" -v rv_id="$rv_id" <<'SQL'
 INSERT INTO public.delivery_record(delivery_record_id,created_by,delivery_channel,delivery_recipient,internal_approval_id,sent_at)
 VALUES ('00000000-0000-0000-0000-000000000819',:'member_id'::uuid,'EMAIL','rehearsal','00000000-0000-0000-0000-000000000817',now());
 INSERT INTO public.customer_response(customer_response_id,created_at,created_by,responder_name,response_confirmed_at,response_status,delivery_record_id)
@@ -109,6 +109,17 @@ INSERT INTO public.change_agreement(change_agreement_id,acceptance_required,agre
 VALUES ('00000000-0000-0000-0000-000000000814',false,123456,'PAID','KRW',false,:'member_id'::uuid,now(),:'project_id'::uuid,'00000000-0000-0000-0000-000000000815');
 INSERT INTO public.agreement_item(agreement_item_id,agreed_amount,agreed_scope,charge_type,request_item_id,change_agreement_id,stable_item_key)
 VALUES ('00000000-0000-0000-0000-000000000816',123456,'rehearsal','PAID',:'item_id'::uuid,'00000000-0000-0000-0000-000000000814','00000000-0000-0000-0000-000000000806');
+INSERT INTO public.estimate_line
+    (estimate_line_id,created_at,estimate_status,estimated_md,internal_rate_snapshot,job_role_id,
+     request_item_id,selling_rate_snapshot,task,linked_item_ids,effort_rule,billable)
+VALUES ('00000000-0000-0000-0000-000000000820',now(),'DRAFT',1.00,1000,
+        '00000000-0000-0000-0000-000000000821',:'item_id'::uuid,1500,'rehearsal estimate','[]'::jsonb,
+        '{"mode":"MANUAL","reason":"cutover rehearsal"}'::jsonb,false);
+INSERT INTO public.proposal_version
+    (proposal_version_id,created_at,created_by,proposal_currency,proposal_text,proposal_version_no,
+     proposed_amount,review_version_id,registration_details)
+VALUES ('00000000-0000-0000-0000-000000000822',now(),:'member_id'::uuid,'KRW','rehearsal proposal',1,123456,:'rv_id'::uuid,
+        '{"registeredBy":"rehearsal","registrationNote":"cutover rehearsal"}'::jsonb);
 SQL
 echo '  합의 1개·합의 항목 1개(SQL, 123,456 KRW)'
 kill "$monolith_pid"; wait "$monolith_pid" 2>/dev/null || true; monolith_pid=""

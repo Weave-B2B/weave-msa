@@ -67,7 +67,7 @@ class DocumentReviewServiceTest {
     @BeforeEach
     void setUp() {
         service = new DocumentReviewService(reviewRepository, findingRepository, versionRepository, chunkRepository,
-                accessChecker, reviewGateway, objectMapper, clock);
+                accessChecker, reviewGateway, new DocumentJudgmentRefReader(chunkRepository, versionRepository, reviewGateway), objectMapper, clock);
         project = Project.create(pm.companyId(), "모노마켓", "모노마켓 구축", ContractType.FIXED_PRICE, null, null, "KRW",
                 pm.companyMemberId());
         ReflectionTestUtils.setField(project, "projectId", UUID.randomUUID());

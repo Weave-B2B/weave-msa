@@ -48,7 +48,9 @@ public class ChangeRequestAuthenticationInterceptor implements HandlerIntercepto
         var pathVariables = request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE);
         if (!(pathVariables instanceof Map<?, ?> variables)
                 || !(variables.get("projectId") instanceof String projectValue)) {
-            throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "프로젝트 ID가 필요합니다.");
+            // 프로젝트 경로가 없는 API(#124 워크스페이스 전체 목록)는 요청자만 연결하고, 프로젝트 권한은 서비스가 거른다
+            request.setAttribute(ACTOR_ATTRIBUTE, member.companyMemberId());
+            return true;
         }
         UUID projectId;
         try {

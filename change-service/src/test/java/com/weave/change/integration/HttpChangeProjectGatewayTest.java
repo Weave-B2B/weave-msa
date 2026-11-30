@@ -1,4 +1,5 @@
 package com.weave.change.integration;
+import java.net.InetAddress;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -62,10 +63,10 @@ class HttpChangeProjectGatewayTest {
     @Test @DisplayName("원격 500은 외부 미연결로 변환하고 이벤트를 발행하지 않는다")
     void mapsServerErrorWithoutEvent() throws Exception { ApplicationEventPublisher publisher = mock(); start(500, ""); ChangeProjectGateway.AgreementBaselineCommand command = new ChangeProjectGateway.AgreementBaselineCommand(UUID.randomUUID(), null, UUID.randomUUID(), UUID.randomUUID(), LocalDate.now(), "reason", UUID.randomUUID()); BusinessException error = assertThrows(BusinessException.class, () -> gateway(publisher).createBaselineFromAgreement(command)); assertEquals("CR_EXTERNAL_NOT_CONNECTED", error.getErrorCode().getCode()); verifyNoInteractions(publisher); }
 
-    private HttpChangeProjectGateway gateway(ApplicationEventPublisher publisher) { return new HttpChangeProjectGateway("http://localhost:" + server.getAddress().getPort(), token, Duration.ofSeconds(5), publisher); }
+    private HttpChangeProjectGateway gateway(ApplicationEventPublisher publisher) { return new HttpChangeProjectGateway("http://127.0.0.1:" + server.getAddress().getPort(), token, Duration.ofSeconds(5), publisher); }
     private void assertNoContent(String fragment, Throwing action) throws Exception { start(204, ""); action.run(); assertTrue(path().contains(fragment)); }
     private String path() { return requestPath.get(); }
     private final AtomicReference<String> requestPath = new AtomicReference<>();
-    private void start(int status, String body) throws IOException { server = HttpServer.create(new InetSocketAddress(0), 0); server.createContext("/", exchange -> { requestPath.set(exchange.getRequestURI().toString()); exchange.getRequestBody().readAllBytes(); byte[] bytes = body.getBytes(StandardCharsets.UTF_8); exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length); try (var output = exchange.getResponseBody()) { output.write(bytes); } }); server.start(); }
+    private void start(int status, String body) throws IOException { server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0); server.createContext("/", exchange -> { requestPath.set(exchange.getRequestURI().toString()); exchange.getRequestBody().readAllBytes(); byte[] bytes = body.getBytes(StandardCharsets.UTF_8); exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length); try (var output = exchange.getResponseBody()) { output.write(bytes); } }); server.start(); }
     private interface Throwing { void run(); }
 }

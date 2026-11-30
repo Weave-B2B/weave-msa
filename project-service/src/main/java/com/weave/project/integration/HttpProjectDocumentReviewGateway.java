@@ -23,10 +23,10 @@ public class HttpProjectDocumentReviewGateway implements ProjectDocumentReviewGa
     public AiJob requestDocumentReview(UUID reviewId, UUID requestedBy, JsonNode input) {
         return client.post("/internal/v1/ai-analyses/document-reviews", new Request(reviewId, requestedBy, input), AiJob.class);
     }
-    public List<DocumentJudgmentRef> getAiJudgmentRefs(UUID projectId, List<UUID> versionIds) {
-        return client.post("/internal/v1/judgments/document-refs/query", new Query(projectId, versionIds),
+    public List<DocumentJudgmentRef> getAiJudgmentRefs(UUID projectId, List<UUID> chunkIds) {
+        return client.post("/internal/v1/judgments/document-refs/query", new Query(projectId, chunkIds),
                 new ParameterizedTypeReference<List<DocumentJudgmentRef>>() {});
     }
     private record Request(UUID documentReviewId, UUID requestedBy, JsonNode input) {}
-    private record Query(UUID projectId, List<UUID> documentVersionIds) {}
+    private record Query(UUID projectId, List<UUID> documentChunkIds) {}
 }

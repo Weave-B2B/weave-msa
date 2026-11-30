@@ -15,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.weave.common.ai.service.AiAnalysisService;
+import com.weave.common.ai.facade.AiAnalysisFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalExceptionHandler;
 import com.weave.run.config.InternalServiceTokenInterceptor;
@@ -37,14 +38,16 @@ class InternalAiAnalysisControllerTest {
     private final UUID id = UUID.randomUUID();
     private final String base = "/internal/v1/ai-analyses/" + id;
     private AiAnalysisService service;
+    private AiAnalysisFacade facade;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
         service = mock(AiAnalysisService.class);
+        facade = mock(AiAnalysisFacade.class);
         LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();
         validator.afterPropertiesSet();
-        mvc = MockMvcBuilders.standaloneSetup(new InternalAiAnalysisController(service))
+        mvc = MockMvcBuilders.standaloneSetup(new InternalAiAnalysisController(service, facade))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .addInterceptors(new InternalServiceTokenInterceptor(TOKEN))
                 .setValidator(validator)

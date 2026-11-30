@@ -709,4 +709,91 @@ class EstimateServiceTest {
                 .satisfies(e -> assertThat(((BusinessException)e).getErrorCode()).isEqualTo(EstimateErrorCode.ROLE_RATE_NOT_FOUND));
     }
 
+    @Test
+    @DisplayName("단독 Agent 3도 실제 프로젝트·고정 단가표의 공식 합계 스냅샷을 저장한다")
+    void standaloneImpactCapturesOfficialProjectPricing() throws Exception {
+        var output = snapshotInput(List.of(requestItemId), 2);
+        var snapshots = org.mockito.Mockito.mock(com.weave.estimate.repository.EstimateCalculationSnapshotRepository.class);
+        var calculator = new EstimateCalculationService(projectFacade,
+                new com.weave.estimate.config.CalcPolicyProperties("CONFIRMED", true, new BigDecimal("0.1"), "HALF_UP", null, null, false), Clock.fixed(fixedNow.toInstant(), ZoneOffset.UTC));
+        org.springframework.test.util.ReflectionTestUtils.setField(estimateService, "calculationService", calculator);
+        org.springframework.test.util.ReflectionTestUtils.setField(estimateService, "calculationSnapshots", snapshots);
+        var saved = new ArrayList<EstimateLine>();
+        org.mockito.Mockito.when(estimateLineRepository.saveAll(org.mockito.ArgumentMatchers.<Iterable<EstimateLine>>any()))
+                .thenAnswer(invocation -> {
+                    invocation.<Iterable<EstimateLine>>getArgument(0).forEach(line -> {
+                        org.springframework.test.util.ReflectionTestUtils.setField(line, "estimateLineId", UUID.randomUUID());
+                        saved.add(line);
+                    });
+                    return saved;
+                });
+        given(estimateLineRepository.findByRequestItemIdIn(anyCollection())).willAnswer(invocation -> saved);
+        var result = estimateService.syncImpactAnalysisCandidate(reviewVersionId, output, actorMemberId);
+        assertThat(result.applicationStatus()).isEqualTo(com.weave.estimate.dto.ImpactAnalysisDtos.EstimateApplicationStatus.APPLIED);
+        var capture = ArgumentCaptor.forClass(com.weave.estimate.entity.EstimateCalculationSnapshot.class);
+        verify(snapshots).save(capture.capture());
+        var json = objectMapper.readTree(capture.getValue().getPayload());
+        assertThat(json.path("snapshot").path("inputs").path("project_id").asText()).isEqualTo(projectId.toString());
+        assertThat(json.path("pricing").path("rate_card_id").asText()).isEqualTo(testRateCard.rateCardVersionId().toString());
+        assertThat(json.path("pricing").path("supply_amount").asLong()).isEqualTo(1200000);
+        assertThat(json.path("pricing").path("direct_cost").asLong()).isEqualTo(800000);
+        assertThat(capture.getValue().getInputHash()).isNotBlank();
+    }
+
+    @Test
+    @DisplayName("확정 견적을 보존한 후보 결과는 공식 계산 스냅샷을 덮어쓰지 않는다")
+    void protectedStandaloneCandidateDoesNotCapturePricing() {
+        var output = snapshotInput(List.of(requestItemId), 2);
+        var snapshots = org.mockito.Mockito.mock(com.weave.estimate.repository.EstimateCalculationSnapshotRepository.class);
+        var calculator = org.mockito.Mockito.mock(EstimateCalculationService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(estimateService, "calculationService", calculator);
+        org.springframework.test.util.ReflectionTestUtils.setField(estimateService, "calculationSnapshots", snapshots);
+        given(estimateLineRepository.existsByRequestItemIdInAndEstimateStatus(anyCollection(), eq("CONFIRMED"))).willReturn(true);
+        var result = estimateService.syncImpactAnalysisCandidate(reviewVersionId, output, actorMemberId);
+        assertThat(result.applicationStatus()).isEqualTo(com.weave.estimate.dto.ImpactAnalysisDtos.EstimateApplicationStatus.PRESERVED_CONFIRMED);
+        org.mockito.Mockito.verifyNoInteractions(snapshots, calculator);
+    }
+
+    private com.weave.agreement.dto.AgreementDtos.ProposalResponse reviewProposal(UUID proposalId, boolean complete) {
+        return new com.weave.agreement.dto.AgreementDtos.ProposalResponse(proposalId, reviewVersionId, 1, "조건", new BigDecimal("150000"), "KRW", "b".repeat(64),
+                com.weave.agreement.domain.ProposalStatus.DRAFT, null, fixedNow, actorMemberId, "a".repeat(64),
+                complete ? new com.weave.agreement.dto.AgreementDtos.RegistrationDetails("견적", "고객 담당자", LocalDate.of(2026,12,1), "별도 협의") : null);
+    }
+    private EstimateService reviewService(UUID proposalId, boolean complete) {
+        var service=org.mockito.Mockito.spy(estimateService);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"clock",Clock.fixed(fixedNow.toInstant(),java.time.ZoneId.of("Asia/Seoul")));
+        given(agreementFacadeProvider.getObject()).willReturn(agreementFacade);
+        given(agreementFacade.getProposalForApproval(proposalId,actorMemberId)).willReturn(reviewProposal(proposalId,complete));
+        given(changeRequestFacade.getReviewContext(reviewVersionId)).willReturn(new ReviewContext(reviewVersionId,projectId,UUID.randomUUID(),fixedNow,UUID.randomUUID(),1,true));
+        var pricing=objectMapper.createObjectNode().put("input_hash","a".repeat(64));
+        org.mockito.Mockito.doReturn(new EstimateSummaryResponse(BigDecimal.ONE,Map.of(),BigDecimal.ONE,new BigDecimal("150000"),null,"KRW",List.of(),
+                new BigDecimal("150000"),BigDecimal.ZERO,BigDecimal.ZERO,new BigDecimal("150000"),new BigDecimal("15000"),new BigDecimal("165000"),null,null,pricing)).when(service).getEstimateSummary(reviewVersionId,actorMemberId);
+        org.springframework.test.util.ReflectionTestUtils.setField(service,"calculationService",org.mockito.Mockito.mock(EstimateCalculationService.class));
+        given(internalApprovalRepository.findByProposalVersionIdIn(List.of(proposalId))).willReturn(List.of());
+        given(internalApprovalRepository.save(any())).willAnswer(call->call.getArgument(0));
+        return service;
+    }
+    @Test void reviewRequestIsPendingAndNeverConfirmsEstimateLines() {
+        UUID proposal=UUID.randomUUID(),reviewer=UUID.randomUUID();var service=reviewService(proposal,true);
+        var response=service.requestReview(proposal,new ReviewRequest(reviewer,"b".repeat(64),"금액 확인 요청"),actorMemberId);
+        assertThat(response.internalApprovalStatus()).isEqualTo("PENDING");assertThat(response.companyMemberId()).isEqualTo(reviewer);
+        assertThat(response.approvalDecidedAt()).isNull();verify(commonFacade).assertCanApprove(reviewer,projectId);
+        verify(estimateLineRepository,never()).saveAll(any());
+    }
+    @Test void reviewRequestRejectsMissingRegistrationDetails() {
+        UUID proposal=UUID.randomUUID();var service=reviewService(proposal,false);
+        assertThatThrownBy(()->service.requestReview(proposal,new ReviewRequest(UUID.randomUUID(),"b".repeat(64),"확인"),actorMemberId)).isInstanceOf(BusinessException.class).hasMessageContaining("수신자");
+        verify(internalApprovalRepository,never()).save(any());
+    }
+    @Test void reviewRequestRejectsOldDocumentHash() {
+        UUID proposal=UUID.randomUUID();var service=reviewService(proposal,true);
+        assertThatThrownBy(()->service.requestReview(proposal,new ReviewRequest(UUID.randomUUID(),"c".repeat(64),"확인"),actorMemberId)).isInstanceOf(BusinessException.class);
+        verify(internalApprovalRepository,never()).save(any());
+    }
+    @Test void changedDraftInvalidatesPendingReviewToo() {
+        UUID proposal=UUID.randomUUID();var pending=InternalApproval.create(proposal,actorMemberId,actorMemberId,"PENDING","확인","b".repeat(64),fixedNow,null);
+        given(internalApprovalRepository.findByProposalVersionIdIn(List.of(proposal))).willReturn(List.of(pending));
+        estimateService.invalidateProposalApproval(proposal);assertThat(pending.getInternalApprovalStatus()).isEqualTo("SUPERSEDED");
+    }
+
 }

@@ -4,6 +4,8 @@ import com.weave.estimate.exception.EstimateErrorCode;
 import com.weave.global.internalapi.InternalApiClient;
 import java.time.Duration;
 import java.util.UUID;
+import java.util.List;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Component;
@@ -39,6 +41,10 @@ public class HttpEstimateAuthorizationGateway implements EstimateAuthorizationGa
     @Override
     public void assertCanApprove(UUID actorMemberId, UUID projectId) {
         checkProjectPermission(actorMemberId, projectId, "APPROVE");
+    }
+
+    @Override public List<MemberSummary> getApprovers(UUID projectId) {
+        return client.get("/internal/v1/auth/projects/{projectId}/approvers", new ParameterizedTypeReference<>() {}, projectId);
     }
 
     private void checkChangePermission(UUID actorMemberId, UUID projectId, String action) {

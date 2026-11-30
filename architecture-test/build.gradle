@@ -3,6 +3,8 @@ plugins {
 }
 
 dependencies {
+    testImplementation 'org.springframework:spring-web'
+    testImplementation 'org.springframework:spring-context'
     testImplementation project(':shared-lib')
     testImplementation project(':identity-service')
     testImplementation project(':project-service')

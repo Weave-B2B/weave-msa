@@ -2,6 +2,9 @@ package com.weave.changerequest.service;
 
 import com.weave.changerequest.dto.ChangeRequestListQuery;
 import com.weave.changerequest.dto.ChangeRequestListResponse;
+import com.weave.changerequest.dto.WorkspaceChangeRequestListQuery;
+import com.weave.changerequest.dto.WorkspaceChangeRequestListResponse;
+import com.weave.changerequest.entity.ChangeRequest;
 import com.weave.changerequest.repository.ChangeRequestRepository;
 import com.weave.changerequest.repository.ChangeRequestSpecifications;
 import com.weave.changerequest.repository.RequestItemRepository;
@@ -21,8 +24,8 @@ import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.HashMap;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.UUID;
 import java.util.List;
@@ -47,6 +50,9 @@ public class ChangeRequestListService {
     private final RequestItemRepository requestItemRepository;
     private final RequestSourceRepository requestSourceRepository;
     private final ScopeFacade scopeFacade;
+
+    /** 목록 항목에 싣는 원문 출처 최대 개수 (수신함 카드 하단 행) */
+    private static final int MAX_LIST_SOURCES = 3;
 
     public ChangeRequestListResponse getList(
             UUID projectId,
@@ -106,7 +112,70 @@ public class ChangeRequestListService {
                 pageable
         );
 
-        var reviewIds = result.getContent().stream()
+        var items = toItems(result.getContent());
+
+        return new ChangeRequestListResponse(
+                items,
+                result.getNumber(),
+                result.getSize(),
+                result.getTotalElements(),
+                result.getTotalPages(),
+                result.hasNext()
+        );
+    }
+
+    /**
+     * #124: 워크스페이스 전체 변경 요청 목록. 로그인 사용자가 참여 중인 프로젝트의 요청만 보여 준다.
+     * 프로젝트 필터에 접근 권한이 없는 ID가 섞이면 그 ID는 무시한다.
+     */
+    public WorkspaceChangeRequestListResponse getWorkspaceList(UUID actorMemberId, WorkspaceChangeRequestListQuery query) {
+        if (actorMemberId == null) {
+            throw new BusinessException(GlobalErrorCode.UNAUTHORIZED);
+        }
+        if (query == null) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
+        }
+        var violations = validator.validate(query);
+        if (!violations.isEmpty()) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT, violations.iterator().next().getMessage());
+        }
+        if (!"NEWEST".equals(query.sort()) && !query.oldestFirst()) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "정렬은 NEWEST 또는 OLDEST만 쓸 수 있습니다.");
+        }
+
+        Set<UUID> accessible = new LinkedHashSet<>(commonFacade.getProjectIdsOf(actorMemberId));
+        if (!query.projectIds().isEmpty()) {
+            accessible.retainAll(query.projectIds());
+        }
+        if (accessible.isEmpty()) {
+            return new WorkspaceChangeRequestListResponse(List.of(), query.page(), query.size(), 0, 0, false);
+        }
+        // 참여 목록은 회원 상태를 보지 않으므로, 한 프로젝트의 조회 권한 검사로 활성 회원인지 확인한다
+        commonFacade.assertChangeRequestPermission(actorMemberId, accessible.iterator().next(), ChangeRequestAction.READ);
+
+        Sort.Direction direction = query.oldestFirst() ? Sort.Direction.ASC : Sort.Direction.DESC;
+        var result = changeRequestRepository.findAll(
+                ChangeRequestSpecifications.forProjects(accessible, query.keyword(), query.progressStatus()),
+                PageRequest.of(query.page(), query.size(),
+                        Sort.by(new Sort.Order(direction, "createdAt"), new Sort.Order(direction, "changeRequestId"))));
+
+        var labels = projectFacade.getProjectLabels(result.getContent().stream().map(ChangeRequest::getProjectId).distinct().toList());
+        var items = toItems(result.getContent()).stream().map(item -> {
+            var label = labels.get(item.projectId());
+            return new WorkspaceChangeRequestListResponse.ItemResponse(item,
+                    label == null ? null : label.projectName(), label == null ? null : label.customerName());
+        }).toList();
+
+        return new WorkspaceChangeRequestListResponse(items, result.getNumber(), result.getSize(),
+                result.getTotalElements(), result.getTotalPages(), result.hasNext());
+    }
+
+    /** 변경 요청 → 목록 항목 (범위 요약·첫 원문 출처를 일괄 조회해 붙인다) */
+    private List<ChangeRequestListResponse.ItemResponse> toItems(List<ChangeRequest> content) {
+        if (content.isEmpty()) {
+            return List.of();
+        }
+        var reviewIds = content.stream()
                 .filter(cr -> cr.getReviewVersion() != null)
                 .map(cr -> cr.getReviewVersion().getReviewVersionId())
                 .distinct()
@@ -123,7 +192,7 @@ public class ChangeRequestListService {
                                 )
                         ));
 
-        var summaryQueries = result.getContent().stream().map(cr -> {
+        var summaryQueries = content.stream().map(cr -> {
             var review = cr.getReviewVersion();
             if (review != null && (!cr.getProjectId().equals(review.getProjectId())
                     || !cr.getChangeRequestId().equals(
@@ -145,50 +214,46 @@ public class ChangeRequestListService {
                 ? Map.of()
                 : scopeFacade.summarize(summaryQueries);
 
-        Map<UUID, String> aiTitles = firstSourceTitles(result.getContent().stream()
+        Map<UUID, List<RequestSourceRepository.ListSource>> sources = sourcesByRequest(content.stream()
                 .map(cr -> cr.getChangeRequestId()).toList());
 
-        var items = result.getContent().stream()
-                .map(changeRequest ->
-                        new ChangeRequestListResponse.ItemResponse(
+        return content.stream()
+                .map(changeRequest -> {
+                    var rows = sources.getOrDefault(changeRequest.getChangeRequestId(), List.of());
+                    var first = rows.isEmpty() ? null : rows.get(0);
+                    return new ChangeRequestListResponse.ItemResponse(
                                 changeRequest.getChangeRequestId(),
                                 changeRequest.getProjectId(),
                                 changeRequest.getCompanyMemberId(),
                                 changeRequest.getCrNumber(),
                                 changeRequest.getChangeRequestTitle(),
-                                aiTitles.get(changeRequest.getChangeRequestId()),
+                                first == null ? null : first.getTitle(),
                                 changeRequest.getPriority(),
                                 changeRequest.getProgressStatus(),
                                 changeRequest.getNeedsReanalysis(),
                                 changeRequest.getCreatedAt(),
                                 changeRequest.getReviewVersion() == null ? null
                                         : changeRequest.getReviewVersion().getReviewVersionId(),
-                                summaries.get(changeRequest.getChangeRequestId())
-                        ))
+                                summaries.get(changeRequest.getChangeRequestId()),
+                                first == null ? null : first.getRequester(),
+                                first == null ? null : first.getChannel(),
+                                first == null ? null : first.getReceivedAt(),
+                                first == null ? null : first.getSummary(),
+                                rows.stream().limit(MAX_LIST_SOURCES)
+                                        .map(row -> new ChangeRequestListResponse.SourceResponse(row.getChannel(), row.getReceivedAt()))
+                                        .toList()
+                        );
+                })
                 .toList();
-
-        return new ChangeRequestListResponse(
-                items,
-                result.getNumber(),
-                result.getSize(),
-                result.getTotalElements(),
-                result.getTotalPages(),
-                result.hasNext()
-        );
     }
 
-    /** 변경 요청별 첫 원문의 AI 제목. 회신 메일 제목이 아니라 최초 요청 메일 기준이다 */
-    private Map<UUID, String> firstSourceTitles(List<UUID> changeRequestIds) {
-        Map<UUID, String> titles = new HashMap<>();
+    /** 변경 요청별 원문 출처(수집 순). 첫 원문이 목록의 AI 제목·출처 기준이다 (회신 메일 아님) */
+    private Map<UUID, List<RequestSourceRepository.ListSource>> sourcesByRequest(List<UUID> changeRequestIds) {
         if (changeRequestIds.isEmpty()) {
-            return titles;
+            return Map.of();
         }
-        Set<UUID> seen = new HashSet<>();
-        for (var row : requestSourceRepository.findTitles(changeRequestIds)) {
-            if (seen.add(row.getChangeRequestId()) && row.getTitle() != null) {
-                titles.put(row.getChangeRequestId(), row.getTitle());
-            }
-        }
-        return titles;
+        return requestSourceRepository.findListSources(changeRequestIds).stream()
+                .collect(Collectors.groupingBy(RequestSourceRepository.ListSource::getChangeRequestId,
+                        LinkedHashMap::new, Collectors.toList()));
     }
 }

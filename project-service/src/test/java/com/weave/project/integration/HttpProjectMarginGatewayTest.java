@@ -1,4 +1,5 @@
 package com.weave.project.integration;
+import java.net.InetAddress;
 
 import static org.junit.jupiter.api.Assertions.*;
 import com.sun.net.httpserver.HttpExchange;
@@ -24,10 +25,10 @@ class HttpProjectMarginGatewayTest {
         assertEquals("CHANGE_CONFLICT", error.getErrorCode().getCode());
     }
     @Test @DisplayName("연결 실패를 project 외부 미연결 오류로 변환한다") void mapsConnectionFailure() {
-        var error = assertThrows(BusinessException.class, () -> new HttpProjectMarginGateway("http://localhost:1", "t", Duration.ofMillis(100)).listFinalizedAmounts(UUID.randomUUID()));
+        var error = assertThrows(BusinessException.class, () -> new HttpProjectMarginGateway("http://127.0.0.1:1", "t", Duration.ofMillis(100)).listFinalizedAmounts(UUID.randomUUID()));
         assertEquals("PROJECT_EXTERNAL_NOT_CONNECTED", error.getErrorCode().getCode());
     }
-    private HttpProjectMarginGateway gateway() { return new HttpProjectMarginGateway("http://localhost:" + server.getAddress().getPort(), "token", Duration.ofSeconds(2)); }
-    private void start(int status, String body) throws Exception { server=HttpServer.create(new InetSocketAddress(0),0); server.createContext("/", e -> respond(e,status,body)); server.start(); }
+    private HttpProjectMarginGateway gateway() { return new HttpProjectMarginGateway("http://127.0.0.1:" + server.getAddress().getPort(), "token", Duration.ofSeconds(2)); }
+    private void start(int status, String body) throws Exception { server=HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0),0); server.createContext("/", e -> respond(e,status,body)); server.start(); }
     private static void respond(HttpExchange e,int status,String body) throws java.io.IOException { e.getRequestBody().readAllBytes(); byte[] b=body.getBytes(StandardCharsets.UTF_8); e.sendResponseHeaders(status,b.length); try(var o=e.getResponseBody()){o.write(b);} }
 }

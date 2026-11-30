@@ -16,5 +16,6 @@ public class NotConnectedScopeProjectGateway implements ScopeProjectGateway {
     public Map<UUID, ChunkView> getChunks(Collection<UUID> ids) { throw unavailable(); }
     public Optional<UUID> findChunk(UUID version, String ref, Integer page) { throw unavailable(); }
     public BaselineSummary getBaselineSummary(UUID id) { throw unavailable(); }
+    public UUID getCurrentBaselineId(UUID id) { throw unavailable(); }
     public Optional<ProjectMembershipContext> findMembershipContext(UUID id) { throw unavailable(); }
 }

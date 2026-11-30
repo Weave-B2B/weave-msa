@@ -130,7 +130,7 @@ public class EstimateCalculationService {
         for (EstimateLineResponse line : lines) {
             if (line.jobRoleCode() == null) throw invalid("직군이 없는 산정 라인은 계산할 수 없습니다.");
             inputs.add(new LineInput(line.estimateLineId().toString(), line.jobRoleCode(), line.estimatedMd(),
-                    line.sellingRateSnapshot(), line.internalRateSnapshot()));
+                    line.sellingRateSnapshot(), line.internalRateSnapshot(), line.billable()));
         }
         // hoursPerMd가 null이면 계산기 기본값(8시간)을 쓴다.
         return run(new RateCardInput(null, hoursPerMd, Map.of()), inputs, null, previous, policy(), null, LocalDate.now(clock.withZone(ZONE)).toString());
@@ -148,7 +148,7 @@ public class EstimateCalculationService {
             JsonNode inputs = captured.path("inputs");
             var old = JSON.treeToValue(inputs.path("request"), PricingRequest.class);
             var rows = lines.stream().map(l -> new LineInput(l.estimateLineId().toString(), l.jobRoleCode(),
-                    l.estimatedMd(), l.sellingRateSnapshot(), l.internalRateSnapshot())).toList();
+                    l.estimatedMd(), l.sellingRateSnapshot(), l.internalRateSnapshot(), l.billable())).toList();
             return run(old.rateCard(), rows, adjustments != null ? adjustments : old.adjustments(), previous,
                     refreshPolicy ? policy() : old.policy(), inputs.path("project_id").asText(null), inputs.path("as_of").asText(),
                     refreshPolicy ? new CalendarInput(properties.dailyEffectiveHours(),null,null) : JSON.treeToValue(inputs.path("calendar"), CalendarInput.class));
@@ -193,12 +193,17 @@ public class EstimateCalculationService {
     }
 
     public void assertCurrent(JsonNode pricing) {
+        assertSnapshotCurrent(pricing);
+        if (requireConfirmedPolicy() && pricing.path("provisional").asBoolean(true)) {
+            throw invalid("계산 정책과 경비를 확정한 후 승인해주세요.");
+        }
+    }
+
+    /** 미리보기는 잠정 견적을 허용하되, 정책·단가표가 바뀐 스냅샷은 거절한다. */
+    public void assertSnapshotCurrent(JsonNode pricing) {
         if (pricing == null || !pricing.isObject()
                 || !CalculationFingerprint.hash(policy()).equals(pricing.path("policy_hash").asText())) {
             throw invalid("계산 정책이 변경되었습니다. 재계산 후 문서를 다시 생성해주세요.");
-        }
-        if (requireConfirmedPolicy() && pricing.path("provisional").asBoolean(true)) {
-            throw invalid("계산 정책과 경비를 확정한 후 승인해주세요.");
         }
         String projectIdText = pricing.path("inputs").path("project_id").asText("");
         String usedRateCardId = pricing.path("rate_card_id").asText("");

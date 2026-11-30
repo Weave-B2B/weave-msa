@@ -17,4 +17,7 @@ public class NotConnectedEstimateProjectGateway implements EstimateProjectGatewa
     public Optional<RateCardSnapshot> findRateCardByRoleRateId(UUID roleRate) { throw unavailable(); }
     public List<JobRoleView> getJobRolesByProject(UUID project) { throw unavailable(); }
     public void assertImpactWorkbookCurrent(UUID project, UUID version, String sha256) { throw unavailable(); }
+    public java.util.Map<java.util.UUID, ProjectLabel> getProjectLabels(java.util.Collection<java.util.UUID> ids) { throw unavailable(); }
+    public java.util.Optional<Integer> findBaselineVersionNo(java.util.UUID projectId, java.util.UUID baselineId) { throw unavailable(); }
+    public java.util.List<AppliedRateVersion> findAppliedRateVersions(java.util.UUID projectId, java.util.Collection<java.util.UUID> ids) { throw unavailable(); }
 }

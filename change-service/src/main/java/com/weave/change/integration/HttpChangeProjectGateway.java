@@ -84,6 +84,29 @@ public class HttpChangeProjectGateway implements ChangeProjectGateway {
         return result;
     }
 
+    @Override
+    public Map<UUID, ProjectLabel> getProjectLabels(Collection<UUID> projectIds) {
+        return client.post("/internal/v1/projects/labels/query", new Ids(projectIds),
+                new ParameterizedTypeReference<>() {});
+    }
+
+    @Override
+    public Optional<Integer> findBaselineVersionNo(UUID projectId, UUID baselineId) {
+        return client.getOptional("/internal/v1/projects/{projectId}/baselines/{baselineId}/version",
+                Integer.class, projectId, baselineId);
+    }
+
+    @Override
+    public java.util.List<AppliedRateVersion> findAppliedRateVersions(UUID projectId, Collection<UUID> roleRateIds) {
+        return client.post("/internal/v1/projects/rate-versions/query",
+                new RateVersionQuery(projectId, roleRateIds), new ParameterizedTypeReference<>() {});
+    }
+
+    @Override
+    public BaselineSummary getBaselineSummary(UUID baselineId) {
+        return client.get("/internal/v1/projects/baselines/{baselineId}/summary", BaselineSummary.class, baselineId);
+    }
+
     private record Ids(Collection<UUID> ids) {
     }
 
@@ -95,4 +118,6 @@ public class HttpChangeProjectGateway implements ChangeProjectGateway {
 
     private record Current(UUID baselineId) {
     }
+
+    private record RateVersionQuery(UUID projectId, Collection<UUID> roleRateIds) {}
 }

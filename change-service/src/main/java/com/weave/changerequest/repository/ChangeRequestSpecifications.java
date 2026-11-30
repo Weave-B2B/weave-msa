@@ -2,10 +2,14 @@ package com.weave.changerequest.repository;
 
 import com.weave.changerequest.dto.ChangeRequestListQuery;
 import com.weave.changerequest.entity.ChangeRequest;
+import com.weave.changerequest.entity.RequestSource;
 import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
+import jakarta.persistence.criteria.Subquery;
 import org.springframework.data.jpa.domain.Specification;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Locale;
 import java.util.UUID;
 
@@ -80,6 +84,38 @@ public final class ChangeRequestSpecifications {
                         root.get("createdAt"),
                         query.createdTo()
                 ));
+            }
+
+            return cb.and(predicates.toArray(Predicate[]::new));
+        };
+    }
+
+    /** 워크스페이스 전체 목록(#124): 접근 가능한 프로젝트 안에서 상태·검색어(제목·요청번호·요청자)로 거른다 */
+    public static Specification<ChangeRequest> forProjects(
+            Collection<UUID> projectIds,
+            String keyword,
+            String progressStatus
+    ) {
+        return (root, criteria, cb) -> {
+            var predicates = new ArrayList<Predicate>();
+            predicates.add(root.get("projectId").in(projectIds));
+
+            if (keyword != null && !keyword.isBlank()) {
+                String pattern = "%" + keyword.strip().toLowerCase(Locale.ROOT)
+                        .replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+                Subquery<UUID> requester = criteria.subquery(UUID.class);
+                Root<RequestSource> source = requester.from(RequestSource.class);
+                requester.select(source.get("requestSourceId")).where(
+                        cb.equal(source.get("changeRequest"), root),
+                        cb.like(cb.lower(source.get("requester")), pattern, '!'));
+                predicates.add(cb.or(
+                        cb.like(cb.lower(root.get("changeRequestTitle")), pattern, '!'),
+                        cb.like(cb.lower(root.get("crNumber")), pattern, '!'),
+                        cb.exists(requester)));
+            }
+
+            if (progressStatus != null) {
+                predicates.add(cb.equal(root.get("progressStatus"), progressStatus));
             }
 
             return cb.and(predicates.toArray(Predicate[]::new));
