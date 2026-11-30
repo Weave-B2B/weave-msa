@@ -13,6 +13,7 @@
 # local 프로필은 IDENTITY_SERVICE_BASE_URL이 비어 있으면 JWT 대신 개발용 헤더만 받기 때문이다.
 # 그래서 데이터 이전과 서비스 간 내부 API까지만 확인한다.
 set -Eeuo pipefail
+finished=0
 # 호출한 쪽의 표준 입력을 읽지 않는다(아래 docker exec -i가 붙여 넣은 다음 명령 줄을 삼키지 않게). 파일·heredoc 입력은 그대로 동작한다
 exec </dev/null
 
@@ -49,6 +50,10 @@ cleanup() {
     sleep 2
     psql_db -d weave -c "DROP DATABASE IF EXISTS $db_name" >/dev/null 2>&1
     rm -rf "$work_dir"
+    if [[ "$finished" != 1 ]]; then
+        echo '스크립트가 끝까지 실행되지 않았습니다' >&2
+        exit 1
+    fi
 }
 trap cleanup EXIT
 
@@ -239,3 +244,4 @@ echo "  AI용 기존 단가표 API → $(internal "$base/$project_id/rate-card")
 echo "  토큰 없이 내부 API → $(status "$base/$project_id/require") (401이어야 함)"
 
 echo "[5/5] 정리 (앱 종료, DB 삭제)"
+finished=1

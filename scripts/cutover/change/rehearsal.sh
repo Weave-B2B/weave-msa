@@ -6,6 +6,7 @@
 # 실행: MONOLITH_DIR=../weave-backend bash scripts/cutover/change/rehearsal.sh
 # 내부 토큰·JWT 키는 실행 중 만들고 출력하지 않는다.
 set -Eeuo pipefail
+finished=0
 # 호출한 쪽의 표준 입력을 읽지 않는다(아래 docker exec -i가 붙여 넣은 다음 명령 줄을 삼키지 않게). 파일·heredoc 입력은 그대로 동작한다
 exec </dev/null
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"; cd "$repo_root"
@@ -22,6 +23,10 @@ cleanup() {
     sleep 2
     psql_db -d weave -c "DROP DATABASE IF EXISTS $db_name" >/dev/null 2>&1
     rm -rf "$work_dir"
+    if [[ "$finished" != 1 ]]; then
+        echo '스크립트가 끝까지 실행되지 않았습니다' >&2
+        exit 1
+    fi
 }
 trap cleanup EXIT
 wait_started() {
@@ -195,3 +200,4 @@ echo "    제목: $(field "['items'][0]['title']") (기대 $cr_title), 건수: $
 expect 401 '토큰 없이 내부 API' "$capi/internal/v1/agreements/items/00000000-0000-0000-0000-000000000816"
 
 echo '[6/6] 정리 (앱 종료, DB·키·임시 파일 삭제)'
+finished=1

@@ -8,6 +8,7 @@
 # 필요: 로컬 Postgres 컨테이너 weave-postgres (docker compose up -d), python3, openssl
 # 새 DB(identity_cutover_rehearsal)를 만들어 쓰고 끝나면 지운다. 비밀키·RSA 키는 실행 중 생성하고 지운다.
 set -Eeuo pipefail
+finished=0
 # 호출한 쪽의 표준 입력을 읽지 않는다(아래 docker exec -i가 붙여 넣은 다음 명령 줄을 삼키지 않게). 파일·heredoc 입력은 그대로 동작한다
 exec </dev/null
 
@@ -42,6 +43,10 @@ cleanup() {
     sleep 2
     psql_db -d weave -c "DROP DATABASE IF EXISTS $db_name" >/dev/null 2>&1
     rm -rf "$work_dir"
+    if [[ "$finished" != 1 ]]; then
+        echo '스크립트가 끝까지 실행되지 않았습니다' >&2
+        exit 1
+    fi
 }
 trap cleanup EXIT
 
@@ -124,3 +129,4 @@ echo "  로그아웃 → $(status -b "$work_dir/cookies" -X POST "$api/auth/logo
 echo "  로그아웃 후 새 토큰으로 내 정보 → $(status "$api/users/me" -H "Authorization: Bearer $new_access")"
 
 echo "[5/5] 정리 (앱 종료, DB·키 삭제)"
+finished=1
