@@ -6,10 +6,7 @@
 
 1. 점검 모드로 전환하고 모놀리스의 모든 쓰기(인증·프로젝트·변경·청구)를 중지한다.
 2. 네 서비스를 배포해 각 Flyway가 빈 `identity`, `project`, `change`, `billing` 스키마를 만든다.
-3. identity를 이전하고 `identity/02-verify.sql`이 0행인지 확인한다.
-4. project를 이전하고 `project/02-verify.sql`이 0행인지 확인한다.
-5. change를 이전하고 `change/02-verify.sql`이 0행인지 확인한다.
-6. billing을 이전하고 `billing/02-verify.sql`과 `03-check-references.sql`이 모두 0행인지 확인한다.
+3~6. `scripts/cutover/run-all.sh`로 identity → project → change → billing 이전과 각 대조, billing 외부 참조 확인을 순서대로 실행한다. 하나라도 오류가 나거나 대조 결과가 0행이 아니면 즉시 멈춘다.
 7. 하나라도 차이가 나오면 전체 전환을 중단한다. `public`은 읽기만 했으므로 모놀리스 경로로 되돌릴 수 있다.
 8. 인프라 경로를 전환하고 네 서비스의 내부 API·JWT·내부 토큰 연결을 확인한다.
    서비스별 경로 목록은 각 서비스 문서에서 확인한다.
@@ -31,6 +28,16 @@
 4. `billing/rehearsal.sh`
 
 공통 환경변수는 `MONOLITH_DIR`, `PG_CONTAINER`(기본 `weave-postgres`), `PG_PORT`(기본 `5432`)이다. 세부 단계는 각 서비스 문서를 따른다.
+
+실제 전환에서는 `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` 또는 `PGSERVICE`를 설정하고 다음처럼 실행한다. 비밀번호는 인자로 전달하지 않는다.
+
+```bash
+export PGHOST=db.example.internal PGPORT=5432 PGDATABASE=weave PGUSER=cutover
+scripts/cutover/run-all.sh weave
+```
+
+스크립트는 호스트·DB·계정(비밀번호 제외)을 출력하고 `YES` 확인을 받은 뒤 실행한다. 자동 리허설에서는 `CUTOVER_DB=weave_cutover PG_CONTAINER=weave-postgres scripts/cutover/run-all.sh --yes`처럼 `--yes`를 사용한다. SQL 오류, 대상 스키마의 기존 행, 대조/외부 참조의 0행 위반이 발생하면 그 단계와 결과를 출력하고 다음 단계로 진행하지 않는다.
+종료 상태가 0이면 전체 단계가 성공한 것이고, 0이 아니면 중간 중단이다.
 
 ## 되돌리기
 
