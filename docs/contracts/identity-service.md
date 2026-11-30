@@ -89,6 +89,7 @@
 - `GET /internal/v1/auth/project-members/role?projectId=...&companyMemberId=...`: `200 {"role":"PM"}` 또는 멤버가 없으면 `204`를 반환한다.
 - `GET /internal/v1/auth/members/{companyMemberId}/project-ids`: `200 ["<projectId>"]`를 반환한다.
 - `POST /internal/v1/auth/project-managers/query`: `{projectIds:[UUID...]}`를 받아 `200 {"<projectId":[{"companyMemberId":"...","memberName":"...","memberEmail":"..."}]}`를 반환한다.
+- `GET /internal/v1/auth/projects/{projectId}/approvers`: 프로젝트 소속·미제거·ACTIVE·`canApprove=true` 구성원의 `MemberSummary[]`를 모놀리스 순서대로 반환한다.
 - `POST /internal/v1/auth/audits`: `AuditRecord`의 `companyId, projectId, targetType, targetId, action, changedBy, before, after, reason, occurredAt`를 받아 성공 시 `204`를 반환한다. `occurredAt`은 ISO-8601 `OffsetDateTime`, before/after는 JSON 객체다.
 - `POST /internal/v1/auth/change-request-permissions/check`: `{companyMemberId,projectId,action}` (`READ|CREATE|UPDATE|ASSIGN|ANALYZE`)를 받아 `assertChangeRequestPermission` 성공 시 `204`를 반환한다.
 - `POST /internal/v1/auth/assignees/validate`: `{projectId,assigneeMemberId}`를 받아 `validateAssignee` 성공 시 `204`를 반환한다.
