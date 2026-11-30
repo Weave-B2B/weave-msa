@@ -10,7 +10,7 @@ project-service는 프로젝트 목록 요약의 미청구 금액을 위해 청�
 
 검증·assert·require 성공은 `204`이며 Facade 예외의 HTTP 상태와 `code`를 그대로 전달한다. `ProjectErrorCode`의 일반 업무 오류는 `400`, import 충돌은 `409`, 외부·원본 오류는 `503`이다. Optional 빈 결과는 오류가 아닌 `204`이며 호출자는 `Optional.empty()`로 처리한다. 5xx·연결 실패·timeout은 호출 서비스가 `503`으로 변환한다. enum은 문자열, 날짜는 ISO-8601이며 응답 필드는 추가만 한다. 호출 서비스 설정은 `PROJECT_SERVICE_BASE_URL`, `PROJECT_SERVICE_TIMEOUT`을 권장한다.
 
-`POST /internal/v1/projects/{projectId}/baselines/from-agreement`는 `{previousBaselineId,changeAgreementId,agreementDocumentVersionId,baselineEffectiveDate,changeReason,requestedBy}`를 Facade의 `createBaselineFromAgreement`로 전달하고 기준선 생성 결과를 200으로 반환한다. 합의 경로 이벤트는 `fromAgreement=true`이므로 project가 change-service를 다시 호출하지 않는다.
+`POST /internal/v1/projects/{projectId}/baselines/from-agreement`는 `{previousBaselineId,changeAgreementId,agreementDocumentVersionId,baselineEffectiveDate,changeReason,requestedBy}`를 Facade의 `createBaselineFromAgreement`로 전달하고 기준선 생성 결과를 200으로 반환한다. 같은 `changeAgreementId`로 다시 부르면 처음 만든 기준선의 ID·버전·이전 기준선·문서 버전·생성 시각을 그대로 돌려준다. 합의 경로 이벤트는 `fromAgreement=true`이므로 project가 change-service를 다시 호출하지 않는다.
 
 standalone project의 일반 기준선 변경은 `POST /internal/v1/change-requests/baseline-changed`를 BEFORE_COMMIT에 호출한다. 실패는 기준선 트랜잭션에 전파된다.
 
