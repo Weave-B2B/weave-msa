@@ -12,7 +12,7 @@
 | `change-service/mail` | `src/{main,test}/java/com/weave/mail` | `988e57d` | 2026-11-30 | #122 웹훅 경로의 앱 JWT 제외 설정·보안 회귀 테스트 반영. 나머지 mail 변경은 #22 범위. |
 | `change-service` | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common/ai` | `988e57d` | 2026-11-26 | #115 Agent 1 제목·요약 반영. #18에서 독립 실행 앱(`change` 스키마)으로 전환, 프로젝트·인증은 HTTP 연결 |
 | `identity-service` | `src/{main,test}/java/com/weave/common` (`common/ai` 제외), `global/auth`의 현재 사용자 구현 | `2ad232d` | 2026-11-30 | #59 승인 가능 프로젝트 멤버 내부 API와 모놀리스 동일 조건·응답 테스트 반영. |
-| `project-service` | `project`, `global/storage` | `988e57d` | 2026-11-26 | #92 반영(청구 내부 API 연결, 연결 전 빈 목록), CSV BOM 제거 포함 |
+| `project-service` | `project`, `global/storage` | `2ad232d` | 2026-11-30 | 1·2단계 반영: #59 마진, #124 라벨, #125 기준선, #126 문서 세부 정보, #127 문서 검토 반영(change 연결은 #22). #120·#59 행 잠금은 다른 서비스 트랜잭션에서 제공하지 않으며 대안은 #22·#23에서 결정. |
 
 `042d968` = `042d968b54e772ab5e2ba672004342c4cca1317b` (복사 시점의 모놀리스 `dev`)
 `2b19794` = 모놀리스 `dev`에 #113(`feat/#59-workbook-rate-card-and-run-sync`)이 머지된 커밋. 바뀐 곳은 `project`, `run`, `estimate`, 마이그레이션 `V7`(`run_input` 변경, 단가표 가져오기 이력 테이블), 로컬 설정으로, 모두 루트(아직 안 나눈 코드)에 해당한다. 변경 처리는 #3에서 해당 변경을 Gateway 계약에 맞춰 반영했다. 프로젝트·문서는 Java 코드와 엑셀 템플릿 이관이 남아 있어 기준을 유지한다. 공유 루트의 새 V7은 원본 그대로 추가했으며 기존 마이그레이션은 수정하지 않았다.

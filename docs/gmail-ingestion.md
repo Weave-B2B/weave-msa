@@ -54,7 +54,7 @@ Gmail ─watch─> Pub/Sub ─push─> POST /api/v1/mail/gmail/webhook (OIDC 검
 |---|---|
 | `GMAIL_ENABLED` | 기본 false (API가 `MAIL_GMAIL_NOT_CONFIGURED`) |
 | `GMAIL_CLIENT_ID` / `GMAIL_CLIENT_SECRET` | 비우면 client-id는 `GOOGLE_CLIENT_ID` 사용 |
-| `GMAIL_REDIRECT_URI` | 기본 `http://localhost:8080/api/v1/mail/gmail/callback` (GCP에 등록 필요) |
+| `GMAIL_REDIRECT_URI` | 기본 `http://localhost:8085/api/v1/mail/gmail/callback` (GCP에 등록 필요) |
 | `GMAIL_FRONTEND_REDIRECT_URL` | 비우면 콜백이 JSON으로 응답 |
 | `GMAIL_TOKEN_KEY_BASE64` | 32바이트 (`openssl rand -base64 32`). 바꾸면 전원 재연결 |
 | `GMAIL_PUBSUB_TOPIC` | 비우면 watch 없이 시작 historyId만 기록 (로컬) |

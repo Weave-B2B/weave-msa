@@ -67,7 +67,7 @@ project-service 호출 설정:
 | `GMAIL_ENABLED` | `false` | 기능 전체 켜기. false면 연결·수집 API가 `MAIL_GMAIL_NOT_CONFIGURED`(503), 웹훅은 403 |
 | `GMAIL_CLIENT_ID` | `GOOGLE_CLIENT_ID` | Gmail 연결용 OAuth 웹 클라이언트 ID |
 | `GMAIL_CLIENT_SECRET` | (비어 있음) | 같은 클라이언트의 secret. **Secret으로 주입** |
-| `GMAIL_REDIRECT_URI` | `http://localhost:8080/api/v1/mail/gmail/callback` | OAuth 콜백. 환경별 도메인으로 바꾸고 GCP 클라이언트에 등록 |
+| `GMAIL_REDIRECT_URI` | `http://localhost:8085/api/v1/mail/gmail/callback` | OAuth 콜백. 환경별 도메인으로 바꾸고 GCP 클라이언트에 등록 |
 | `GMAIL_FRONTEND_REDIRECT_URL` | (비어 있음) | 연결 후 돌려보낼 프론트 화면. 비어 있으면 JSON 응답 |
 | `GMAIL_TOKEN_KEY_BASE64` | (비어 있음) | refresh token 암호화 키(32바이트, `openssl rand -base64 32`). **환경마다 새로 생성·Secret 주입**, 바꾸면 전원 재연결 |
 | `GMAIL_PUBSUB_TOPIC` | (비어 있음) | `projects/<id>/topics/<topic>`. 비어 있으면 watch 미등록(이벤트 수신 없음) |
