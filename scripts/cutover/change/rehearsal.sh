@@ -10,14 +10,15 @@ set -Eeuo pipefail
 exec </dev/null
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"; cd "$repo_root"
 work_dir="$(mktemp -d)"; db_name=change_cutover_rehearsal; monolith_pid=""; change_pid=""; identity_pid=""; project_pid=""
+pg_container="${PG_CONTAINER:-weave-postgres}"; pg_port="${PG_PORT:-5432}"
 monolith_dir="${MONOLITH_DIR:-$repo_root/../weave-backend}"; port_monolith=18180; port_change=18185; port_identity=18184; port_project=18183
-psql_db() { docker exec -i weave-postgres psql -q -U weave -v ON_ERROR_STOP=1 "$@"; }
+psql_db() { docker exec -i "$pg_container" psql -q -U weave -v ON_ERROR_STOP=1 "$@"; }
 cleanup() {
     set +e
-    [[ -n "$monolith_pid" ]] && kill "$monolith_pid" 2>/dev/null
-    [[ -n "$change_pid" ]] && kill "$change_pid" 2>/dev/null
-    [[ -n "$identity_pid" ]] && kill "$identity_pid" 2>/dev/null
-    [[ -n "$project_pid" ]] && kill "$project_pid" 2>/dev/null
+    if [[ -n "$monolith_pid" ]]; then kill "$monolith_pid" 2>/dev/null; fi
+    if [[ -n "$change_pid" ]]; then kill "$change_pid" 2>/dev/null; fi
+    if [[ -n "$identity_pid" ]]; then kill "$identity_pid" 2>/dev/null; fi
+    if [[ -n "$project_pid" ]]; then kill "$project_pid" 2>/dev/null; fi
     sleep 2
     psql_db -d weave -c "DROP DATABASE IF EXISTS $db_name" >/dev/null 2>&1
     rm -rf "$work_dir"
@@ -38,7 +39,10 @@ expect() {
     local want="$1" label="$2"; shift 2
     local got; got="$(curl -s -o "$work_dir/out.json" -w '%{http_code}' "$@")"
     echo "  $label → $got (기대 $want)"
-    [[ "$got" == "$want" ]] || { echo "  응답: $(head -c 300 "$work_dir/out.json")" >&2; exit 1; }
+    if [[ "$got" != "$want" ]]; then
+        echo "  응답: $(head -c 300 "$work_dir/out.json")" >&2
+        exit 1
+    fi
 }
 
 echo '[1/6] 모놀리스와 change-service jar 빌드 (예전 jar를 쓰지 않도록 항상 빌드)'
@@ -48,7 +52,7 @@ monolith_jar="$(ls "$monolith_dir"/build/libs/*.jar | grep -v plain | head -1)"
 change_jar="$(ls change-service/build/libs/*.jar | grep -v plain | head -1)"
 identity_jar="$(ls identity-service/build/libs/*.jar | grep -v plain | head -1)"
 project_jar="$(ls project-service/build/libs/*.jar | grep -v plain | head -1)"
-export DB_URL="jdbc:postgresql://localhost:5432/$db_name" DB_USERNAME=weave DB_PASSWORD=weave GOOGLE_CLIENT_ID=rehearsal SPRING_PROFILES_ACTIVE=local SQS_ENABLED=false
+export DB_URL="jdbc:postgresql://localhost:$pg_port/$db_name" DB_USERNAME=weave DB_PASSWORD=weave GOOGLE_CLIENT_ID=rehearsal SPRING_PROFILES_ACTIVE=local SQS_ENABLED=false
 hs_secret="$(openssl rand -base64 32)"; internal_token="$(openssl rand -hex 32)"
 psql_db -d weave -c "DROP DATABASE IF EXISTS $db_name" -c "CREATE DATABASE $db_name" >/dev/null 2>&1
 

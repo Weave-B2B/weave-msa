@@ -15,6 +15,8 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "$repo_root"
 work_dir="$(mktemp -d)"
 db_name="identity_cutover_rehearsal"
+pg_container="${PG_CONTAINER:-weave-postgres}"
+pg_port="${PG_PORT:-5432}"
 port_root=18080
 port_identity=18084
 monolith_pid=""
@@ -26,17 +28,17 @@ monolith_dir="${MONOLITH_DIR:-$repo_root/../weave-backend}"
 monolith_jar="$(ls "$monolith_dir"/build/libs/*.jar | grep -v plain | head -1)"
 identity_jar="$(ls identity-service/build/libs/*.jar | grep -v plain | head -1)"
 
-export DB_URL="jdbc:postgresql://localhost:5432/$db_name" DB_USERNAME=weave DB_PASSWORD=weave GOOGLE_CLIENT_ID=rehearsal
+export DB_URL="jdbc:postgresql://localhost:$pg_port/$db_name" DB_USERNAME=weave DB_PASSWORD=weave GOOGLE_CLIENT_ID=rehearsal
 export SPRING_PROFILES_ACTIVE=local
 # 모놀리스와 identity가 같은 HS256 비밀키를 쓴다 (전환 병행 기간 설정)
 hs_secret="$(openssl rand -base64 32)"
 
-psql_db() { docker exec -i weave-postgres psql -q -U weave -v ON_ERROR_STOP=1 "$@"; }
+psql_db() { docker exec -i "$pg_container" psql -q -U weave -v ON_ERROR_STOP=1 "$@"; }
 
 cleanup() {
     set +e
-    [[ -n "$monolith_pid" ]] && kill "$monolith_pid" 2>/dev/null
-    [[ -n "$identity_pid" ]] && kill "$identity_pid" 2>/dev/null
+    if [[ -n "$monolith_pid" ]]; then kill "$monolith_pid" 2>/dev/null; fi
+    if [[ -n "$identity_pid" ]]; then kill "$identity_pid" 2>/dev/null; fi
     sleep 2
     psql_db -d weave -c "DROP DATABASE IF EXISTS $db_name" >/dev/null 2>&1
     rm -rf "$work_dir"
@@ -97,7 +99,10 @@ for t in app_user company company_member auth_session audit_event; do
 done
 verify="$(psql_db -d "$db_name" -At < scripts/cutover/identity/02-verify.sql)"
 echo "  02-verify.sql 결과: ${verify:-(0행, 차이 없음)}"
-[[ -z "$verify" ]] || exit 1
+if [[ -n "$verify" ]]; then
+    echo "identity 02-verify.sql 결과가 0행이 아닙니다: $verify" >&2
+    exit 1
+fi
 if psql_db -d "$db_name" < scripts/cutover/identity/01-migrate.sql >/dev/null 2>"$work_dir/repeat.err"; then
     echo "  두 번째 실행이 중단되지 않았습니다" >&2; exit 1
 fi
