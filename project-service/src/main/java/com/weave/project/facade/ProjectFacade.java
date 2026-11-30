@@ -303,6 +303,27 @@ public class ProjectFacade {
         project = projectRepository.findForUpdate(project.getProjectId(), project.getCompanyId())
                 .orElseThrow(() -> new BusinessException(ProjectErrorCode.NOT_FOUND));
 
+        Optional<Baseline> agreementBaseline = baselineRepository.findByChangeAgreementId(command.changeAgreementId());
+        if (agreementBaseline.isPresent()) {
+            Baseline baseline = agreementBaseline.get();
+            // change의 합의 트랜잭션이 기준선 생성 뒤 실패할 수 있어, 재시도에서는 이미 커밋된 결과를 재사용한다.
+            if (!project.getProjectId().equals(baseline.getProject().getProjectId())) {
+                throw new BusinessException(ProjectErrorCode.BASELINE_OUTDATED);
+            }
+            boolean sameDocument = baselineDocumentRepository.findWithVersionByBaseline(baseline).stream()
+                    .anyMatch(row -> command.agreementDocumentVersionId().equals(
+                            row.getDocumentVersion().getDocumentVersionId()));
+            if (!sameDocument) {
+                throw new BusinessException(ProjectErrorCode.DOCUMENT_VERSION_NOT_FOUND);
+            }
+            UUID previousBaselineId = baselineRepository
+                    .findByProjectAndBaselineVersionNo(project, baseline.getBaselineVersionNo() - 1)
+                    .map(Baseline::getBaselineId)
+                    .orElse(null);
+            return new BaselineCreationResult(baseline.getBaselineId(), baseline.getBaselineVersionNo(),
+                    previousBaselineId, command.agreementDocumentVersionId(), baseline.getCreatedAt());
+        }
+
         UUID currentBaselineId = baselineRepository
                 .findFirstByProjectAndBaselineStatus(project, BaselineStatus.ACTIVE)
                 .map(Baseline::getBaselineId)
