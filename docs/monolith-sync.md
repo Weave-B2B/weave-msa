@@ -8,10 +8,10 @@
 | 모듈 | 모놀리스 경로 | 마지막으로 반영한 모놀리스 커밋 | 반영한 날 | 상태 |
 | --- | --- | --- | --- | --- |
 | `billing-service` | `src/{main,test}/java/com/weave/billing` | `988e57d` | 2026-11-26 | #92 미청구 합산 반영. 외부 호출은 모두 `HttpBillingExternalGateway`로 연결(합의 → change, 소속·직무·증빙 → project, 권한·감사 → identity) |
-| `shared-lib` | `src/{main,test}/java/com/weave/global` (`global/storage`, `JwtCurrentMemberProvider`, `LocalCurrentMemberProvider` 제외) | `988e57d` | 2026-11-26 | `988e57d` 확인, 해당 패키지 변경 없음 |
-| `change-service/mail` | `src/{main,test}/java/com/weave/mail` | `988e57d` | 2026-11-26 | Gmail 수집 코드 및 원본 V8·V9 반영. Agent 1 제목·요약은 변경 처리 행 기준으로 별도 추적. |
+| `shared-lib` | `src/{main,test}/java/com/weave/global` (`global/storage`, `JwtCurrentMemberProvider`, `LocalCurrentMemberProvider` 제외) | `2ad232d` | 2026-11-30 | #59 `JsonFingerprint` 및 테스트 추가. |
+| `change-service/mail` | `src/{main,test}/java/com/weave/mail` | `988e57d` | 2026-11-30 | #122 웹훅 경로의 앱 JWT 제외 설정·보안 회귀 테스트 반영. 나머지 mail 변경은 #22 범위. |
 | `change-service` | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common/ai` | `988e57d` | 2026-11-26 | #115 Agent 1 제목·요약 반영. #18에서 독립 실행 앱(`change` 스키마)으로 전환, 프로젝트·인증은 HTTP 연결 |
-| `identity-service` | `src/{main,test}/java/com/weave/common` (`common/ai` 제외), `global/auth`의 현재 사용자 구현 | `988e57d` | 2026-11-26 | `988e57d` 확인, 해당 패키지 변경 없음 |
+| `identity-service` | `src/{main,test}/java/com/weave/common` (`common/ai` 제외), `global/auth`의 현재 사용자 구현 | `2ad232d` | 2026-11-30 | #59 승인 가능 프로젝트 멤버 내부 API와 모놀리스 동일 조건·응답 테스트 반영. |
 | `project-service` | `project`, `global/storage` | `988e57d` | 2026-11-26 | #92 반영(청구 내부 API 연결, 연결 전 빈 목록), CSV BOM 제거 포함 |
 
 `042d968` = `042d968b54e772ab5e2ba672004342c4cca1317b` (복사 시점의 모놀리스 `dev`)

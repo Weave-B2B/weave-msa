@@ -140,6 +140,16 @@ public class CommonFacade {
         return Map.copyOf(result);
     }
 
+    /** 프로젝트에 소속되고 활성 상태이며 승인 권한이 있는 구성원만 반환한다. */
+    @Transactional(readOnly = true)
+    public List<MemberSummary> getApprovers(UUID projectId) {
+        return projectMemberRepository.findAllByProjectIdAndRemovedAtIsNull(projectId).stream()
+                .map(ProjectMember::getCompanyMember)
+                .filter(member -> isActive(member.getMemberStatus()) && Boolean.TRUE.equals(member.getCanApprove()))
+                .map(this::summary)
+                .toList();
+    }
+
     @Transactional(readOnly = true)
     public void assertChangeRequestPermission(UUID companyMemberId, UUID projectId, ChangeRequestAction action) {
         if (action == null) throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "action은 필수입니다.");

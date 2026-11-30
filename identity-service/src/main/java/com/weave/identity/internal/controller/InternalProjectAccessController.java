@@ -83,6 +83,11 @@ public class InternalProjectAccessController {
         return commonFacade.getProjectManagers(request.projectIds());
     }
 
+    @GetMapping("/projects/{projectId}/approvers")
+    public List<MemberSummary> approvers(@PathVariable UUID projectId) {
+        return commonFacade.getApprovers(projectId);
+    }
+
     @PostMapping("/audits")
     public ResponseEntity<Void> audit(@Valid @RequestBody AuditRecordRequest request) {
         commonFacade.recordAudit(new AuditRecord(

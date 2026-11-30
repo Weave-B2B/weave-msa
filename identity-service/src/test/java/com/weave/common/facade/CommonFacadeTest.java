@@ -68,6 +68,27 @@ class CommonFacadeTest {
     }
 
     @Test
+    @org.junit.jupiter.api.DisplayName("승인 가능 멤버는 프로젝트 소속·미제거·활성 상태만 반환한다")
+    void approversFilterProjectMembershipAndMemberState() {
+        UUID projectId = UUID.randomUUID();
+        CompanyMember approver = member(UUID.randomUUID(), UUID.randomUUID(), "ACTIVE");
+        when(approver.getCanApprove()).thenReturn(true);
+        CompanyMember inactive = member(UUID.randomUUID(), UUID.randomUUID(), "INACTIVE");
+        ProjectMember first = mock(ProjectMember.class);
+        ProjectMember second = mock(ProjectMember.class);
+        ProjectMember notApprover = mock(ProjectMember.class);
+        when(first.getCompanyMember()).thenReturn(approver);
+        when(second.getCompanyMember()).thenReturn(inactive);
+        CompanyMember nonApprover = member(UUID.randomUUID(), UUID.randomUUID(), "ACTIVE");
+        when(nonApprover.getCanApprove()).thenReturn(false);
+        when(notApprover.getCompanyMember()).thenReturn(nonApprover);
+        when(projectMembers.findAllByProjectIdAndRemovedAtIsNull(projectId)).thenReturn(List.of(first, second, notApprover));
+
+        assertEquals(List.of(approver.getCompanyMemberId()), facade.getApprovers(projectId).stream()
+                .map(MemberSummary::companyMemberId).toList());
+    }
+
+    @Test
     void recordsStructuredAuditAtTheProvidedBusinessTime() {
         UUID companyId = UUID.randomUUID();
         UUID memberId = UUID.randomUUID();

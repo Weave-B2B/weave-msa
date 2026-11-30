@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.weave.mail.client.PubSubTokenVerifier;
 import com.weave.mail.config.GmailProperties;
+import com.weave.mail.config.GmailWebhookSecurityConfig;
 import com.weave.mail.service.MailConnectionService;
 import com.weave.mail.service.MailSyncService;
 import java.nio.charset.StandardCharsets;
@@ -46,7 +47,7 @@ public class GmailWebhookController {
     }
 
     // dev ingress는 /api 경로만 백엔드로 보내므로 /api 아래에 둔다
-    @PostMapping("/api/v1/mail/gmail/webhook")
+    @PostMapping(GmailWebhookSecurityConfig.WEBHOOK_PATH)
     public ResponseEntity<Void> receive(@RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String auth,
                                         @RequestBody(required = false) JsonNode body) {
         if (!properties.enabled() || !tokenVerifier.verify(auth)) {

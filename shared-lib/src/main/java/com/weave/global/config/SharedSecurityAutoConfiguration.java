@@ -35,6 +35,8 @@ import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -57,7 +59,8 @@ public class SharedSecurityAutoConfiguration {
     @ConditionalOnMissingBean
     SecurityFilterChain sharedSecurityFilterChain(HttpSecurity http,
                                                   @Qualifier("corsConfigurationSource") CorsConfigurationSource cors,
-                                                  ObjectMapper objectMapper, JwtDecoder jwtDecoder) throws Exception {
+                                                  ObjectMapper objectMapper, JwtDecoder jwtDecoder,
+                                                  BearerTokenResolver bearerTokenResolver) throws Exception {
         AuthenticationEntryPoint entryPoint = (request, response, exception) -> {
             response.setStatus(401);
             response.setContentType("application/json");
@@ -74,8 +77,16 @@ public class SharedSecurityAutoConfiguration {
                 .authorizeHttpRequests(a -> a.anyRequest().permitAll())
                 .oauth2ResourceServer(o -> o
                         .authenticationEntryPoint(entryPoint)
+                        .bearerTokenResolver(bearerTokenResolver)
                         .jwt(jwt -> jwt.decoder(jwtDecoder)));
         return http.build();
+    }
+
+    /** 기본 Bearer 추출기. 서비스가 BearerTokenResolver 빈을 두면 해당 구현을 사용한다. */
+    @Bean
+    @ConditionalOnMissingBean
+    BearerTokenResolver bearerTokenResolver() {
+        return new DefaultBearerTokenResolver();
     }
 
     @Bean

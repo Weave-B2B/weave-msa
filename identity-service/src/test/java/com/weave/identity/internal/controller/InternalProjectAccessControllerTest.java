@@ -110,6 +110,21 @@ class InternalProjectAccessControllerTest {
     }
 
     @Test
+    @DisplayName("승인자 조회는 내부 토큰과 MemberSummary 응답을 사용한다")
+    void approversRequireInternalTokenAndReturnSummaries() throws Exception {
+        when(facade.getApprovers(project)).thenReturn(List.of(new MemberSummary(member, "Ada", "ada@example.com")));
+
+        mvc.perform(get("/internal/v1/auth/projects/" + project + "/approvers").header("X-Internal-Token", TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].companyMemberId").value(member.toString()))
+                .andExpect(jsonPath("$[0].memberName").value("Ada"))
+                .andExpect(jsonPath("$[0].memberEmail").value("ada@example.com"));
+        mvc.perform(get("/internal/v1/auth/projects/" + project + "/approvers"))
+                .andExpect(status().isUnauthorized());
+        verify(facade).getApprovers(project);
+    }
+
+    @Test
     @DisplayName("빈 역할은 204이고 토큰 누락·오류는 401이다")
     void missingRoleReturns204AndMissingOrWrongTokenReturns401() throws Exception {
         when(facade.getProjectRole(project, member)).thenReturn(java.util.Optional.empty());
