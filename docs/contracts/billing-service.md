@@ -15,3 +15,11 @@
 ```
 
 오류: 토큰 누락·불일치 또는 서버 토큰 공란은 `401 GLOBAL_UNAUTHORIZED`, 합의 서비스 연결 실패·인증 실패·5xx·타임아웃은 `503 BILLING_EXTERNAL_NOT_CONNECTED`, 합의 항목 404는 `404 GLOBAL_NOT_FOUND`다.
+# 정산 계획 사용자 API
+
+- `GET /api/v1/billing/projects/{id}/settlement-plan`
+- `PUT /api/v1/billing/projects/{id}/settlement-plan`
+- `POST /api/v1/billing/projects/{id}/settlement-plan/receipts`
+- `GET /api/v1/billing/projects/{id}/financial-changes`
+
+요청·응답 필드는 `SettlementDtos`와 같으며, 저장·입금 확인은 프로젝트별 billing DB advisory lock과 revision/context hash 검증으로 동시 수정을 막는다.

@@ -47,6 +47,11 @@ project-service의 `HttpProjectMarginGateway`가 호출하는 API는 구현되�
 
 ## GET `/internal/v1/agreements/items/{agreementItemId}`
 
+## 정산 계획 내부 API
+
+- `GET /internal/v1/agreements/finalized-budget-items?projectId=` — `FinalizedBudgetItem[]` (`agreementId,requestItemId,amount,currency,decision`)
+- `GET /internal/v1/change-requests/request-items/{requestItemId}/context` — `requestItemId,changeRequestId,projectId,reviewVersionId`를 반환한다.
+
 ```json
 {"agreementItemId":"...","changeAgreementId":"...","projectId":"...","agreedAmount":100000.00,"currency":"KRW","chargeType":"PAID","completionRequired":true,"acceptanceRequired":true}
 ```

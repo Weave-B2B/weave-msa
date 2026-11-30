@@ -7,7 +7,7 @@
 
 | 모듈 | 모놀리스 경로 | 마지막으로 반영한 모놀리스 커밋 | 반영한 날 | 상태 |
 | --- | --- | --- | --- | --- |
-| `billing-service` | `src/{main,test}/java/com/weave/billing` | `988e57d` | 2026-11-26 | #92 미청구 합산 반영. 외부 호출은 모두 `HttpBillingExternalGateway`로 연결(합의 → change, 소속·직무·증빙 → project, 권한·감사 → identity) |
+| `billing-service` | `src/{main,test}/java/com/weave/billing` | `2ad232d` | 2026-11-30 | #59 정산 계획 API·테스트·billing V2 반영. 외부 호출은 `BillingExternalGateway`로 연결하고 정산 동시성은 billing DB advisory lock으로 처리 |
 | `shared-lib` | `src/{main,test}/java/com/weave/global` (`global/storage`, `JwtCurrentMemberProvider`, `LocalCurrentMemberProvider` 제외) | `2ad232d` | 2026-11-30 | #59 `JsonFingerprint` 및 테스트 추가. |
 | `change-service/mail` | `src/{main,test}/java/com/weave/mail` | `2ad232d` | 2026-11-30 | 변경 없음, #122는 #20에서 반영 |
 | `change-service` | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common/ai` | `2ad232d` | 2026-11-30 | 2단계: #59·#120 advisory lock·#124·#127 change 영역, #21 요청 API 8개 구현 |
