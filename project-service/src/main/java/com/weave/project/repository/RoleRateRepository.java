@@ -15,6 +15,12 @@ public interface RoleRateRepository extends JpaRepository<RoleRate, UUID> {
     @Query("select r from RoleRate r join fetch r.jobRole where r.rateCardVersion = :version")
     List<RoleRate> findWithJobRoleByRateCardVersion(@Param("version") RateCardVersion version);
 
+    @Query("""
+            select r from RoleRate r join fetch r.rateCardVersion v
+            where r.roleRateId in :ids and v.project.projectId = :projectId
+            """)
+    List<RoleRate> findAppliedRates(@Param("ids") Collection<UUID> ids, @Param("projectId") UUID projectId);
+
     /** [rateCardVersionId(UUID), 직무 수(Long)] */
     @Query("select r.rateCardVersion.rateCardVersionId, count(r) from RoleRate r "
             + "where r.rateCardVersion in :versions group by r.rateCardVersion.rateCardVersionId")

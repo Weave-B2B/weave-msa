@@ -13,6 +13,9 @@ public final class InternalProjectDtos {
     public record Ids(Collection<UUID> ids) {
     }
 
+    public record RateVersions(UUID projectId, Collection<UUID> roleRateIds) {
+    }
+
     /** 합의 참조 검증 창구용 요청. */
     public record References(UUID baselineId, UUID documentVersionId) {
     }

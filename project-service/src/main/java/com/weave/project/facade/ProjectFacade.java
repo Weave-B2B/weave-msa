@@ -12,6 +12,8 @@ import com.weave.project.dto.ChunkView;
 import com.weave.project.dto.FileSummary;
 import com.weave.project.dto.JobRoleResponse;
 import com.weave.project.dto.ProjectBillingInfo;
+import com.weave.project.dto.ProjectLabel;
+import com.weave.project.dto.ProjectMarginDtos;
 import com.weave.project.dto.ProjectMembershipContext;
 import com.weave.project.dto.RateCardResponse;
 import com.weave.project.dto.ImpactWorkbookReference;
@@ -35,9 +37,11 @@ import com.weave.project.repository.JobRoleRepository;
 import com.weave.project.repository.ProjectRepository;
 import com.weave.project.repository.RateCardVersionRepository;
 import com.weave.project.repository.RoleRateRepository;
+import com.weave.project.repository.ProjectMarginBasisRepository;
 import com.weave.project.service.BaselineService;
 import com.weave.project.service.FileObjectService;
 import java.util.Collection;
+import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -80,6 +84,7 @@ public class ProjectFacade {
     private final BaselineService baselineService;
     private final RateCardVersionRepository rateCardVersionRepository;
     private final RoleRateRepository roleRateRepository;
+    private final ProjectMarginBasisRepository projectMarginBasisRepository;
 
     public Optional<ImpactWorkbookReference> findCurrentImpactWorkbook(UUID projectId) {
         var current = documentVersionRepository.findImpactWorkbooks(projectId,
@@ -111,6 +116,39 @@ public class ProjectFacade {
         return projectRepository.findById(projectId)
                 .map(project -> new ProjectMembershipContext(
                         project.getProjectId(), project.getCompanyId()));
+    }
+
+    public Map<UUID, ProjectLabel> getProjectLabels(Collection<UUID> projectIds) {
+        if (projectIds == null || projectIds.isEmpty()) return Map.of();
+        return projectRepository.findAllById(projectIds).stream().collect(Collectors.toMap(Project::getProjectId,
+                p -> new ProjectLabel(p.getProjectId(), p.getProjectName(), p.getCustomerName())));
+    }
+
+    public void lockProjectForUpdate(UUID projectId) {
+        projectRepository.findByProjectIdForUpdate(projectId).orElseThrow(() -> new BusinessException(ProjectErrorCode.NOT_FOUND));
+    }
+
+    public record FinancialContext(BigDecimal contractAmount, String currency) {}
+    public FinancialContext financialContext(UUID projectId) {
+        Project p = getProject(projectId);
+        return new FinancialContext(p.getContractAmount(), p.getProjectCurrency());
+    }
+
+    public Optional<ProjectMarginDtos.Basis> financialBasis(UUID projectId) {
+        return projectMarginBasisRepository.findFirstByProjectIdOrderByRevisionDesc(projectId)
+                .filter(v -> getProject(projectId).getProjectCurrency().equals(v.getCurrency()))
+                .map(v -> new ProjectMarginDtos.Basis(v.getRevision(), v.getAsOf(), v.getContractRevenue(), v.getExpectedDirectCost(), v.getIncludedAgreementIds()));
+    }
+
+    public Optional<Integer> findBaselineVersionNo(UUID projectId, UUID baselineId) {
+        return baselineRepository.findById(baselineId).filter(b -> projectId.equals(b.getProject().getProjectId())).map(Baseline::getBaselineVersionNo);
+    }
+
+    public record AppliedRateVersion(UUID roleRateId, UUID versionId, Integer versionNo) {}
+    public List<AppliedRateVersion> findAppliedRateVersions(UUID projectId, Collection<UUID> roleRateIds) {
+        if (roleRateIds == null || roleRateIds.isEmpty()) return List.of();
+        return roleRateRepository.findAppliedRates(roleRateIds, projectId).stream().map(r -> new AppliedRateVersion(
+                r.getRoleRateId(), r.getRateCardVersion().getRateCardVersionId(), r.getRateCardVersion().getRateCardVersionNo())).toList();
     }
 
     public void requireProject(UUID projectId) {

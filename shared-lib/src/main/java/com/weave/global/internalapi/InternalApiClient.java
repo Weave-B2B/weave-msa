@@ -53,6 +53,10 @@ public class InternalApiClient {
         return exchange(client.get().uri(path, uriVars), objectMapper.getTypeFactory().constructType(type.getType()), false);
     }
 
+    public <T> T getWithHeader(String path, Class<T> type, String header, Object value, Object... uriVars) {
+        return exchange(client.get().uri(path, uriVars).header(header, String.valueOf(value)), objectMapper.constructType(type), false);
+    }
+
     public <T> T post(String path, Object body, Class<T> type, Object... uriVars) {
         return exchange(client.post().uri(path, uriVars).body(body), objectMapper.constructType(type), false);
     }

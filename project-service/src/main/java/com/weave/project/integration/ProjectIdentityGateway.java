@@ -9,7 +9,9 @@ public interface ProjectIdentityGateway {
     Optional<ProjectRole> getProjectRole(UUID projectId, UUID companyMemberId);
     Set<UUID> getProjectIdsOf(UUID companyMemberId);
     Map<UUID, List<MemberSummary>> getProjectManagers(Collection<UUID> projectIds);
+    Map<UUID, MemberSummary> getMemberSummaries(Collection<UUID> companyMemberIds);
     void recordAudit(AuditRecord record);
+    void assertChangeRequestPermission(UUID companyMemberId, UUID projectId, String action);
     record MemberSummary(UUID companyMemberId, String memberName, String memberEmail) {}
     enum ProjectRole { PM, MEMBER }
     record AuditRecord(UUID companyId, UUID projectId, String targetType, UUID targetId, String action,

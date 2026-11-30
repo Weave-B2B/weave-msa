@@ -12,6 +12,7 @@ public record DocumentVersionCreateRequest(
         @NotNull UUID fileObjectId,
         DocumentApprovalStatus documentApprovalStatus,
         LocalDate documentEffectiveDate,
+        @jakarta.validation.constraints.Size(max = 1000) String versionNote,
         @Valid BaselineApplyRequest baselineApply
 ) {
 }

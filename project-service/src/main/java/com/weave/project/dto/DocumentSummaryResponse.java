@@ -5,6 +5,7 @@ import com.weave.project.entity.DocumentVersion;
 import com.weave.project.entity.enums.DocumentApprovalStatus;
 import com.weave.project.entity.enums.DocumentCategory;
 import com.weave.project.entity.enums.DocumentType;
+import com.weave.project.entity.enums.DocumentSubtype;
 import com.weave.project.entity.enums.ProcessingStatus;
 
 import java.time.LocalDate;
@@ -22,12 +23,27 @@ public record DocumentSummaryResponse(
         DocumentCategory category,
         LatestVersion latestVersion,
         boolean includedInCurrentBaseline,
-        OffsetDateTime createdAt
+        OffsetDateTime createdAt,
+        /** 세부 유형 (#126) — 화면 분류 */
+        DocumentSubtype documentSubtype,
+        /** 세부 유형의 대분류·이름 (예: 과업·명세 / 화면설계서) */
+        String subtypeGroup,
+        String subtypeLabel,
+        /** 버전 수 — 버전은 지우지 않아 최신 버전 번호와 같다 */
+        int versionCount,
+        /** 등록자 이름 (회사 구성원) */
+        String createdByName
 ) {
     public static DocumentSummaryResponse of(Document d, DocumentVersion latest, boolean includedInCurrentBaseline) {
+        return of(d, latest, includedInCurrentBaseline, null);
+    }
+    public static DocumentSummaryResponse of(Document d, DocumentVersion latest, boolean includedInCurrentBaseline,
+                                             String createdByName) {
+        DocumentSubtype subtype = d.getDocumentSubtype() != null ? d.getDocumentSubtype() : DocumentSubtype.defaultFor(d.getDocumentType());
         return new DocumentSummaryResponse(d.getDocumentId(), d.getDocumentTitle(), d.getDocumentCode(),
                 d.getDocumentType(), d.getDocumentType().category(),
-                latest == null ? null : LatestVersion.from(latest), includedInCurrentBaseline, d.getCreatedAt());
+                latest == null ? null : LatestVersion.from(latest), includedInCurrentBaseline, d.getCreatedAt(),
+                subtype, subtype.group(), subtype.label(), latest == null ? 0 : latest.getDocumentVersionNo(), createdByName);
     }
 
     public record LatestVersion(

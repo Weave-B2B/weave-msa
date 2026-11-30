@@ -21,8 +21,12 @@ public record BaselineCreateRequest(
         List<@NotNull UUID> documentVersionIds,
         LocalDate baselineEffectiveDate,
         @Size(max = 2000) String changeReason,
-        UUID changeAgreementId
+        UUID changeAgreementId,
+        Boolean confirmBaselineDocuments
 ) {
+    public BaselineCreateRequest(List<BaselineDocumentInput> documents, List<UUID> documentVersionIds,
+                                 LocalDate date, String reason, UUID agreement) { this(documents, documentVersionIds, date, reason, agreement, null); }
+    public boolean confirms() { return Boolean.TRUE.equals(confirmBaselineDocuments); }
     /** documents가 있으면 그것을, 없으면 documentVersionIds를 BASELINE으로 */
     public List<BaselineDocumentInput> resolvedDocuments() {
         if (documents != null && !documents.isEmpty()) {

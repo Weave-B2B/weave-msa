@@ -9,7 +9,8 @@ BEGIN
     FOREACH table_name IN ARRAY ARRAY[
         'project', 'job_role', 'file_object', 'document', 'document_version',
         'document_chunk', 'baseline', 'baseline_document', 'rate_card_version',
-        'role_rate', 'rate_card_import_history'
+        'role_rate', 'rate_card_import_history', 'project_margin_basis',
+        'document_review', 'document_review_finding'
     ] LOOP
         EXECUTE format('SELECT count(*) FROM project.%I', table_name) INTO row_count;
         IF row_count > 0 THEN
@@ -40,8 +41,8 @@ SELECT file_object_id, company_id, created_at, created_by, file_purpose, mime_ty
 FROM public.file_object;
 
 INSERT INTO project.document
-    (document_id, created_at, created_by, document_title, document_type, project_id, document_code)
-SELECT document_id, created_at, created_by, document_title, document_type, project_id, document_code
+    (document_id, created_at, created_by, document_title, document_type, document_subtype, project_id, document_code)
+SELECT document_id, created_at, created_by, document_title, document_type, document_subtype, project_id, document_code
 FROM public.document;
 
 INSERT INTO project.document_version
@@ -49,13 +50,45 @@ INSERT INTO project.document_version
      document_effective_date, document_version_no, extraction_error, extraction_status,
      document_id, file_object_id, extraction_completed_at, extraction_error_code,
      extraction_failed_stage, extraction_request_id, extraction_requested_at,
-     extraction_retryable, extraction_version, section_count)
+     extraction_retryable, extraction_version, section_count, version_note)
 SELECT document_version_id, created_at, created_by, document_approval_status,
        document_effective_date, document_version_no, extraction_error, extraction_status,
        document_id, file_object_id, extraction_completed_at, extraction_error_code,
        extraction_failed_stage, extraction_request_id, extraction_requested_at,
-       extraction_retryable, extraction_version, section_count
+       extraction_retryable, extraction_version, section_count, version_note
 FROM public.document_version;
+
+INSERT INTO project.project_margin_basis
+    (revision, project_id, currency, as_of, contract_revenue, expected_direct_cost,
+     included_agreement_ids, created_by, created_at)
+SELECT revision, project_id, currency, as_of, contract_revenue, expected_direct_cost,
+       included_agreement_ids, created_by, created_at
+FROM public.project_margin_basis;
+
+-- IDENTITY 값은 원본 revision을 그대로 복사했으므로 다음 기본값이 최대값 다음을 가리키게 한다.
+SELECT setval(
+    pg_get_serial_sequence('project.project_margin_basis', 'revision'),
+    COALESCE((SELECT max(revision) FROM project.project_margin_basis), 0) + 1,
+    false
+);
+
+INSERT INTO project.document_review
+    (document_review_id, project_id, target_key, targets, as_of, page_count,
+     requested_by, requested_at, completed_at, review_status, ai_analysis_id,
+     error_code, retryable, unchecked, coverage)
+SELECT document_review_id, project_id, target_key, targets, as_of, page_count,
+       requested_by, requested_at, completed_at, review_status, ai_analysis_id,
+       error_code, retryable, unchecked, coverage
+FROM public.document_review;
+
+INSERT INTO project.document_review_finding
+    (document_review_finding_id, document_review_id, finding_no, finding_type, finding_source,
+     change_kind, title, explanation, confidence, item_keys, handling_status,
+     handling_note, handled_by, handled_at)
+SELECT document_review_finding_id, document_review_id, finding_no, finding_type, finding_source,
+       change_kind, title, explanation, confidence, item_keys, handling_status,
+       handling_note, handled_by, handled_at
+FROM public.document_review_finding;
 
 INSERT INTO project.document_chunk
     (document_chunk_id, chunk_origin, chunk_text, end_offset, page_number, paragraph_ref,

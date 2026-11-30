@@ -80,7 +80,7 @@ public class BaselineController {
                                                CurrentMember member,
                                                @Valid @RequestBody BaselineDocumentsAddRequest request) {
         return baselineService.addDocuments(projectId, baselineId, member, request.documents(),
-                request.baselineEffectiveDate(), request.changeReason());
+                request.baselineEffectiveDate(), request.changeReason(), request.confirms());
     }
 
     /** "판단 역할 변경" (기준 적용 ↔ 참고) — 새 기준선(#N+1) */
@@ -89,7 +89,7 @@ public class BaselineController {
                                                      @PathVariable UUID documentVersionId, CurrentMember member,
                                                      @Valid @RequestBody BaselineDocumentRoleRequest request) {
         return baselineService.changeDocumentRole(projectId, baselineId, documentVersionId, member,
-                request.judgmentRole(), request.changeReason());
+                request.judgmentRole(), request.changeReason(), request.confirms());
     }
 
     /** "문서 삭제" — 그 문서를 뺀 새 기준선(#N+1). 문서·버전은 남는다 */

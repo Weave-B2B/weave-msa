@@ -18,6 +18,7 @@ import java.util.List;
 public record BaselineDocumentsAddRequest(
         @NotEmpty List<@NotNull @Valid BaselineDocumentInput> documents,
         LocalDate baselineEffectiveDate,
-        @Size(max = 2000) String changeReason
+        @Size(max = 2000) String changeReason, Boolean confirmBaselineDocuments
 ) {
+    public boolean confirms() { return Boolean.TRUE.equals(confirmBaselineDocuments); }
 }

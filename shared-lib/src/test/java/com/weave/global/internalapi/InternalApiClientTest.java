@@ -82,6 +82,15 @@ class InternalApiClientTest {
     }
 
     @Test
+    @DisplayName("추가 헤더를 내부 요청에 붙인다")
+    void sendsAdditionalHeader() throws Exception {
+        AtomicReference<String> actor = new AtomicReference<>();
+        start(exchange -> { actor.set(exchange.getRequestHeaders().getFirst("X-Actor-Member-Id")); respond(exchange, 200, "{\"value\":\"ok\"}"); });
+        client().getWithHeader("/items", Item.class, "X-Actor-Member-Id", "member-1");
+        assertEquals("member-1", actor.get());
+    }
+
+    @Test
     @DisplayName("204 선택 응답은 빈 Optional이다")
     void mapsOptionalNoContent() throws Exception { start(exchange -> respond(exchange, 204, "")); assertEquals(Optional.empty(), client().getOptional("/items", Item.class)); }
 

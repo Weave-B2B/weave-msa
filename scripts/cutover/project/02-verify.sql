@@ -5,6 +5,9 @@ WITH counts(table_name, public_count, project_count) AS (
         ('job_role', (SELECT count(*) FROM public.job_role), (SELECT count(*) FROM project.job_role)),
         ('file_object', (SELECT count(*) FROM public.file_object), (SELECT count(*) FROM project.file_object)),
         ('document', (SELECT count(*) FROM public.document), (SELECT count(*) FROM project.document)),
+        ('project_margin_basis', (SELECT count(*) FROM public.project_margin_basis), (SELECT count(*) FROM project.project_margin_basis)),
+        ('document_review', (SELECT count(*) FROM public.document_review), (SELECT count(*) FROM project.document_review)),
+        ('document_review_finding', (SELECT count(*) FROM public.document_review_finding), (SELECT count(*) FROM project.document_review_finding)),
         ('document_version', (SELECT count(*) FROM public.document_version), (SELECT count(*) FROM project.document_version)),
         ('document_chunk', (SELECT count(*) FROM public.document_chunk), (SELECT count(*) FROM project.document_chunk)),
         ('baseline', (SELECT count(*) FROM public.baseline), (SELECT count(*) FROM project.baseline)),
@@ -14,6 +17,26 @@ WITH counts(table_name, public_count, project_count) AS (
         ('rate_card_import_history', (SELECT count(*) FROM public.rate_card_import_history), (SELECT count(*) FROM project.rate_card_import_history))
 )
 SELECT table_name, public_count, project_count FROM counts WHERE public_count <> project_count;
+
+WITH sequence_state AS (
+    SELECT CASE WHEN is_called THEN last_value + 1 ELSE last_value END AS next_revision,
+           COALESCE((SELECT max(revision) FROM project.project_margin_basis), 0) AS max_revision
+    FROM project.project_margin_basis_revision_seq
+)
+SELECT 'project_margin_basis_revision_sequence' AS check_name, next_revision, max_revision
+FROM sequence_state
+WHERE next_revision <= max_revision;
+
+WITH field_mismatches(check_name, mismatches) AS (
+    SELECT 'document_subtype', count(*)
+    FROM public.document d JOIN project.document p USING (document_id)
+    WHERE d.document_subtype IS DISTINCT FROM p.document_subtype
+    UNION ALL
+    SELECT 'version_note', count(*)
+    FROM public.document_version d JOIN project.document_version p USING (document_version_id)
+    WHERE d.version_note IS DISTINCT FROM p.version_note
+)
+SELECT check_name, mismatches FROM field_mismatches WHERE mismatches <> 0;
 
 WITH id_sets(table_name, missing, extra) AS (
     SELECT 'project', (SELECT count(*) FROM (SELECT project_id FROM public.project EXCEPT SELECT project_id FROM project.project) x), (SELECT count(*) FROM (SELECT project_id FROM project.project EXCEPT SELECT project_id FROM public.project) x)

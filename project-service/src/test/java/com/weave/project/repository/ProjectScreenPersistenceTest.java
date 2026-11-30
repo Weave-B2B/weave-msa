@@ -132,7 +132,8 @@ class ProjectScreenPersistenceTest {
         assertThat(documentVersionRepository.findImpactWorkbooks(project.getProjectId(),DocumentType.IMPACT_WORKBOOK,
             DocumentApprovalStatus.APPROVED,com.weave.project.entity.enums.ProcessingStatus.STORED,LocalDate.of(2026,11,18),PageRequest.of(0,1))).isEmpty();
         var facade = new com.weave.project.facade.ProjectFacade(projectRepository,null,documentVersionRepository,
-            documentChunkRepository,baselineRepository,baselineDocumentRepository,null,null,null,null);
+            documentChunkRepository,baselineRepository,baselineDocumentRepository,null,null,null,null,
+            org.mockito.Mockito.mock(com.weave.project.repository.ProjectMarginBasisRepository.class));
         // 조회 당시 날짜와 관계없이, 잘못된 버전·해시로는 승인할 수 없다.
         org.junit.jupiter.api.Assertions.assertThrows(com.weave.global.exception.BusinessException.class,
             ()->facade.assertImpactWorkbookCurrent(project.getProjectId(),UUID.randomUUID(),"wrong"));

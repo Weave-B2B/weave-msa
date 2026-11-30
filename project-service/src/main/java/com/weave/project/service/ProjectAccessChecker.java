@@ -69,6 +69,39 @@ public class ProjectAccessChecker {
         return project;
     }
 
+    /**
+     * 권한: 문서·기준선 최종 화면의 기준선 변경 (#125, 정책 4) — 프로젝트를 잠가서 조회.
+     * 판단 근거(BASELINE)를 바꾸는 변경은 이 프로젝트의 PM 또는 회사 관리자, 참고용만 추가하는 변경은 프로젝트 멤버도 가능.
+     */
+    public Project getProjectForBaselineChange(UUID projectId, CurrentMember member, boolean changesJudgment) {
+        Project project = getProjectForUpdate(projectId, member);
+        if (member.hasAnyRole(CompanyRole.OWNER, CompanyRole.ADMIN, CompanyRole.COMPANY_ADMIN)) {
+            return project;
+        }
+        if (changesJudgment) {
+            checkProjectPm(project, member);
+        } else {
+            checkProjectMember(project, member);
+        }
+        return project;
+    }
+
+    /**
+     * 권한: 문서 검토 (#127, 정책 6) — 실행·후보 표시는 이 프로젝트의 PM 또는 회사 관리자, 조회는 프로젝트 멤버도 가능.
+     */
+    public Project getProjectForDocumentReview(UUID projectId, CurrentMember member, boolean changes) {
+        Project project = getProject(projectId, member);
+        if (member.hasAnyRole(CompanyRole.OWNER, CompanyRole.ADMIN, CompanyRole.COMPANY_ADMIN)) {
+            return project;
+        }
+        if (changes) {
+            checkProjectPm(project, member);
+        } else {
+            checkProjectMember(project, member);
+        }
+        return project;
+    }
+
     private void checkProjectMember(Project project, CurrentMember member) {
         projectIdentityGateway().assertProjectAccess(member.companyMemberId(), project.getProjectId());
     }

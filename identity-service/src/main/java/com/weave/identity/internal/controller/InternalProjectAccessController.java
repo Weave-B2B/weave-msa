@@ -8,6 +8,7 @@ import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.identity.internal.dto.AuditRecordRequest;
 import com.weave.identity.internal.dto.ProjectManagersRequest;
+import com.weave.identity.internal.dto.MemberSummariesRequest;
 import com.weave.identity.internal.dto.ProjectMemberRequest;
 import com.weave.identity.internal.dto.ProjectPermissionCheckRequest;
 import com.weave.identity.internal.dto.ChangeRequestPermissionRequest;
@@ -81,6 +82,11 @@ public class InternalProjectAccessController {
     @PostMapping("/project-managers/query")
     public Map<UUID, List<MemberSummary>> managers(@Valid @RequestBody ProjectManagersRequest request) {
         return commonFacade.getProjectManagers(request.projectIds());
+    }
+
+    @PostMapping("/members/summaries/query")
+    public Map<UUID, MemberSummary> memberSummaries(@Valid @RequestBody MemberSummariesRequest request) {
+        return commonFacade.getMemberSummaries(request.companyMemberIds());
     }
 
     @GetMapping("/projects/{projectId}/approvers")

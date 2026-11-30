@@ -16,6 +16,22 @@ standalone project의 일반 기준선 변경은 `POST /internal/v1/change-reque
 
 ## 엔드포인트
 
+추가 내부 API:
+
+- `POST /internal/v1/projects/labels/query` — `{ids:[UUID...]}`를 받아 `{projectId:{projectId,projectName,customerName}}`를 반환한다.
+- `GET /internal/v1/projects/{projectId}/baselines/{baselineId}/version` — 기준선 버전 번호를 반환하며 없으면 `204`다.
+- `GET /internal/v1/projects/{projectId}/financial-context` — `{contractAmount,currency}`를 반환한다.
+- `POST /internal/v1/projects/rate-versions/query` — `{projectId,roleRateIds:[UUID...]}`를 받아 `[{roleRateId,versionId,versionNo}]`를 반환한다. change 견적의 모놀리스 `ProjectFacade.findAppliedRateVersions` 대응이다.
+- `findBaselineVersionNo`, `findAppliedRateVersions`, `financialBasis`, `financialContext`는 내부 API로 제공한다. `lockProjectForUpdate`, `lockFinancialContext`는 다른 서비스 트랜잭션에서 project DB 행을 잠글 수 없으므로 제공하지 않는다. CR 순번·정산 잠금 대안은 각각 #22·#23에서 정한다.
+
+문서 검토 내부 API:
+
+- `GET /internal/v1/document-reviews/{reviewId}/source` — AI가 가져갈 원문 입력을 200으로 반환한다.
+- `POST /internal/v1/document-reviews/{documentReviewId}/ai-result` — `{aiAnalysisId,output}`을 받아 결과를 반영한다. 형식 오류는 400이며, 이미 findings가 저장된 재전송은 성공(204)으로 무시한다.
+- `POST /internal/v1/document-reviews/ai-failures` — `{aiAnalysisId,errorCode,retryable}`을 받아 실패 상태를 반영한다.
+
+change-service는 project 반영이 성공한 뒤에만 ai_analysis를 완료 처리하고, project의 5xx·연결 실패 시 완료 처리 없이 재시도한다.
+
 각 정상 예시는 목 서버가 그대로 반환할 수 있는 JSON이다. 검증 성공은 본문 없는 `204`다.
 
 | 메서드 | 경로 | 호출 창구 → Facade | 정상 응답 예시 | 대표 오류 예시 |

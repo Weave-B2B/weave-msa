@@ -6,6 +6,7 @@ import com.weave.project.dto.BaselineApplyRequest;
 import com.weave.project.dto.BaselineCreateResponse;
 import com.weave.project.dto.DocumentCreateRequest;
 import com.weave.project.dto.DocumentCreateResponse;
+import com.weave.project.dto.DocumentVersionCreateRequest;
 import com.weave.project.entity.Document;
 import com.weave.project.entity.DocumentVersion;
 import com.weave.project.entity.FileObject;
@@ -14,11 +15,14 @@ import com.weave.project.entity.enums.ContractType;
 import com.weave.project.entity.enums.DocumentApprovalStatus;
 import com.weave.project.entity.enums.DocumentType;
 import com.weave.project.entity.enums.JudgmentRole;
+import com.weave.project.integration.ProjectIdentityGateway;
 import com.weave.project.repository.BaselineDocumentRepository;
 import com.weave.project.repository.DocumentRepository;
 import com.weave.project.repository.DocumentVersionRepository;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
@@ -39,9 +43,11 @@ class DocumentServiceTest {
     private final BaselineService baselineService = mock(BaselineService.class);
     private final ProjectAccessChecker accessChecker = mock(ProjectAccessChecker.class);
     private final DocumentIngestRequester ingestRequester = mock(DocumentIngestRequester.class);
+    private final ProjectIdentityGateway identityGateway = mock(ProjectIdentityGateway.class);
+    private final ObjectProvider<ProjectIdentityGateway> identityGatewayProvider = mock(ObjectProvider.class);
     private final DocumentService service = new DocumentService(documentRepository, documentVersionRepository,
             mock(BaselineDocumentRepository.class), fileObjectService, baselineService,
-            ingestRequester, accessChecker);
+            ingestRequester, accessChecker, identityGatewayProvider);
     private final CurrentMember pm = new CurrentMember(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
             CompanyRole.PM);
     private Project project;
@@ -49,6 +55,7 @@ class DocumentServiceTest {
 
     @BeforeEach
     void setUp() {
+        when(identityGatewayProvider.getObject()).thenReturn(identityGateway);
         project = Project.create(pm.companyId(), "모노마켓", "모노마켓 구축", ContractType.FIXED_PRICE, null, null,
                 "KRW", pm.companyMemberId());
         ReflectionTestUtils.setField(project, "projectId", UUID.randomUUID());
@@ -72,6 +79,49 @@ class DocumentServiceTest {
         assertEquals("CTR-010", response.documentCode());
         assertEquals(1, response.documentVersionNo());
         assertEquals(null, response.createdBaselineId());
+    }
+
+    @Test
+    void 세부_유형과_메모를_저장하고_비우면_대표_세부_유형이다() {
+        when(documentRepository.findCodesStartingWith(any(Project.class), any())).thenReturn(List.of());
+        org.mockito.ArgumentCaptor<com.weave.project.entity.Document> doc = org.mockito.ArgumentCaptor.forClass(com.weave.project.entity.Document.class);
+        org.mockito.ArgumentCaptor<DocumentVersion> ver = org.mockito.ArgumentCaptor.forClass(DocumentVersion.class);
+
+        service.create(project.getProjectId(), pm, new DocumentCreateRequest("화면 설계서", DocumentType.FUNCTIONAL_SPEC, fileId,
+                null, null, null, com.weave.project.entity.enums.DocumentSubtype.SCREEN_DESIGN, " 1차 화면 "));
+        service.create(project.getProjectId(), pm, new DocumentCreateRequest("회의록", DocumentType.OTHER, fileId, null, null, null));
+
+        verify(documentRepository, org.mockito.Mockito.times(2)).save(doc.capture());
+        verify(documentVersionRepository, org.mockito.Mockito.times(2)).save(ver.capture());
+        assertEquals(com.weave.project.entity.enums.DocumentSubtype.SCREEN_DESIGN, doc.getAllValues().get(0).getDocumentSubtype());
+        assertEquals("1차 화면", ver.getAllValues().get(0).getVersionNote());
+        assertEquals(com.weave.project.entity.enums.DocumentSubtype.REFERENCE, doc.getAllValues().get(1).getDocumentSubtype());
+    }
+
+    @Test
+    @DisplayName("MSA 추가: 새 버전 등록 시 versionNote를 저장한다")
+    void savesVersionNoteWhenAddingVersion() {
+        Document document = Document.create(project, "계약서", DocumentType.CONTRACT, "CTR-001", pm.companyMemberId());
+        ReflectionTestUtils.setField(document, "documentId", UUID.randomUUID());
+        when(documentRepository.findByDocumentIdAndProject(document.getDocumentId(), project))
+                .thenReturn(java.util.Optional.of(document));
+        when(documentVersionRepository.findMaxVersionNo(document)).thenReturn(1);
+        DocumentVersionCreateRequest request = new DocumentVersionCreateRequest(fileId, null, null, "  변경 메모  ", null);
+
+        service.addVersion(project.getProjectId(), document.getDocumentId(), pm, request);
+
+        org.mockito.ArgumentCaptor<DocumentVersion> version = org.mockito.ArgumentCaptor.forClass(DocumentVersion.class);
+        verify(documentVersionRepository).save(version.capture());
+        assertEquals("변경 메모", version.getValue().getVersionNote());
+    }
+
+    @Test
+    void 세부_유형과_문서_유형이_맞지_않으면_거절한다() {
+        com.weave.global.exception.BusinessException error = org.junit.jupiter.api.Assertions.assertThrows(
+                com.weave.global.exception.BusinessException.class, () -> service.create(project.getProjectId(), pm,
+                        new DocumentCreateRequest("회의록", DocumentType.CONTRACT, fileId, null, null, null,
+                                com.weave.project.entity.enums.DocumentSubtype.MEETING_MINUTES, null)));
+        assertEquals(com.weave.project.exception.ProjectErrorCode.DOCUMENT_SUBTYPE_MISMATCH, error.getErrorCode());
     }
 
     @Test
