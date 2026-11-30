@@ -57,6 +57,11 @@ public class InternalChangeRequestController {
         return changeRequestFacade.getCurrentReviewItems(requestId);
     }
 
+    @GetMapping("/request-items/{requestItemId}/context")
+    public com.weave.changerequest.dto.RequestItemContext requestItemContext(@PathVariable UUID requestItemId) {
+        return changeRequestFacade.getRequestItemContext(requestItemId);
+    }
+
     @GetMapping("/{requestId}/review-versions/{reviewVersionId}")
     public com.weave.changerequest.dto.ReviewDetailResponse reviewDetail(
             @PathVariable UUID requestId, @PathVariable UUID reviewVersionId, @RequestParam UUID projectId) {

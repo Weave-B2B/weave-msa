@@ -18,11 +18,35 @@ import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import com.weave.run.config.InternalServiceTokenInterceptor;
 
 class InternalAgreementControllerTest {
+    private static final String TOKEN = UUID.randomUUID().toString();
     private final AgreementFacade facade = mock(AgreementFacade.class);
     private final MockMvc mvc = MockMvcBuilders.standaloneSetup(new InternalAgreementController(facade))
             .setControllerAdvice(new GlobalExceptionHandler()).build();
+
+    @Test @DisplayName("정산용 최종 예산 항목 API는 토큰과 필드 이름을 검증한다")
+    void returnsFinalizedBudgetItemsWithToken() throws Exception {
+        UUID agreement = UUID.randomUUID(), item = UUID.randomUUID(), project = UUID.randomUUID();
+        when(facade.finalizedBudgetItems(project)).thenReturn(java.util.List.of(
+                new AgreementFacade.FinalizedBudgetItem(agreement, item, new BigDecimal("12.50"), "KRW", "PAID")));
+        MockMvc secured = MockMvcBuilders.standaloneSetup(new InternalAgreementController(facade))
+                .addInterceptors(new InternalServiceTokenInterceptor(TOKEN)).setControllerAdvice(new GlobalExceptionHandler()).build();
+        secured.perform(get("/internal/v1/agreements/finalized-budget-items").param("projectId", project.toString())
+                        .header("X-Internal-Token", TOKEN))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].agreementId").value(agreement.toString()))
+                .andExpect(jsonPath("$[0].requestItemId").value(item.toString())).andExpect(jsonPath("$[0].amount").value(12.5))
+                .andExpect(jsonPath("$[0].currency").value("KRW")).andExpect(jsonPath("$[0].decision").value("PAID"));
+    }
+
+    @Test @DisplayName("정산용 최종 예산 항목 API는 토큰이 없으면 401이다")
+    void finalizedBudgetItemsWithoutTokenReturns401() throws Exception {
+        MockMvc secured = MockMvcBuilders.standaloneSetup(new InternalAgreementController(facade))
+                .addInterceptors(new InternalServiceTokenInterceptor(TOKEN)).setControllerAdvice(new GlobalExceptionHandler()).build();
+        secured.perform(get("/internal/v1/agreements/finalized-budget-items").param("projectId", UUID.randomUUID().toString()))
+                .andExpect(status().isUnauthorized());
+    }
 
     @Test
     @DisplayName("합의 항목 API는 모든 필드와 문자열 chargeType을 반환한다")
