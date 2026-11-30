@@ -1,4 +1,5 @@
 package com.weave.scope.integration;
+import java.net.InetAddress;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -31,6 +32,6 @@ class HttpScopeIdentityGatewayTest {
     @Test @DisplayName("원격 403을 그대로 전달한다")
     void mapsForbidden() throws Exception { start(403, "{\"code\":\"GLOBAL_FORBIDDEN\",\"message\":\"m\",\"retryable\":false}"); BusinessException error = assertThrows(BusinessException.class, () -> gateway().assertProjectAccess(UUID.randomUUID(), UUID.randomUUID())); assertEquals("GLOBAL_FORBIDDEN", error.getErrorCode().getCode()); }
 
-    private HttpScopeIdentityGateway gateway() { return new HttpScopeIdentityGateway("http://localhost:" + server.getAddress().getPort(), token, Duration.ofSeconds(5)); }
-    private void start(int status, String response) throws Exception { server = HttpServer.create(new InetSocketAddress(0), 0); server.createContext("/", exchange -> { body.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)); byte[] bytes = response.getBytes(StandardCharsets.UTF_8); exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length); try (var output = exchange.getResponseBody()) { output.write(bytes); } }); server.start(); }
+    private HttpScopeIdentityGateway gateway() { return new HttpScopeIdentityGateway("http://127.0.0.1:" + server.getAddress().getPort(), token, Duration.ofSeconds(5)); }
+    private void start(int status, String response) throws Exception { server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0); server.createContext("/", exchange -> { body.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)); byte[] bytes = response.getBytes(StandardCharsets.UTF_8); exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length); try (var output = exchange.getResponseBody()) { output.write(bytes); } }); server.start(); }
 }

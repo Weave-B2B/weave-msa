@@ -1,4 +1,5 @@
 package com.weave.change.integration;
+import java.net.InetAddress;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
@@ -59,6 +60,6 @@ class HttpChangeIdentityGatewayTest {
     @Test @DisplayName("원격 500을 외부 미연결로 변환한다")
     void mapsServerError() throws Exception { start(500, ""); BusinessException error = assertThrows(BusinessException.class, () -> gateway().assertProjectAccess(UUID.randomUUID(), UUID.randomUUID())); assertEquals("CR_EXTERNAL_NOT_CONNECTED", error.getErrorCode().getCode()); }
 
-    private HttpChangeIdentityGateway gateway() { return new HttpChangeIdentityGateway("http://localhost:" + server.getAddress().getPort(), token, Duration.ofSeconds(5)); }
-    private void start(int status, String response) throws Exception { server = HttpServer.create(new InetSocketAddress(0), 0); server.createContext("/", exchange -> { path.set(exchange.getRequestURI().getPath()); body.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)); byte[] bytes = response.getBytes(StandardCharsets.UTF_8); exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length); try (var output = exchange.getResponseBody()) { output.write(bytes); } }); server.start(); }
+    private HttpChangeIdentityGateway gateway() { return new HttpChangeIdentityGateway("http://127.0.0.1:" + server.getAddress().getPort(), token, Duration.ofSeconds(5)); }
+    private void start(int status, String response) throws Exception { server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0); server.createContext("/", exchange -> { path.set(exchange.getRequestURI().getPath()); body.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)); byte[] bytes = response.getBytes(StandardCharsets.UTF_8); exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length); try (var output = exchange.getResponseBody()) { output.write(bytes); } }); server.start(); }
 }

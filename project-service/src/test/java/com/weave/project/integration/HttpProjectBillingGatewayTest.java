@@ -1,4 +1,5 @@
 package com.weave.project.integration;
+import java.net.InetAddress;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -76,7 +77,7 @@ class HttpProjectBillingGatewayTest {
     @DisplayName("빈 projectIds는 HTTP 요청 없이 빈 Map을 반환한다")
     void returnsEmptyWithoutRequest() {
         AtomicInteger requests = new AtomicInteger();
-        ProjectBillingGateway gateway = new HttpProjectBillingGateway("http://localhost:1", token, Duration.ofMillis(200));
+        ProjectBillingGateway gateway = new HttpProjectBillingGateway("http://127.0.0.1:1", token, Duration.ofMillis(200));
         assertEquals(Map.of(), gateway.getProjectUnbilledSummaries(List.of()));
         assertEquals(0, requests.get());
     }
@@ -94,7 +95,7 @@ class HttpProjectBillingGatewayTest {
             server = null;
         }
         BusinessException refused = assertThrows(BusinessException.class,
-                () -> new HttpProjectBillingGateway("http://localhost:1", token, Duration.ofMillis(200))
+                () -> new HttpProjectBillingGateway("http://127.0.0.1:1", token, Duration.ofMillis(200))
                         .getProjectUnbilledSummaries(List.of(UUID.randomUUID())));
         assertEquals("PROJECT_EXTERNAL_NOT_CONNECTED", refused.getErrorCode().getCode());
     }
@@ -129,11 +130,11 @@ class HttpProjectBillingGatewayTest {
     }
 
     private ProjectBillingGateway gateway(Duration timeout) {
-        return new HttpProjectBillingGateway("http://localhost:" + server.getAddress().getPort(), token, timeout);
+        return new HttpProjectBillingGateway("http://127.0.0.1:" + server.getAddress().getPort(), token, timeout);
     }
 
     private void start(com.sun.net.httpserver.HttpHandler handler) throws IOException {
-        server = HttpServer.create(new InetSocketAddress(0), 0);
+        server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/", handler);
         server.start();
     }

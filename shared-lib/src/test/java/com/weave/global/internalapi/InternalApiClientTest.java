@@ -1,4 +1,5 @@
 package com.weave.global.internalapi;
+import java.net.InetAddress;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -144,7 +145,7 @@ class InternalApiClientTest {
         BusinessException timeout = assertThrows(BusinessException.class, () -> new InternalApiClient(baseUrl(), token, Duration.ofMillis(200), GlobalErrorCode.SERVICE_UNAVAILABLE).get("/slow", Item.class));
         assertNotNull(timeout.getCause());
         assertFalse(timeout.getMessage().contains(token));
-        BusinessException refused = assertThrows(BusinessException.class, () -> new InternalApiClient("http://localhost:1", token, Duration.ofMillis(200), GlobalErrorCode.SERVICE_UNAVAILABLE).get("/items", Item.class));
+        BusinessException refused = assertThrows(BusinessException.class, () -> new InternalApiClient("http://127.0.0.1:1", token, Duration.ofMillis(200), GlobalErrorCode.SERVICE_UNAVAILABLE).get("/items", Item.class));
         assertNotNull(refused.getCause());
     }
 
@@ -157,7 +158,7 @@ class InternalApiClientTest {
         logger.addAppender(appender);
         try {
             BusinessException exception = assertThrows(BusinessException.class,
-                    () -> new InternalApiClient("http://localhost:1", token, Duration.ofMillis(200), GlobalErrorCode.SERVICE_UNAVAILABLE)
+                    () -> new InternalApiClient("http://127.0.0.1:1", token, Duration.ofMillis(200), GlobalErrorCode.SERVICE_UNAVAILABLE)
                             .get("/token-check?memberId={memberId}", Item.class, "00000000-0000-0000-0000-000000000099"));
             assertNotNull(exception.getCause());
             assertTrue(appender.list.stream().allMatch(event -> !event.getFormattedMessage().contains(token)));
@@ -199,8 +200,8 @@ class InternalApiClientTest {
 
     private void assertNotConnected(Runnable executable) { BusinessException exception = assertThrows(BusinessException.class, executable::run); assertEquals(GlobalErrorCode.SERVICE_UNAVAILABLE, exception.getErrorCode()); assertFalse(exception.getMessage().contains(token)); }
     private InternalApiClient client() { return new InternalApiClient(baseUrl(), token, Duration.ofSeconds(1), GlobalErrorCode.SERVICE_UNAVAILABLE); }
-    private String baseUrl() { return "http://localhost:" + server.getAddress().getPort(); }
-    private void start(com.sun.net.httpserver.HttpHandler handler) throws IOException { server = HttpServer.create(new InetSocketAddress(0), 0); server.createContext("/", handler); server.start(); }
+    private String baseUrl() { return "http://127.0.0.1:" + server.getAddress().getPort(); }
+    private void start(com.sun.net.httpserver.HttpHandler handler) throws IOException { server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0); server.createContext("/", handler); server.start(); }
     private static void respond(HttpExchange exchange, int status, String body) throws IOException { byte[] bytes = body.getBytes(StandardCharsets.UTF_8); exchange.getResponseHeaders().set("Content-Type", "application/json"); exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length); if (bytes.length > 0) exchange.getResponseBody().write(bytes); exchange.close(); }
     private record Item(String value) {}
     private record Request(String name) {}

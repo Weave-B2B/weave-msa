@@ -1,4 +1,5 @@
 package com.weave.project.integration;
+import java.net.InetAddress;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -93,7 +94,7 @@ class HttpProjectIdentityGatewayTest {
         server.stop(0);
         server = null;
         AtomicReference<Integer> requests = new AtomicReference<>(0);
-        HttpProjectIdentityGateway emptyGateway = new HttpProjectIdentityGateway("http://localhost:1", token, Duration.ofMillis(200));
+        HttpProjectIdentityGateway emptyGateway = new HttpProjectIdentityGateway("http://127.0.0.1:1", token, Duration.ofMillis(200));
         assertEquals(Map.of(), emptyGateway.getProjectManagers(List.of()));
         assertEquals(0, requests.get());
     }
@@ -145,9 +146,9 @@ class HttpProjectIdentityGatewayTest {
         assertExternalError(() -> gateway(Duration.ofMillis(200)).assertProjectAccess(UUID.randomUUID(), UUID.randomUUID()));
     }
 
-    private HttpProjectIdentityGateway gateway(Duration timeout) { return new HttpProjectIdentityGateway("http://localhost:" + server.getAddress().getPort(), token, timeout); }
+    private HttpProjectIdentityGateway gateway(Duration timeout) { return new HttpProjectIdentityGateway("http://127.0.0.1:" + server.getAddress().getPort(), token, timeout); }
     private void assertExternalError(Executable action) { BusinessException exception = assertThrows(BusinessException.class, action); assertEquals("PROJECT_EXTERNAL_NOT_CONNECTED", exception.getErrorCode().getCode()); }
-    private void start(com.sun.net.httpserver.HttpHandler handler) throws IOException { server = HttpServer.create(new InetSocketAddress(0), 0); server.createContext("/", handler); server.start(); }
+    private void start(com.sun.net.httpserver.HttpHandler handler) throws IOException { server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0); server.createContext("/", handler); server.start(); }
     private static void capture(HttpExchange exchange, AtomicReference<String> method, AtomicReference<String> path, AtomicReference<String> body, AtomicReference<String> receivedToken, int status, String response) throws IOException { method.set(exchange.getRequestMethod()); path.set(exchange.getRequestURI().getPath()); body.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)); receivedToken.set(exchange.getRequestHeaders().getFirst("X-Internal-Token")); respond(exchange, status, response); }
     private static void respond(HttpExchange exchange, int status, String body) throws IOException { byte[] bytes = body.getBytes(StandardCharsets.UTF_8); exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length); try (var output = exchange.getResponseBody()) { output.write(bytes); } }
 }

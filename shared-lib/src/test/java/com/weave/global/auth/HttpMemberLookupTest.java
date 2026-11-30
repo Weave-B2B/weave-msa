@@ -1,4 +1,5 @@
 package com.weave.global.auth;
+import java.net.InetAddress;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -77,7 +78,7 @@ class HttpMemberLookupTest {
             port = socket.getLocalPort();
         }
         HttpMemberLookup lookup = new HttpMemberLookup(RestClient.builder().build(),
-                new IdentityProperties("http://localhost:" + port, Duration.ofMillis(200)), "secret");
+                new IdentityProperties("http://127.0.0.1:" + port, Duration.ofMillis(200)), "secret");
         assertThatThrownBy(() -> lookup.find(user, session, company)).isInstanceOf(BusinessException.class)
                 .satisfies(e -> assertEquals(GlobalErrorCode.SERVICE_UNAVAILABLE, ((BusinessException) e).getErrorCode()));
     }
@@ -85,7 +86,7 @@ class HttpMemberLookupTest {
     @Test
     @DisplayName("identity 응답이 timeout보다 늦으면 503으로 변환한다")
     void convertsTimeoutToServiceUnavailable() throws Exception {
-        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.createContext("/internal/v1/auth/members", exchange -> {
             try { Thread.sleep(500); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
             exchange.sendResponseHeaders(200, 0);
@@ -97,7 +98,7 @@ class HttpMemberLookupTest {
             factory.setConnectTimeout(Duration.ofMillis(200));
             factory.setReadTimeout(Duration.ofMillis(200));
             HttpMemberLookup lookup = new HttpMemberLookup(RestClient.builder().requestFactory(factory).build(),
-                    new IdentityProperties("http://localhost:" + server.getAddress().getPort(), Duration.ofMillis(200)), "secret");
+                    new IdentityProperties("http://127.0.0.1:" + server.getAddress().getPort(), Duration.ofMillis(200)), "secret");
             assertThatThrownBy(() -> lookup.find(user, session, company)).isInstanceOf(BusinessException.class)
                     .satisfies(e -> assertEquals(GlobalErrorCode.SERVICE_UNAVAILABLE, ((BusinessException) e).getErrorCode()));
         } finally {

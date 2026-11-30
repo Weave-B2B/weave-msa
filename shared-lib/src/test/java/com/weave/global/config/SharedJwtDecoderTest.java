@@ -1,4 +1,5 @@
 package com.weave.global.config;
+import java.net.InetAddress;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -43,7 +44,7 @@ class SharedJwtDecoderTest {
         generator.initialize(2048);
         var pair = generator.generateKeyPair();
         var other = generator.generateKeyPair();
-        HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         try {
             byte[] modulus = ((RSAPublicKey) pair.getPublic()).getModulus().toByteArray();
             if (modulus[0] == 0) modulus = java.util.Arrays.copyOfRange(modulus, 1, modulus.length);
@@ -57,7 +58,7 @@ class SharedJwtDecoderTest {
                 exchange.close();
             });
             server.start();
-            JwtDecoder rsDecoder = configuration.sharedJwtDecoder("", "http://localhost:" + server.getAddress().getPort() + "/.well-known/jwks.json");
+            JwtDecoder rsDecoder = configuration.sharedJwtDecoder("", "http://127.0.0.1:" + server.getAddress().getPort() + "/.well-known/jwks.json");
             assertThat(rsDecoder.decode(rsToken(pair, "current", true)).getSubject()).isNotBlank();
             assertThatThrownBy(() -> rsDecoder.decode(rsToken(other, "current", true))).isInstanceOf(JwtException.class);
             assertThatThrownBy(() -> rsDecoder.decode(rsToken(pair, null, true))).isInstanceOf(JwtException.class);
@@ -70,7 +71,7 @@ class SharedJwtDecoderTest {
     @Test
     @DisplayName("JWKS URI만 있으면 HS256 없이 시작한다")
     void jwksOnlyStartsWithoutSecret() throws Exception {
-        HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         try {
             server.createContext("/jwks", exchange -> {
                 byte[] body = "{\"keys\":[]}".getBytes(StandardCharsets.UTF_8);
@@ -79,7 +80,7 @@ class SharedJwtDecoderTest {
                 exchange.close();
             });
             server.start();
-            assertThat(configuration.sharedJwtDecoder("", "http://localhost:" + server.getAddress().getPort() + "/jwks")).isNotNull();
+            assertThat(configuration.sharedJwtDecoder("", "http://127.0.0.1:" + server.getAddress().getPort() + "/jwks")).isNotNull();
         } finally {
             server.stop(0);
         }
