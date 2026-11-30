@@ -136,7 +136,11 @@ for t in change_request review_version request_source request_item change_agreem
 done
 verify="$(psql_db -d "$db_name" -At < scripts/cutover/change/02-verify.sql)"
 echo "  02-verify.sql 결과: ${verify:-(0행, 차이 없음)}"
-[[ -z "$verify" ]]
+if [[ -n "$verify" ]]; then
+    echo 'change 02-verify.sql에서 차이가 발견되었습니다:' >&2
+    printf '%s\n' "$verify" >&2
+    exit 1
+fi
 if psql_db -d "$db_name" < scripts/cutover/change/01-migrate.sql >/dev/null 2>"$work_dir/repeat.err"; then
     echo '  두 번째 실행이 멈추지 않았다' >&2; exit 1
 fi
@@ -176,7 +180,10 @@ capi="http://localhost:$port_change"
 body="{\"projectIds\":[\"$project_id\"]}"
 expect 200 '내부 API 변경 요청 건수' -X POST "$capi/internal/v1/change-requests/counts" -H "X-Internal-Token: $internal_token" -H 'Content-Type: application/json' -d "$body"
 echo "    열린 요청·전체: $(field "['$project_id']['openCount']") / $(field "['$project_id']['totalCount']") (기대 1 / 1)"
-[[ "$(field "['$project_id']['totalCount']")" == 1 ]]
+if [[ "$(field "['$project_id']['totalCount']")" != 1 ]]; then
+    echo 'change 내부 API 변경 요청 건수가 기대값과 다릅니다' >&2
+    exit 1
+fi
 expect 200 '내부 API 합의 항목' "$capi/internal/v1/agreements/items/00000000-0000-0000-0000-000000000816" -H "X-Internal-Token: $internal_token"
 echo "    금액·통화: $(field "['agreedAmount']") $(field "['currency']") (기대 123456 KRW), 프로젝트 같음: $([[ "$(field "['projectId']")" == "$project_id" ]] && echo 예 || echo 아니오)"
 expect 200 '사용자 API 변경 요청 목록(모놀리스 access 토큰 그대로)' "$capi/api/v1/projects/$project_id/change-requests" -H "Authorization: Bearer $access" -H "X-Company-Id: $company_id"
