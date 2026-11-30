@@ -2,6 +2,7 @@ package com.weave.project.entity;
 
 import com.weave.global.util.BusinessTime;
 import com.weave.project.entity.enums.DocumentType;
+import com.weave.project.entity.enums.DocumentSubtype;
 import jakarta.persistence.*;
 import java.time.OffsetDateTime;
 import java.util.UUID;
@@ -35,6 +36,10 @@ public class Document {
     @Column(name = "document_type", nullable = false, length = 30)
     private DocumentType documentType;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "document_subtype", nullable = false, length = 40)
+    private DocumentSubtype documentSubtype;
+
     /** 문서 코드 — 등록할 때 프로젝트 안에서 유형별로 발급 (예: CTR-001). 화면에는 버전과 함께 CTR-001-v1로 보인다 */
     @Column(name = "document_code", length = 30)
     private String documentCode;
@@ -48,11 +53,21 @@ public class Document {
 
     public static Document create(Project project, String documentTitle, DocumentType documentType,
                                   String documentCode, UUID createdBy) {
+        return create(project, documentTitle, documentType, null, documentCode, createdBy);
+    }
+
+    /** subtype을 비우면 유형의 대표 세부 유형. 유형과 짝이 맞지 않으면 IllegalArgumentException */
+    public static Document create(Project project, String documentTitle, DocumentType documentType,
+                                  DocumentSubtype subtype, String documentCode, UUID createdBy) {
+        if (subtype != null && subtype.documentType() != documentType) {
+            throw new IllegalArgumentException("세부 유형과 문서 유형이 맞지 않습니다: " + subtype + " / " + documentType);
+        }
         Document document = new Document();
-        document.documentCode = documentCode;
+        document.documentSubtype = subtype != null ? subtype : DocumentSubtype.defaultFor(documentType);
         document.project = project;
         document.documentTitle = documentTitle;
         document.documentType = documentType;
+        document.documentCode = documentCode;
         document.createdAt = BusinessTime.now();
         document.createdBy = createdBy;
         return document;

@@ -96,11 +96,23 @@ public class DocumentVersion {
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
 
+    @Column(name = "version_note", length = 1000)
+    private String versionNote;
+
+    public String getVersionNote() { return versionNote; }
+
     /** 새 버전은 바로 색인 요청 상태(PENDING)로 만든다 */
     public static DocumentVersion create(Document document, FileObject fileObject, int documentVersionNo,
                                          DocumentApprovalStatus approvalStatus, LocalDate effectiveDate,
                                          UUID createdBy) {
+        return create(document, fileObject, documentVersionNo, approvalStatus, effectiveDate, null, createdBy);
+    }
+
+    public static DocumentVersion create(Document document, FileObject fileObject, int documentVersionNo,
+                                         DocumentApprovalStatus approvalStatus, LocalDate effectiveDate,
+                                         String versionNote, UUID createdBy) {
         DocumentVersion version = new DocumentVersion();
+        version.versionNote = versionNote == null || versionNote.isBlank() ? null : versionNote.trim();
         version.document = document;
         version.fileObject = fileObject;
         version.documentVersionNo = documentVersionNo;

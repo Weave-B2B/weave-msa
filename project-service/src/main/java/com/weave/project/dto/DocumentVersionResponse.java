@@ -21,12 +21,20 @@ public record DocumentVersionResponse(
         String extractionVersion,
         List<Integer> includedBaselineVersionNos,
         OffsetDateTime createdAt,
-        UUID createdBy
+        UUID createdBy,
+        /** 등록·변경 메모 (#126) */
+        String versionNote,
+        /** 등록자 이름 (#126) */
+        String createdByName
 ) {
     public static DocumentVersionResponse of(DocumentVersion v, List<Integer> includedBaselineVersionNos) {
+        return of(v, includedBaselineVersionNos, null);
+    }
+    public static DocumentVersionResponse of(DocumentVersion v, List<Integer> includedBaselineVersionNos, String createdByName) {
         return new DocumentVersionResponse(v.getDocumentVersionId(), v.getDocumentVersionNo(),
                 v.getFileObject().getFileObjectId(), v.getFileObject().getOriginalFilename(),
                 v.getDocumentApprovalStatus(), v.getDocumentEffectiveDate(), v.getExtractionStatus(),
-                v.getExtractionVersion(), includedBaselineVersionNos, v.getCreatedAt(), v.getCreatedBy());
+                v.getExtractionVersion(), includedBaselineVersionNos, v.getCreatedAt(), v.getCreatedBy(),
+                v.getVersionNote(), createdByName);
     }
 }

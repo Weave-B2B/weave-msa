@@ -15,5 +15,7 @@ public class NotConnectedProjectIdentityGateway implements ProjectIdentityGatewa
     public Optional<ProjectRole> getProjectRole(UUID a, UUID b) { throw unavailable(); }
     public Set<UUID> getProjectIdsOf(UUID a) { throw unavailable(); }
     public Map<UUID,List<MemberSummary>> getProjectManagers(Collection<UUID> a) { throw unavailable(); }
+    public Map<UUID, MemberSummary> getMemberSummaries(Collection<UUID> a) { throw unavailable(); }
     public void recordAudit(AuditRecord a) { throw unavailable(); }
+    public void assertChangeRequestPermission(UUID a, UUID b, String c) { throw unavailable(); }
 }

@@ -99,6 +99,17 @@ class HttpProjectIdentityGatewayTest {
     }
 
     @Test
+    @DisplayName("구성원 요약을 등록자 응답 필드로 매핑한다")
+    void getsMemberSummaries() throws IOException {
+        UUID member = UUID.randomUUID();
+        start(exchange -> respond(exchange, 200, "{\"" + member + "\":{\"companyMemberId\":\"" + member
+                + "\",\"memberName\":\"Ada\",\"memberEmail\":\"ada@example.com\"}}"));
+        Map<UUID, ProjectIdentityGateway.MemberSummary> result = gateway(Duration.ofSeconds(5)).getMemberSummaries(List.of(member));
+        assertEquals("Ada", result.get(member).memberName());
+        assertEquals("ada@example.com", result.get(member).memberEmail());
+    }
+
+    @Test
     @DisplayName("감사 기록을 ISO 시간과 before after Map으로 보낸다")
     void recordsAudit() throws IOException {
         AtomicReference<String> method = new AtomicReference<>();

@@ -34,7 +34,15 @@ public class HttpProjectIdentityGateway implements ProjectIdentityGateway {
         var response = client.post("/internal/v1/auth/project-managers/query", Map.of("projectIds", ids), new org.springframework.core.ParameterizedTypeReference<Map<UUID,List<MemberSummary>>>() {});
         return response;
     }
+    public Map<UUID, MemberSummary> getMemberSummaries(Collection<UUID> ids) {
+        if (ids.isEmpty()) return Map.of();
+        return client.post("/internal/v1/auth/members/summaries/query", Map.of("companyMemberIds", ids),
+                new org.springframework.core.ParameterizedTypeReference<Map<UUID, MemberSummary>>() {});
+    }
     public void recordAudit(AuditRecord record) { client.postNoContent("/internal/v1/auth/audits", record); }
+    public void assertChangeRequestPermission(UUID member, UUID project, String action) {
+        client.postNoContent("/internal/v1/auth/change-request-permissions/check", Map.of("companyMemberId", member, "projectId", project, "action", action));
+    }
     record MemberResponse(UUID projectMemberId) {}
     record RoleResponse(String role) {}
 }

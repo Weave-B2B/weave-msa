@@ -23,6 +23,8 @@ import com.weave.project.entity.Document;
 import com.weave.project.entity.DocumentVersion;
 import com.weave.project.entity.Project;
 import com.weave.project.entity.enums.BaselineStatus;
+import com.weave.project.entity.enums.DocumentApprovalStatus;
+import com.weave.project.entity.enums.DocumentType;
 import com.weave.project.entity.enums.DocumentRoleDisplay;
 import com.weave.project.entity.enums.JudgmentRole;
 import com.weave.project.exception.ProjectErrorCode;
@@ -59,6 +61,8 @@ import java.util.stream.Collectors;
  *   <li>기준 종료: 지우지 않고 ENDED. 다음에 문서를 넣으면 새 기준선이 시작된다.</li>
  * </ul>
  * 초안(DRAFT) 버전도 기준선에 넣을 수 있고 화면에는 "검토 중"으로 보인다.
+ * 단, 요청에 confirmBaselineDocuments=true를 주면 (문서·기준선 최종 화면, #125) 판단 근거(BASELINE)로 넣는 버전을
+ * 확정본(APPROVED)으로 처리하고, 회의·보고·참고(OTHER) 문서는 참고용만 허용한다. AI는 BASELINE+APPROVED만 판정 기준으로 쓴다.
  */
 @Service
 @RequiredArgsConstructor
@@ -74,7 +78,7 @@ public class BaselineService {
     private final DocumentRepository documentRepository;
     private final DocumentVersionRepository documentVersionRepository;
     private final ProjectAccessChecker accessChecker;
-    private final ProjectChangeRequestGateway projectChangeRequestGateway;
+    private final ProjectChangeRequestGateway changeRequestFacade;
     private final ApplicationEventPublisher eventPublisher;
 
     // ===== 새 기준선 =====
@@ -82,7 +86,12 @@ public class BaselineService {
     /** A-18 새 기준선 생성 — 새로운 기준 생성 / 기준 수정하기 (이 프로젝트의 PM) */
     @Transactional
     public BaselineCreateResponse create(UUID projectId, CurrentMember member, BaselineCreateRequest request) {
-        Project project = accessChecker.getProjectAsPmForUpdate(projectId, member);
+        Project project = request.confirms()
+                ? accessChecker.getProjectForBaselineChange(projectId, member, true)
+                : accessChecker.getProjectAsPmForUpdate(projectId, member);
+        if (request.confirms()) {
+            confirmBaselineVersions(project, request.resolvedDocuments());
+        }
         BaselineCreateResponse created = createBaseline(project, request.resolvedDocuments(),
                 request.baselineEffectiveDate(), request.changeReason(), member.companyMemberId());
         if (request.changeAgreementId() != null) {
@@ -103,21 +112,10 @@ public class BaselineService {
                 change.changeReason(), createdBy);
     }
 
-    @Transactional
-    public BaselineCreateResponse createWithNewVersionFromAgreement(Project project, DocumentVersion newVersion,
-                                                                    BaselineChangeRequest change, UUID createdBy) {
-        return createWithNewVersion(project, newVersion, JudgmentRole.BASELINE, change.baselineEffectiveDate(), change.changeReason(), createdBy, true);
-    }
-
     /** A-12·A-13 기준선 변경 옵션. 호출하는 쪽에서 프로젝트를 잠근 상태여야 한다 */
     @Transactional
     public BaselineCreateResponse createWithNewVersion(Project project, DocumentVersion newVersion, JudgmentRole role,
                                                        LocalDate effectiveDate, String changeReason, UUID createdBy) {
-        return createWithNewVersion(project, newVersion, role, effectiveDate, changeReason, createdBy, false);
-    }
-
-    private BaselineCreateResponse createWithNewVersion(Project project, DocumentVersion newVersion, JudgmentRole role,
-                                                       LocalDate effectiveDate, String changeReason, UUID createdBy, boolean fromAgreement) {
         UUID documentId = newVersion.getDocument().getDocumentId();
         List<BaselineDocumentInput> inputs = new ArrayList<>();
         findActive(project).ifPresent(current -> baselineDocumentRepository.findWithVersionByBaseline(current).stream()
@@ -125,7 +123,19 @@ public class BaselineService {
                 .forEach(bd -> inputs.add(new BaselineDocumentInput(bd.getDocumentVersion().getDocumentVersionId(),
                         bd.getJudgmentRole()))));
         inputs.add(new BaselineDocumentInput(newVersion.getDocumentVersionId(), role));
-        return createBaseline(project, inputs, effectiveDate, changeReason, createdBy, fromAgreement);
+        return createBaseline(project, inputs, effectiveDate, changeReason, createdBy);
+    }
+
+    @Transactional
+    public BaselineCreateResponse createWithNewVersionFromAgreement(Project project, DocumentVersion version,
+            BaselineChangeRequest change, UUID createdBy) {
+        UUID documentId = version.getDocument().getDocumentId();
+        List<BaselineDocumentInput> inputs = new ArrayList<>();
+        findActive(project).ifPresent(current -> baselineDocumentRepository.findWithVersionByBaseline(current).stream()
+                .filter(bd -> !bd.getDocumentVersion().getDocument().getDocumentId().equals(documentId))
+                .forEach(bd -> inputs.add(new BaselineDocumentInput(bd.getDocumentVersion().getDocumentVersionId(), bd.getJudgmentRole()))));
+        inputs.add(new BaselineDocumentInput(version.getDocumentVersionId(), JudgmentRole.BASELINE));
+        return createBaseline(project, inputs, change.baselineEffectiveDate(), change.changeReason(), createdBy, true);
     }
 
     // ===== 현재 기준선에서 바꾸기 (모두 새 기준선 #N+1로 기록) =====
@@ -135,8 +145,23 @@ public class BaselineService {
     public BaselineCreateResponse addDocuments(UUID projectId, UUID baselineId, CurrentMember member,
                                                List<BaselineDocumentInput> documents, LocalDate effectiveDate,
                                                String changeReason) {
-        Project project = accessChecker.getProjectAsPmForUpdate(projectId, member);
+        return addDocuments(projectId, baselineId, member, documents, effectiveDate, changeReason, false);
+    }
+
+    /** confirm=true면 추가하는 판단 근거 문서 버전을 확정본으로 처리한다 (#125) */
+    @Transactional
+    public BaselineCreateResponse addDocuments(UUID projectId, UUID baselineId, CurrentMember member,
+                                               List<BaselineDocumentInput> documents, LocalDate effectiveDate,
+                                               String changeReason, boolean confirm) {
+        // 확정 모드: 판단 근거를 넣으면 PM·관리자, 참고용만 넣으면 프로젝트 멤버도 가능 (#125)
+        Project project = confirm
+                ? accessChecker.getProjectForBaselineChange(projectId, member,
+                        documents.stream().anyMatch(d -> d.roleOrDefault() == JudgmentRole.BASELINE))
+                : accessChecker.getProjectAsPmForUpdate(projectId, member);
         Baseline current = getCurrentBaseline(project, baselineId);
+        if (confirm) {
+            confirmBaselineVersions(project, documents);
+        }
         Set<UUID> addedDocumentIds = resolveVersions(project, documents).stream()
                 .map(v -> v.getDocument().getDocumentId()).collect(Collectors.toSet());
         List<BaselineDocumentInput> inputs = new ArrayList<>();
@@ -154,10 +179,24 @@ public class BaselineService {
     @Transactional
     public BaselineCreateResponse changeDocumentRole(UUID projectId, UUID baselineId, UUID documentVersionId,
                                                      CurrentMember member, JudgmentRole role, String changeReason) {
-        Project project = accessChecker.getProjectAsPmForUpdate(projectId, member);
+        return changeDocumentRole(projectId, baselineId, documentVersionId, member, role, changeReason, false);
+    }
+
+    /** confirm=true면 판단 근거로 바꿀 때 그 버전을 확정본으로 처리한다 (#125) */
+    @Transactional
+    public BaselineCreateResponse changeDocumentRole(UUID projectId, UUID baselineId, UUID documentVersionId,
+                                                     CurrentMember member, JudgmentRole role, String changeReason,
+                                                     boolean confirm) {
+        // 판단 역할 변경은 AI 판정 기준을 바꾸므로 확정 모드에서도 PM·관리자만 (#125)
+        Project project = confirm
+                ? accessChecker.getProjectForBaselineChange(projectId, member, true)
+                : accessChecker.getProjectAsPmForUpdate(projectId, member);
         Baseline current = getCurrentBaseline(project, baselineId);
         List<BaselineDocumentInput> inputs = currentInputs(current);
         requireIncluded(inputs, documentVersionId);
+        if (confirm) {
+            confirmBaselineVersions(project, List.of(new BaselineDocumentInput(documentVersionId, role)));
+        }
         List<BaselineDocumentInput> changed = inputs.stream()
                 .map(in -> in.documentVersionId().equals(documentVersionId)
                         ? new BaselineDocumentInput(documentVersionId, role) : in)
@@ -240,7 +279,7 @@ public class BaselineService {
         Project project = accessChecker.getProjectAsMember(projectId, member);
         Baseline baseline = getBaseline(project, baselineId);
         return new ReanalysisTargetResponse(baseline.getBaselineId(), baseline.getBaselineVersionNo(),
-                projectChangeRequestGateway.countReanalysisTargets(baseline.getBaselineId()));
+                changeRequestFacade.countReanalysisTargets(baseline.getBaselineId()));
     }
 
     /** 현재 기준선에 들어 있는 문서 ID (A-11 includedInCurrentBaseline) */
@@ -342,12 +381,31 @@ public class BaselineService {
         UUID previousBaselineId = previous == null ? null : previous.getBaselineId();
         // 이전 기준선으로 검토 중이던 진행 중 변경 요청 수 (B). 첫 기준선이면 대상이 없다
         int reanalysisTargetCount = previousBaselineId == null ? 0
-                : Math.toIntExact(projectChangeRequestGateway.countReanalysisTargets(previousBaselineId));
+                : Math.toIntExact(changeRequestFacade.countReanalysisTargets(previousBaselineId));
         // B가 같은 트랜잭션(BEFORE_COMMIT)에서 받아 대상 CR을 재분석 필요로 표시한다
         eventPublisher.publishEvent(new BaselineChangedEvent(project.getProjectId(), previousBaselineId,
                 baseline.getBaselineId(), baseline.getBaselineVersionNo(), createdBy, baseline.getCreatedAt(), fromAgreement));
         return new BaselineCreateResponse(baseline.getBaselineId(), baseline.getBaselineVersionNo(),
                 previousBaselineId, reanalysisTargetCount, processingWarnings(versions));
+    }
+
+    /**
+     * 판단 근거(BASELINE)로 넣는 버전을 확정본(APPROVED)으로 처리한다 (#125, 정책: 판단 근거로 넣기 = 확정).
+     * 회의·보고·참고(OTHER) 문서는 판단 근거가 될 수 없다. 참고용(REFERENCE)은 승인 상태를 바꾸지 않는다.
+     */
+    private void confirmBaselineVersions(Project project, List<BaselineDocumentInput> inputs) {
+        List<BaselineDocumentInput> judged = inputs.stream()
+                .filter(in -> in.roleOrDefault() == JudgmentRole.BASELINE).toList();
+        if (judged.isEmpty()) {
+            return;
+        }
+        List<DocumentVersion> versions = resolveVersions(project, judged);
+        if (versions.stream().anyMatch(v -> v.getDocument().getDocumentType() == DocumentType.OTHER)) {
+            throw new BusinessException(ProjectErrorCode.BASELINE_ROLE_NOT_ALLOWED);
+        }
+        versions.stream()
+                .filter(v -> v.getDocumentApprovalStatus() != DocumentApprovalStatus.APPROVED)
+                .forEach(v -> v.changeApprovalStatus(DocumentApprovalStatus.APPROVED));
     }
 
     /** 색인이 끝나지 않은 문서는 경고만 하고 기준선에는 그대로 넣는다 */

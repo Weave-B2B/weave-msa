@@ -2,6 +2,7 @@ package com.weave.project.dto;
 
 import com.weave.project.entity.enums.DocumentApprovalStatus;
 import com.weave.project.entity.enums.DocumentType;
+import com.weave.project.entity.enums.DocumentSubtype;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -20,9 +21,20 @@ import java.util.UUID;
 public record DocumentCreateRequest(
         @NotBlank @Size(max = 500) String documentTitle,
         @NotNull DocumentType documentType,
+        DocumentSubtype documentSubtype,
         @NotNull UUID fileObjectId,
         DocumentApprovalStatus documentApprovalStatus,
         LocalDate documentEffectiveDate,
+        @Size(max = 1000) String versionNote,
         @Valid BaselineApplyRequest baselineApply
 ) {
+    public DocumentCreateRequest(String title, DocumentType type, UUID fileId, DocumentApprovalStatus status,
+                                 LocalDate effectiveDate, BaselineApplyRequest baseline,
+                                 DocumentSubtype subtype, String note) {
+        this(title, type, subtype, fileId, status, effectiveDate, note, baseline);
+    }
+    public DocumentCreateRequest(String title, DocumentType type, UUID fileId, DocumentApprovalStatus status,
+                                 LocalDate effectiveDate, BaselineApplyRequest baseline) {
+        this(title, type, null, fileId, status, effectiveDate, null, baseline);
+    }
 }

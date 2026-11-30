@@ -165,6 +165,29 @@ public class ProjectServiceInternalController {
         return project.getChunks(body.ids());
     }
 
+    @PostMapping("/labels/query")
+    public Map<UUID, com.weave.project.dto.ProjectLabel> labels(@RequestBody InternalProjectDtos.Ids body) {
+        return project.getProjectLabels(body.ids());
+    }
+
+    @PostMapping("/rate-versions/query")
+    public List<ProjectFacade.AppliedRateVersion> appliedRateVersions(@RequestBody InternalProjectDtos.RateVersions body) {
+        return project.findAppliedRateVersions(body.projectId(), body.roleRateIds());
+    }
+
+    @GetMapping("/{projectId}/baselines/{baselineId}/version")
+    public ResponseEntity<Integer> baselineVersion(@PathVariable UUID projectId, @PathVariable UUID baselineId) {
+        return optional(project.findBaselineVersionNo(projectId, baselineId));
+    }
+
+    @GetMapping("/{projectId}/financial-context")
+    public ProjectFacade.FinancialContext financialContext(@PathVariable UUID projectId) { return project.financialContext(projectId); }
+
+    @GetMapping("/{projectId}/financial-basis")
+    public ResponseEntity<com.weave.project.dto.ProjectMarginDtos.Basis> financialBasis(@PathVariable UUID projectId) {
+        return optional(project.financialBasis(projectId));
+    }
+
     // findChunk 창구 → ProjectFacade.findChunk
     @GetMapping("/document-chunks/find")
     public ResponseEntity<InternalProjectDtos.ChunkId> chunk(@RequestParam UUID documentVersionId,

@@ -15,6 +15,10 @@ public interface ProjectRepository extends JpaRepository<Project, UUID> {
 
     Optional<Project> findByProjectIdAndCompanyId(UUID projectId, UUID companyId);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select p from Project p where p.projectId = :projectId")
+    Optional<Project> findByProjectIdForUpdate(@Param("projectId") UUID projectId);
+
     /** A-02·A-03·A-05: 회사의 프로젝트 (필터·탭 건수는 서비스에서 계산) */
     List<Project> findByCompanyIdOrderByCreatedAtDesc(UUID companyId);
 

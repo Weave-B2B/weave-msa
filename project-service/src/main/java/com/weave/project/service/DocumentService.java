@@ -20,6 +20,7 @@ import com.weave.project.entity.enums.DocumentApprovalStatus;
 import com.weave.project.entity.enums.DocumentCategory;
 import com.weave.project.entity.enums.DocumentType;
 import com.weave.project.exception.ProjectErrorCode;
+import com.weave.project.integration.ProjectIdentityGateway;
 import com.weave.project.repository.BaselineDocumentRepository;
 import com.weave.project.repository.DocumentRepository;
 import com.weave.project.repository.DocumentVersionRepository;
@@ -28,10 +29,12 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -57,6 +60,7 @@ public class DocumentService {
     private final BaselineService baselineService;
     private final DocumentIngestRequester ingestRequester;
     private final ProjectAccessChecker accessChecker;
+    private final ObjectProvider<ProjectIdentityGateway> projectIdentityGatewayProvider;
 
     /** A-12 문서 등록 — 첫 버전 (이 프로젝트의 PM) */
     @Transactional
@@ -65,11 +69,15 @@ public class DocumentService {
         FileObject file = request.documentType().isImpactOnly()
                 ? fileObjectService.getImpactWorkbookFile(project, request.fileObjectId())
                 : fileObjectService.getContractDocumentFile(project, request.fileObjectId());
+        if (request.documentSubtype() != null && request.documentSubtype().documentType() != request.documentType()) {
+            throw new BusinessException(ProjectErrorCode.DOCUMENT_SUBTYPE_MISMATCH);
+        }
         Document document = documentRepository.save(Document.create(project, request.documentTitle().trim(),
-                request.documentType(), issueDocumentCode(project, request.documentType()), member.companyMemberId()));
+                request.documentType(), request.documentSubtype(), issueDocumentCode(project, request.documentType()),
+                member.companyMemberId()));
         DocumentVersion version = documentVersionRepository.save(DocumentVersion.create(document, file, 1,
                 approvalOrDraft(request.documentApprovalStatus()), request.documentEffectiveDate(),
-                member.companyMemberId()));
+                request.versionNote(), member.companyMemberId()));
         return afterVersionCreated(project, version, request.baselineApply(), member);
     }
 
@@ -85,7 +93,7 @@ public class DocumentService {
         int versionNo = documentVersionRepository.findMaxVersionNo(document) + 1;
         DocumentVersion version = documentVersionRepository.save(DocumentVersion.create(document, file, versionNo,
                 approvalOrDraft(request.documentApprovalStatus()), request.documentEffectiveDate(),
-                member.companyMemberId()));
+                request.versionNote(), member.companyMemberId()));
         return afterVersionCreated(project, version, request.baselineApply(), member);
     }
 
@@ -113,9 +121,10 @@ public class DocumentService {
                 : documentVersionRepository.findLatestByDocuments(documents.getContent()).stream()
                 .collect(Collectors.toMap(v -> v.getDocument().getDocumentId(), Function.identity()));
         Set<UUID> inCurrentBaseline = baselineService.findCurrentBaselineDocumentIds(project);
+        Map<UUID, String> names = memberNames(documents.getContent().stream().map(Document::getCreatedBy).toList());
         List<DocumentSummaryResponse> content = documents.getContent().stream()
                 .map(d -> DocumentSummaryResponse.of(d, latest.get(d.getDocumentId()),
-                        inCurrentBaseline.contains(d.getDocumentId())))
+                        inCurrentBaseline.contains(d.getDocumentId()), names.get(d.getCreatedBy())))
                 .toList();
         return PageResponse.of(documents, content);
     }
@@ -218,8 +227,26 @@ public class DocumentService {
         for (Object[] row : baselineDocumentRepository.findBaselineVersionNos(versions)) {
             baselineNos.computeIfAbsent((UUID) row[0], k -> new ArrayList<>()).add((Integer) row[1]);
         }
+        Map<UUID, String> names = memberNames(versions.stream().map(DocumentVersion::getCreatedBy).toList());
         return versions.stream()
-                .map(v -> DocumentVersionResponse.of(v, baselineNos.getOrDefault(v.getDocumentVersionId(), List.of())))
+                .map(v -> DocumentVersionResponse.of(v, baselineNos.getOrDefault(v.getDocumentVersionId(), List.of()),
+                        names.get(v.getCreatedBy())))
                 .toList();
+    }
+
+    /** 등록자 이름 (#126). 조회에 실패해도 목록은 이름 없이 돌려준다 */
+    private Map<UUID, String> memberNames(Collection<UUID> companyMemberIds) {
+        List<UUID> ids = companyMemberIds.stream().filter(java.util.Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        try {
+            Map<UUID, String> names = new HashMap<>();
+            projectIdentityGatewayProvider.getObject().getMemberSummaries(ids)
+                    .forEach((id, member) -> names.put(id, member.memberName()));
+            return names;
+        } catch (RuntimeException e) {
+            return Map.of();
+        }
     }
 }

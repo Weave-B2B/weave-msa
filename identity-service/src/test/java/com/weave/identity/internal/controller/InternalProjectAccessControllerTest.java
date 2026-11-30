@@ -110,6 +110,22 @@ class InternalProjectAccessControllerTest {
     }
 
     @Test
+    @DisplayName("구성원 요약 조회는 등록자 필드를 반환하고 토큰 없이는 401이다")
+    void memberSummariesReturnContractFieldsAndRequireToken() throws Exception {
+        when(facade.getMemberSummaries(List.of(member))).thenReturn(Map.of(member,
+                new MemberSummary(member, "Ada", "ada@example.com")));
+        mvc.perform(post("/internal/v1/auth/members/summaries/query").header("X-Internal-Token", TOKEN)
+                .contentType("application/json").content("{\"companyMemberIds\":[\"" + member + "\"]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$['" + member + "'].companyMemberId").value(member.toString()))
+                .andExpect(jsonPath("$['" + member + "'].memberName").value("Ada"))
+                .andExpect(jsonPath("$['" + member + "'].memberEmail").value("ada@example.com"));
+        mvc.perform(post("/internal/v1/auth/members/summaries/query").contentType("application/json")
+                .content("{\"companyMemberIds\":[\"" + member + "\"]}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     @DisplayName("승인자 조회는 내부 토큰과 MemberSummary 응답을 사용한다")
     void approversRequireInternalTokenAndReturnSummaries() throws Exception {
         when(facade.getApprovers(project)).thenReturn(List.of(new MemberSummary(member, "Ada", "ada@example.com")));
