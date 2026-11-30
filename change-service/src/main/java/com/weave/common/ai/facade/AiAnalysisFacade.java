@@ -48,6 +48,11 @@ public class AiAnalysisFacade {
         return aiAnalysisService.request(reviewVersionId, requestedBy, "IMPACT", input);
     }
 
+    /** A 문서 검토(#127). subjectId = document_review_id (ai_analysis의 대상 ID 칸에 넣는다) */
+    public AiJobView requestDocumentReview(UUID documentReviewId, UUID requestedBy, JsonNode input) {
+        return aiAnalysisService.request(documentReviewId, requestedBy, "DOC_REVIEW", input);
+    }
+
     public AiAnalysisView getAnalysis(UUID aiAnalysisId) { return aiAnalysisService.get(aiAnalysisId); }
 
     public Map<UUID, LatestAnalysisView> getLatestAnalyses(Collection<UUID> reviewVersionIds, String analysisType) {

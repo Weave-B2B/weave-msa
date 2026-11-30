@@ -13,6 +13,7 @@ import com.weave.scope.service.JudgmentService;
 import com.weave.scope.service.ScopeAccessChecker;
 import com.weave.scope.service.ScopeAuditRecorder;
 import com.weave.scope.service.ScopeSummaryService;
+import com.weave.scope.service.DocumentJudgmentRefService;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -40,7 +41,7 @@ import static org.mockito.Mockito.when;
 @DataJpaTest
 @ContextConfiguration(classes = ChangeServiceApplication.class)
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
-@Import({ScopeSummaryService.class, JudgmentService.class, ScopeFacade.class, ScopeAnalysisResultReader.class})
+@Import({ScopeSummaryService.class, JudgmentService.class, ScopeFacade.class, ScopeAnalysisResultReader.class, DocumentJudgmentRefService.class})
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
 class ConfirmedJudgmentPersistenceTest {
 

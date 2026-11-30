@@ -42,10 +42,18 @@ class ChangeRequestListServiceTitleTest {
         return cr;
     }
 
-    private RequestSourceRepository.SourceTitle row(UUID id, String title) {
-        return new RequestSourceRepository.SourceTitle() {
+    private RequestSourceRepository.ListSource row(UUID id, String title) {
+        return row(id, title, "EMAIL", OffsetDateTime.parse("2026-10-28T09:00:00+09:00"));
+    }
+
+    private RequestSourceRepository.ListSource row(UUID id, String title, String channel, OffsetDateTime receivedAt) {
+        return new RequestSourceRepository.ListSource() {
             public UUID getChangeRequestId() { return id; }
             public String getTitle() { return title; }
+            public String getRequester() { return title == null ? null : "고객 " + title; }
+            public String getChannel() { return channel; }
+            public OffsetDateTime getReceivedAt() { return receivedAt; }
+            public String getSummary() { return title == null ? null : title + " 요약"; }
         };
     }
 
@@ -59,7 +67,7 @@ class ChangeRequestListServiceTitleTest {
                 .thenReturn(new PageImpl<>(List.of(analyzed, pending)));
         when(scopeFacade.summarize(any())).thenReturn(Map.of());
         UUID id = analyzed.getChangeRequestId();
-        when(requestSourceRepository.findTitles(any())).thenReturn(List.of(
+        when(requestSourceRepository.findListSources(any())).thenReturn(List.of(
                 row(id, "검색 필터·영문 상세페이지"), row(id, "회신 일정 조정"), row(pending.getChangeRequestId(), null)));
 
         var items = service.getList(analyzed.getProjectId(), UUID.randomUUID(),
@@ -68,5 +76,32 @@ class ChangeRequestListServiceTitleTest {
         assertThat(items.get(0).title()).isEqualTo("상품 검색 기능 및 영문 상세페이지 추가 검토 요청");
         assertThat(items.get(0).aiTitle()).isEqualTo("검색 필터·영문 상세페이지");
         assertThat(items.get(1).aiTitle()).isNull();
+    }
+
+    @Test
+    @DisplayName("목록 항목에 첫 원문의 요청자·채널·수신 시각·요약과 출처 최대 3건을 싣는다")
+    @SuppressWarnings("unchecked")
+    void listsFirstSourceAndUpToThreeSources() {
+        ChangeRequest cr = changeRequest("리뷰 기능 추가");
+        ChangeRequest empty = changeRequest("원문 없음");
+        when(changeRequestRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(cr, empty)));
+        when(scopeFacade.summarize(any())).thenReturn(Map.of());
+        UUID id = cr.getChangeRequestId();
+        OffsetDateTime first = OffsetDateTime.parse("2026-10-28T09:00:00+09:00");
+        when(requestSourceRepository.findListSources(any())).thenReturn(List.of(
+                row(id, "첫 메일", "EMAIL", first), row(id, "회신", "EMAIL", first.plusHours(1)),
+                row(id, "통화", "PHONE", first.plusHours(2)), row(id, "추가 회신", "EMAIL", first.plusHours(3))));
+
+        var items = service.getList(cr.getProjectId(), UUID.randomUUID(),
+                new ChangeRequestListQuery(null, null, null, null, null, null, null, null)).items();
+
+        assertThat(items.get(0).requester()).isEqualTo("고객 첫 메일");
+        assertThat(items.get(0).channel()).isEqualTo("EMAIL");
+        assertThat(items.get(0).receivedAt()).isEqualTo(first);
+        assertThat(items.get(0).summary()).isEqualTo("첫 메일 요약");
+        assertThat(items.get(0).sources()).extracting(s -> s.channel()).containsExactly("EMAIL", "EMAIL", "PHONE");
+        assertThat(items.get(1).requester()).isNull();
+        assertThat(items.get(1).sources()).isEmpty();
     }
 }

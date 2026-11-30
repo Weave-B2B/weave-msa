@@ -7,7 +7,7 @@ import java.util.UUID;
 /** #22에서 구현할 change-service 문서 검토·판정 창구. */
 public interface ProjectDocumentReviewGateway {
     AiJob requestDocumentReview(UUID documentReviewId, UUID requestedBy, JsonNode input);
-    List<DocumentJudgmentRef> getAiJudgmentRefs(UUID projectId, List<UUID> documentVersionIds);
+    List<DocumentJudgmentRef> getAiJudgmentRefs(UUID projectId, List<UUID> documentChunkIds);
 
     record AiJob(UUID aiAnalysisId, String status) {}
     record DocumentJudgmentRef(UUID changeRequestId, String crNumber, String changeRequestTitle,

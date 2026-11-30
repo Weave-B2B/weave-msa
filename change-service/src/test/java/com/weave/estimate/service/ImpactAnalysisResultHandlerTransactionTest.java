@@ -11,6 +11,7 @@ import com.weave.common.ai.facade.AiResultHandler;
 import com.weave.common.ai.repository.AiAnalysisRepository;
 import com.weave.common.ai.service.AiAnalysisService;
 import com.weave.estimate.integration.EstimateAuthorizationGateway;
+import com.weave.estimate.integration.EstimateProjectGateway;
 import com.weave.estimate.entity.EstimateLine;
 import com.weave.estimate.exception.EstimateErrorCode;
 import com.weave.estimate.repository.EstimateLineRepository;
@@ -53,6 +54,7 @@ class ImpactAnalysisResultHandlerTransactionTest {
     private final EstimateLineRepository lines = mock(EstimateLineRepository.class);
     private final ChangeRequestFacade requests = mock(ChangeRequestFacade.class);
     private final EstimateAuthorizationGateway access = mock(EstimateAuthorizationGateway.class);
+    private final EstimateProjectGateway projects = mock(EstimateProjectGateway.class);
     private final MemoryTransactionManager transactions = new MemoryTransactionManager();
     private final AiAnalysis analysis = AiAnalysis.queued(reviewId, "IMPACT", "{}", "hash", actorId, OffsetDateTime.now(clock));
     private final EstimateService estimates;
@@ -62,7 +64,7 @@ class ImpactAnalysisResultHandlerTransactionTest {
         when(requests.getReviewContext(reviewId)).thenReturn(new ReviewContext(reviewId, projectId, UUID.randomUUID()));
         when(requests.getReviewItems(reviewId)).thenReturn(new ReviewItemsResponse(reviewId, UUID.randomUUID(), projectId, null,
                 List.of(), List.of(new ReviewItemsResponse.Item(itemId, itemId, "task", "function", null, null, null, "AI"))));
-        estimates = proxy(new EstimateService(lines, null, null, requests, access, null, clock, null));
+        estimates = proxy(new EstimateService(lines, null, projects, requests, access, null, clock, null));
         AiAnalysisRepository repository = mock(AiAnalysisRepository.class);
         ReflectionTestUtils.setField(analysis, "aiAnalysisId", analysisId);
         when(repository.findById(analysisId)).thenReturn(Optional.of(analysis));

@@ -4,6 +4,7 @@ import com.weave.agreement.dto.InternalAgreementItemResponse;
 import com.weave.agreement.dto.InternalAgreementProjectResponse;
 import com.weave.agreement.facade.AgreementFacade;
 import java.util.UUID;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -21,4 +22,17 @@ public class InternalAgreementController {
     public InternalAgreementProjectResponse project(@PathVariable UUID agreementId) {
         return new InternalAgreementProjectResponse(facade.getAgreement(agreementId).projectId());
     }
+
+    @GetMapping("/internal/v1/agreements/finalized-amounts")
+    public List<AgreementFacade.FinalizedAgreementAmount> finalizedAmounts(@RequestParam UUID projectId) {
+        return facade.listFinalizedAmounts(projectId);
+    }
+
+    @PostMapping("/internal/v1/agreements/finalized-items/exists")
+    public Exists finalizedItems(@RequestBody Ids request) {
+        return new Exists(facade.hasFinalizedItems(request.ids()));
+    }
+
+    public record Ids(List<UUID> ids) {}
+    public record Exists(boolean exists) {}
 }

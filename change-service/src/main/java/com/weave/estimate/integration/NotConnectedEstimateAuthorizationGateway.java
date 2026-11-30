@@ -14,4 +14,5 @@ public class NotConnectedEstimateAuthorizationGateway implements EstimateAuthori
     public void assertCanAnalyzeChangeRequest(UUID actor, UUID project) { throw unavailable(); }
     public void assertProjectAccess(UUID actor, UUID project) { throw unavailable(); }
     public void assertCanApprove(UUID actor, UUID project) { throw unavailable(); }
+    public java.util.List<MemberSummary> getApprovers(UUID project) { throw unavailable(); }
 }

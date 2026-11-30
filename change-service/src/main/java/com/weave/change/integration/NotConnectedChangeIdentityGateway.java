@@ -15,4 +15,6 @@ public class NotConnectedChangeIdentityGateway implements ChangeIdentityGateway 
     public void assertChangeRequestPermission(UUID actor, UUID project, ChangeRequestAction action) { throw unavailable(); }
     public void validateAssignee(UUID project, UUID assignee) { throw unavailable(); }
     public void recordAudit(AuditRecord record) { throw unavailable(); }
+    public java.util.List<MemberSummary> getApprovers(UUID projectId) { throw unavailable(); }
+    public java.util.Set<UUID> getProjectIdsOf(UUID memberId) { throw unavailable(); }
 }

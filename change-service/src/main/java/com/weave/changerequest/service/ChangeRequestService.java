@@ -15,6 +15,7 @@ import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
+import jakarta.persistence.EntityManager;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,11 +28,16 @@ import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class ChangeRequestService {
+    private final EntityManager entityManager;
+
+    private static final Pattern SEQUENTIAL_CR_NUMBER_PATTERN = Pattern.compile("^CR-(\\d+)$");
 
     private final ChangeRequestAuditService audit;
 
@@ -69,6 +75,8 @@ public class ChangeRequestService {
         }
 
         projectFacade.requireProject(projectId);
+        entityManager.createNativeQuery("select pg_advisory_xact_lock(hashtextextended(cast(? as text), 0))")
+                .setParameter(1, projectId).getSingleResult();
         commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.CREATE);
         if (request.assigneeMemberId() != null) {
             commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.ASSIGN);
@@ -81,7 +89,7 @@ public class ChangeRequestService {
         ChangeRequest changeRequest = ChangeRequest.create(
                 projectId,
                 request.assigneeMemberId(),
-                "CR-" + UUID.randomUUID(),
+                nextCrNumber(projectId),
                 request.title(),
                 request.priority(),
                 initialProgressStatus,
@@ -164,6 +172,28 @@ public class ChangeRequestService {
                     "초기 상태가 올바르지 않습니다."
             );
         }
+    }
+
+    private String nextCrNumber(UUID projectId) {
+        int maxSequence = 0;
+        for (String existing : changeRequestRepository.findCrNumbersByProjectId(projectId)) {
+            if (existing == null) {
+                continue;
+            }
+            Matcher matcher = SEQUENTIAL_CR_NUMBER_PATTERN.matcher(existing);
+            if (!matcher.matches()) {
+                continue;
+            }
+            try {
+                int parsed = Integer.parseInt(matcher.group(1));
+                if (parsed > maxSequence) {
+                    maxSequence = parsed;
+                }
+            } catch (NumberFormatException ignored) {
+                // 정수로 표현할 수 없는 긴 숫자형 번호는 순번 계산에서 제외한다.
+            }
+        }
+        return String.format("CR-%02d", maxSequence + 1);
     }
 
     private String calculateSourceHash(String originalText) {

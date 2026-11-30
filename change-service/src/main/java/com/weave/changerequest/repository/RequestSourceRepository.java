@@ -5,6 +5,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.OffsetDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -29,17 +30,22 @@ public interface RequestSourceRepository
     /** 같은 외부 스레드로 가장 먼저 수집된 원문 — 회신을 붙일 변경 요청을 찾는다 */
     Optional<RequestSource> findFirstByExternalThreadIdOrderByCreatedAtAsc(String externalThreadId);
 
-    /** 변경 요청별 원문 제목을 수집 순서대로 (목록의 AI 제목은 첫 원문 기준, #115) */
+    /** 변경 요청별 원문 출처를 수집 순서대로 (목록의 AI 제목·출처는 첫 원문 기준, #115·#124) */
     @Query("""
-            select s.changeRequest.changeRequestId as changeRequestId, s.title as title
+            select s.changeRequest.changeRequestId as changeRequestId, s.title as title,
+                   s.requester as requester, s.requestChannel as channel, s.receivedAt as receivedAt, s.summary as summary
             from RequestSource s
             where s.changeRequest.changeRequestId in :changeRequestIds
             order by s.createdAt asc, s.requestSourceId asc
             """)
-    List<SourceTitle> findTitles(@Param("changeRequestIds") Collection<UUID> changeRequestIds);
+    List<ListSource> findListSources(@Param("changeRequestIds") Collection<UUID> changeRequestIds);
 
-    interface SourceTitle {
+    interface ListSource {
         UUID getChangeRequestId();
         String getTitle();
+        String getRequester();
+        String getChannel();
+        OffsetDateTime getReceivedAt();
+        String getSummary();
     }
 }

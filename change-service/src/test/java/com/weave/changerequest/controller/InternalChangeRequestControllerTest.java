@@ -9,6 +9,7 @@ import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.changerequest.service.ReanalysisMarker;
 import com.weave.global.exception.GlobalExceptionHandler;
 import com.weave.run.config.InternalServiceTokenInterceptor;
+import com.weave.run.facade.OrchestrationFacade;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,13 +23,14 @@ class InternalChangeRequestControllerTest {
     private static final String TOKEN = UUID.randomUUID().toString();
     private final ChangeRequestFacade facade = mock(ChangeRequestFacade.class);
     private final ReanalysisMarker marker = mock(ReanalysisMarker.class);
+    private final OrchestrationFacade orchestrationFacade = mock(OrchestrationFacade.class);
     private MockMvc mvc;
     private final UUID project = UUID.randomUUID();
     private final UUID baseline = UUID.randomUUID();
 
     @BeforeEach
     void setUp() {
-        mvc = MockMvcBuilders.standaloneSetup(new InternalChangeRequestController(facade, mock(ReanalysisMarker.class)))
+        mvc = MockMvcBuilders.standaloneSetup(new InternalChangeRequestController(facade, marker, orchestrationFacade))
                 .addInterceptors(new InternalServiceTokenInterceptor(TOKEN))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
     }
@@ -70,7 +72,7 @@ class InternalChangeRequestControllerTest {
     @DisplayName("기준선 변경을 처리하고 표시 개수를 반환한다")
     void baselineChangedReturnsMarkedCount() throws Exception {
         when(marker.markForBaselineChange(project, baseline)).thenReturn(4L);
-        mvc = MockMvcBuilders.standaloneSetup(new InternalChangeRequestController(facade, marker))
+        mvc = MockMvcBuilders.standaloneSetup(new InternalChangeRequestController(facade, marker, orchestrationFacade))
                 .addInterceptors(new InternalServiceTokenInterceptor(TOKEN))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
         mvc.perform(post("/internal/v1/change-requests/baseline-changed")
@@ -86,7 +88,7 @@ class InternalChangeRequestControllerTest {
     @Test
     @DisplayName("기준선 변경 projectId 누락은 400이다")
     void baselineChangedWithoutProjectIdReturns400() throws Exception {
-        mvc = MockMvcBuilders.standaloneSetup(new InternalChangeRequestController(facade, marker))
+        mvc = MockMvcBuilders.standaloneSetup(new InternalChangeRequestController(facade, marker, orchestrationFacade))
                 .addInterceptors(new InternalServiceTokenInterceptor(TOKEN))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
         mvc.perform(post("/internal/v1/change-requests/baseline-changed")
@@ -100,7 +102,7 @@ class InternalChangeRequestControllerTest {
     @Test
     @DisplayName("기준선 변경 토큰 누락과 오류는 401이다")
     void baselineChangedWithoutOrWithWrongTokenReturns401() throws Exception {
-        mvc = MockMvcBuilders.standaloneSetup(new InternalChangeRequestController(facade, marker))
+        mvc = MockMvcBuilders.standaloneSetup(new InternalChangeRequestController(facade, marker, orchestrationFacade))
                 .addInterceptors(new InternalServiceTokenInterceptor(TOKEN))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
         String body = "{\"projectId\":\"" + project + "\",\"newBaselineId\":\"" + UUID.randomUUID()

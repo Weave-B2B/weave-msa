@@ -11,10 +11,13 @@ public interface ChangeIdentityGateway {
     void assertChangeRequestPermission(UUID actorMemberId, UUID projectId, ChangeRequestAction action);
     void validateAssignee(UUID projectId, UUID assigneeMemberId);
     void recordAudit(AuditRecord record);
+    java.util.List<MemberSummary> getApprovers(UUID projectId);
+    java.util.Set<UUID> getProjectIdsOf(UUID memberId);
 
     enum ChangeRequestAction { READ, CREATE, UPDATE, ASSIGN, ANALYZE }
 
     record AuditRecord(UUID companyId, UUID projectId, String targetType, UUID targetId,
                        String action, UUID changedBy, Map<String, Object> before,
                        Map<String, Object> after, String reason, OffsetDateTime occurredAt) {}
+    record MemberSummary(UUID companyMemberId, String memberName, String memberEmail) {}
 }

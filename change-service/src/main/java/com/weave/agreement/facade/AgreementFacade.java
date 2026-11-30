@@ -11,6 +11,10 @@ import com.weave.agreement.repository.ChangeAgreementRepository;
 import com.weave.agreement.service.AgreementService;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.util.Collection;
+import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
@@ -65,6 +69,27 @@ public class AgreementFacade {
                 agreement.getAgreementCommercialDecision(), agreement.getAgreedAmount(),
                 agreement.getAgreementCurrency(), agreement.getCompletionRequired(),
                 agreement.getAcceptanceRequired(), agreement.getFinalizedAt(), items);
+    }
+
+    public record FinalizedBudgetItem(UUID agreementId,UUID requestItemId,BigDecimal amount,String currency,String decision) {}
+    public java.util.List<FinalizedBudgetItem> finalizedBudgetItems(UUID projectId) {
+        return agreementRepository.findByProjectIdOrderByFinalizedAtAsc(projectId).stream().flatMap(a ->
+            agreementItemRepository.findByChangeAgreementChangeAgreementId(a.getChangeAgreementId()).stream().map(i ->
+                new FinalizedBudgetItem(a.getChangeAgreementId(),i.getRequestItemId(),i.getAgreedAmount(),a.getAgreementCurrency(),a.getAgreementCommercialDecision().name()))).toList();
+    }
+
+    public record FinalizedAgreementAmount(UUID agreementId, BigDecimal amount,
+                                           String currency, OffsetDateTime finalizedAt) {}
+
+    public List<FinalizedAgreementAmount> listFinalizedAmounts(UUID projectId) {
+        return agreementRepository.findByProjectIdOrderByFinalizedAtAsc(projectId).stream()
+                .map(agreement -> new FinalizedAgreementAmount(agreement.getChangeAgreementId(),
+                        agreement.getAgreedAmount(), agreement.getAgreementCurrency(), agreement.getFinalizedAt()))
+                .toList();
+    }
+
+    public boolean hasFinalizedItems(Collection<UUID> stableItemKeys) {
+        return !stableItemKeys.isEmpty() && agreementItemRepository.existsByStableItemKeyIn(stableItemKeys);
     }
 
     /**

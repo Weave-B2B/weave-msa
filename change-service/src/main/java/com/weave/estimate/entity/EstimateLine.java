@@ -1,5 +1,6 @@
 package com.weave.estimate.entity;
 
+import com.weave.estimate.dto.EstimateEffortRule;
 import jakarta.persistence.*;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
@@ -50,8 +51,21 @@ public class EstimateLine {
     @Column(name = "selling_rate_snapshot", nullable = false, precision = 18, scale = 2)
     private BigDecimal sellingRateSnapshot;
 
+    @Column(name = "billable", nullable = false)
+    private boolean billable = true;
+
+    public void setBillable(boolean billable) { this.billable = billable; }
+
     @Column(name = "assumptions", columnDefinition = "text")
     private String assumptions;
+
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "effort_rule", columnDefinition = "jsonb", updatable = false)
+    private EstimateEffortRule effortRule;
+
+    public void recordEffortRule(EstimateEffortRule rule) {
+        this.effortRule = rule;
+    }
 
     @Column(name = "shared_work_key", length = 120)
     private String sharedWorkKey;

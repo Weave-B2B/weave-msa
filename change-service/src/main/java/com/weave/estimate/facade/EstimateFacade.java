@@ -7,6 +7,7 @@ import com.weave.estimate.dto.InternalApprovalView;
 import com.weave.estimate.exception.EstimateErrorCode;
 import com.weave.estimate.repository.InternalApprovalRepository;
 import com.weave.estimate.service.EstimateService;
+import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.global.exception.BusinessException;
 import java.util.Collection;
 import java.util.List;
@@ -25,6 +26,11 @@ public class EstimateFacade {
 
     private final InternalApprovalRepository internalApprovalRepository;
     private final EstimateService estimateService;
+    private final ChangeRequestFacade changeRequestFacade;
+
+    public boolean isCurrentEstimateReview(UUID changeRequestId, UUID reviewVersionId) {
+        return changeRequestFacade.isCurrentEstimateReview(changeRequestId, reviewVersionId);
+    }
 
     public List<EstimateLineResponse> syncEstimateLines(
             UUID reviewVersionId,
@@ -51,6 +57,11 @@ public class EstimateFacade {
 
     public void assertCalculationApprovable(UUID reviewVersionId) {
         estimateService.assertCalculationApprovable(reviewVersionId);
+    }
+
+    /** 승인 확정 여부와 별개로, 현재 정책·단가표에 유효한 공식 계산인지 확인한다. */
+    public boolean isCalculationCurrent(UUID reviewVersionId, JsonNode pricing) {
+        return estimateService.isCalculationCurrent(reviewVersionId, pricing);
     }
 
     /** 저장된 산정 라인으로 만든 계산식 v1 스냅샷(금액·소요 영업일). 라인이 없으면 null. */

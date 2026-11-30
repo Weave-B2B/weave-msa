@@ -55,6 +55,18 @@ public class HttpEstimateProjectGateway implements EstimateProjectGateway {
                 new Workbook(documentVersionId, sha256), projectId);
     }
 
+    @Override public java.util.Map<UUID, ProjectLabel> getProjectLabels(java.util.Collection<UUID> projectIds) {
+        return client.post("/internal/v1/projects/labels/query", new Ids(projectIds), new ParameterizedTypeReference<>() {});
+    }
+    @Override public Optional<Integer> findBaselineVersionNo(UUID projectId, UUID baselineId) {
+        return client.getOptional("/internal/v1/projects/{projectId}/baselines/{baselineId}/version", Integer.class, projectId, baselineId);
+    }
+    @Override public List<AppliedRateVersion> findAppliedRateVersions(UUID projectId, java.util.Collection<UUID> roleRateIds) {
+        return client.post("/internal/v1/projects/rate-versions/query", new RateVersionQuery(projectId, roleRateIds), new ParameterizedTypeReference<>() {});
+    }
+
     private record Workbook(UUID documentVersionId, String sha256) {
     }
+    private record Ids(java.util.Collection<UUID> ids) {}
+    private record RateVersionQuery(UUID projectId, java.util.Collection<UUID> roleRateIds) {}
 }

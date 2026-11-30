@@ -51,6 +51,10 @@ public class HttpScopeProjectGateway implements ScopeProjectGateway {
         return client.get("/internal/v1/projects/baselines/{id}/summary", BaselineSummary.class, baselineId);
     }
 
+    @Override public UUID getCurrentBaselineId(UUID projectId) {
+        return client.get("/internal/v1/projects/{id}/baseline/current", Current.class, projectId).baselineId();
+    }
+
     @Override
     public Optional<ProjectMembershipContext> findMembershipContext(UUID projectId) {
         return client.getOptional("/internal/v1/projects/{id}/membership", ProjectMembershipContext.class, projectId);
@@ -61,4 +65,5 @@ public class HttpScopeProjectGateway implements ScopeProjectGateway {
 
     private record ChunkId(UUID documentChunkId) {
     }
+    private record Current(UUID baselineId) {}
 }

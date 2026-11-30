@@ -67,8 +67,8 @@ public final class PricingCalculator {
             if (line == null || line.role() == null || line.md() == null) throw invalid("lines require role and md");
             if (!ROLES.contains(line.role())) throw invalid("unknown role " + line.role());
             BigDecimal md = line.md();
-            if (md.signum() < 0 || md.multiply(TWO).remainder(BigDecimal.ONE).signum() != 0) {
-                throw invalid("md must be >=0 in 0.5 steps: " + md.toPlainString());
+            if (md.signum() < 0 || md.multiply(BigDecimal.valueOf(4)).remainder(BigDecimal.ONE).signum() != 0) {
+                throw invalid("md must be >=0 in 0.25 steps: " + md.toPlainString());
             }
             String key = line.key() == null || line.key().isBlank() ? "L" + position : line.key();
             if (!keys.add(key)) throw invalid("duplicate line key " + key);
@@ -160,10 +160,15 @@ public final class PricingCalculator {
         }
         long contingencyWon = contingency == null || contingency.ratio() == null ? 0
                 : won(BigDecimal.valueOf(discounted).multiply(ratio(contingency.ratio(), "contingency ratio")));
-        long supply = discounted + contingencyWon;
+        BigDecimal surchargeRatio = adjustments.surchargeRatio() == null ? BigDecimal.ZERO : ratio(adjustments.surchargeRatio(), "surcharge_ratio");
+        long surcharge = won(BigDecimal.valueOf(discounted).multiply(surchargeRatio));
+        long grossBase = discounted + contingencyWon + surcharge;
+        long supply = grossBase;
+        String quoteVatMode = adjustments.vatMode() == null ? "EXCLUSIVE" : adjustments.vatMode();
+        if (!Set.of("EXCLUSIVE", "INCLUSIVE", "EXEMPT").contains(quoteVatMode)) throw invalid("unknown vat_mode");
 
         VatPolicy vat = policy.vat();
-        boolean taxable = vat == null || vat.taxable() == null || vat.taxable();
+        boolean taxable = !"EXEMPT".equals(quoteVatMode) && (vat == null || vat.taxable() == null || vat.taxable());
         String vatRounding = vat == null || vat.rounding() == null ? "HALF_UP" : vat.rounding();
         RoundingMode vatMode = switch (vatRounding) {
             case "HALF_UP" -> RoundingMode.HALF_UP;
@@ -172,7 +177,9 @@ public final class PricingCalculator {
         };
         BigDecimal vatRatio = !taxable ? BigDecimal.ZERO
                 : ratio(vat == null || vat.ratio() == null ? new BigDecimal("0.10") : vat.ratio(), "vat ratio");
-        long vatWon = BigDecimal.valueOf(supply).multiply(vatRatio).setScale(0, vatMode).longValueExact();
+        boolean inclusive = "INCLUSIVE".equals(quoteVatMode);
+        if (inclusive) supply = BigDecimal.valueOf(grossBase).divide(BigDecimal.ONE.add(vatRatio), 0, vatMode).longValueExact();
+        long vatWon = inclusive ? grossBase - supply : BigDecimal.valueOf(supply).multiply(vatRatio).setScale(0, vatMode).longValueExact();
 
         long directCost = laborCostWon + expenseCostWon + separateCostWon;
         long profit = supply - directCost;
@@ -193,15 +200,16 @@ public final class PricingCalculator {
             if (mdByRole.containsKey(role)) mdByRoleOut.put(role, num(mdByRole.get(role)));
         }
         return new PricingResult("OK", List.of(), new Pricing(
-                FORMULA_VERSION, "KRW", false, request.rateCard().id(), num(hoursPerMd), status, expensesState,
+                FORMULA_VERSION, "KRW", inclusive, request.rateCard().id(), num(hoursPerMd), status, expensesState,
                 !reasons.isEmpty(), List.copyOf(reasons), List.copyOf(lines), num(totalMd),
                 num(totalMd.multiply(hoursPerMd)), mdByRoleOut, laborPriceWon, laborCostWon, expenseCostWon,
                 expenseBillableWon, separateAmountWon, separateCostWon, costUnknown ? null : directCost, subtotal, discountWon,
                 discounted, contingencyWon, supply, num(vatRatio), vatWon, supply + vatWon, costUnknown ? null : profit, costUnknown ? null : profitRatio,
-                costUnknown ? null : markupRatio, mdDelta, supplyDelta));
+                costUnknown ? null : markupRatio, mdDelta, supplyDelta, surcharge == 0 ? null : surcharge));
     }
 
     private static BigDecimal sellRate(LineInput line, Map<String, RateInput> rates) {
+        if (Boolean.FALSE.equals(line.billable())) return BigDecimal.ZERO;
         if (line.sellRate() != null) return line.sellRate();
         RateInput rate = rates.get(line.role());
         return rate == null ? null : rate.price();

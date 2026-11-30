@@ -472,4 +472,17 @@ class AgreementPersistenceIntegrationTest {
         assertThatThrownBy(() -> agreementFacade.validateApprovedChangeReference(changeAgreementId, projectId, UUID.randomUUID()))
                 .isInstanceOf(BusinessException.class);
     }
+    @Test void registrationDetailsRoundTripAndInvalidateContentHash() {
+        var details=new RegistrationDetails("변경 견적","고객 담당자",java.time.LocalDate.of(2026,12,1),"납기 별도 협의");
+        var created=agreementService.createVersion(new ProposalCreateRequest(reviewVersionId,"협의 문안",new BigDecimal("150000"),"KRW",null,details),actorId);
+        proposalRepository.flush();
+        var stored=proposalRepository.findById(created.proposalVersionId()).orElseThrow();
+        assertThat(stored.getRegistrationDetails()).isEqualTo(details);
+        var changed=new RegistrationDetails("변경 견적","다른 담당자",details.validUntil(),details.deliveryImpact());
+        var updated=agreementService.updateDraft(created.proposalVersionId(),new ProposalUpdateRequest("협의 문안",new BigDecimal("150000"),"KRW",changed,null,created.contentHash()),actorId);
+        assertThat(updated.contentHash()).isNotEqualTo(created.contentHash());
+        assertThat(updated.registrationDetails().recipient()).isEqualTo("다른 담당자");
+        assertThatThrownBy(()->agreementService.updateDraft(created.proposalVersionId(),new ProposalUpdateRequest("옛 변경",new BigDecimal("150000"),"KRW",details,null,created.contentHash()),actorId)).isInstanceOf(BusinessException.class);
+    }
+
 }

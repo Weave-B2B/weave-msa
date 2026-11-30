@@ -64,6 +64,10 @@ public class ScopeAnalysisResultHandler implements AiResultHandler {
     private final ItemEvidenceRepository itemEvidenceRepository;
     private final Clock clock;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private ScopeReanalysisCompletionService reanalysisCompletion;
+
+
     @Override
     public String analysisType() {
         return ScopeAnalysisService.ANALYSIS_TYPE;
@@ -94,6 +98,7 @@ public class ScopeAnalysisResultHandler implements AiResultHandler {
         }
 
         saveEvidences(aiAnalysisId, review.baselineId(), result);
+        if (reanalysisCompletion != null) reanalysisCompletion.complete(aiAnalysisId, reviewVersionId);
     }
 
     // C는 저장할 것이 없다 (실패 기록은 G). AI 실패여도 PM은 수동 근거(C-07)·판단(C-09)으로 진행할 수 있다

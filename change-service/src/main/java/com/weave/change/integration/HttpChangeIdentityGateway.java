@@ -4,6 +4,8 @@ import com.weave.changerequest.exception.ChangeRequestErrorCode;
 import com.weave.global.internalapi.InternalApiClient;
 import java.time.Duration;
 import java.util.UUID;
+import java.util.List;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.stereotype.Component;
@@ -47,6 +49,15 @@ public class HttpChangeIdentityGateway implements ChangeIdentityGateway {
     @Override
     public void recordAudit(AuditRecord record) {
         client.postNoContent("/internal/v1/auth/audits", record);
+    }
+
+    @Override
+    public List<MemberSummary> getApprovers(UUID projectId) {
+        return client.get("/internal/v1/auth/projects/{projectId}/approvers",
+                new ParameterizedTypeReference<>() {}, projectId);
+    }
+    @Override public java.util.Set<UUID> getProjectIdsOf(UUID memberId) {
+        return client.get("/internal/v1/auth/members/{memberId}/project-ids", new ParameterizedTypeReference<>() {}, memberId);
     }
 
     private void checkProjectPermission(UUID actorMemberId, UUID projectId, String permission) {

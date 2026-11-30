@@ -4,6 +4,8 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.Collection;
+import java.util.Map;
 
 /** 견적 계산에 필요한 단가 정보만 전달하는 변경 처리 소유 계약. */
 public interface EstimateProjectGateway {
@@ -16,6 +18,9 @@ public interface EstimateProjectGateway {
     List<JobRoleView> getJobRolesByProject(UUID projectId);
 
     void assertImpactWorkbookCurrent(UUID projectId, UUID documentVersionId, String sha256);
+    Map<UUID, ProjectLabel> getProjectLabels(Collection<UUID> projectIds);
+    Optional<Integer> findBaselineVersionNo(UUID projectId, UUID baselineId);
+    List<AppliedRateVersion> findAppliedRateVersions(UUID projectId, Collection<UUID> roleRateIds);
 
     record RateCardSnapshot(UUID rateCardVersionId, BigDecimal hoursPerMd, List<RoleRate> roleRates) {}
 
@@ -27,4 +32,6 @@ public interface EstimateProjectGateway {
     }
 
     record JobRoleView(UUID jobRoleId, String jobRoleCode, String jobRoleName) {}
+    record ProjectLabel(UUID projectId, String projectName, String customerName) {}
+    record AppliedRateVersion(UUID roleRateId, UUID versionId, Integer versionNo) {}
 }

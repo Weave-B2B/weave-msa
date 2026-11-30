@@ -42,9 +42,21 @@ public class ProposalVersion {
     @Column(name = "proposal_content_hash", length = 64)
     private String proposalContentHash;
 
-    @Column(name="calculation_snapshot_hash", length=64, updatable=false)
+    @Column(name="calculation_snapshot_hash", length=64)
     private String calculationSnapshotHash;
 
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON)
+    @Column(name="registration_details", columnDefinition="jsonb")
+    private com.weave.agreement.dto.AgreementDtos.RegistrationDetails registrationDetails;
+
+    public void registerDetails(com.weave.agreement.dto.AgreementDtos.RegistrationDetails details) {
+        if (frozenAt != null) throw new IllegalStateException("delivered proposal cannot be edited");
+        registrationDetails = details;
+    }
+    public void rebindCalculation(String snapshotHash) {
+        if (frozenAt != null) throw new IllegalStateException("delivered proposal cannot be edited");
+        calculationSnapshotHash = snapshotHash;
+    }
     public void bindCalculation(String snapshotHash) {
         if (calculationSnapshotHash != null) throw new IllegalStateException("calculation already bound");
         calculationSnapshotHash=snapshotHash;

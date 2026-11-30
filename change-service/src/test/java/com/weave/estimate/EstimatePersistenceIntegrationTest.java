@@ -146,6 +146,8 @@ class EstimatePersistenceIntegrationTest {
         l1.put("task", "실제 DB 저장 검증 작업");
         l1.put("role", "BE");
         l1.put("md", 2.5);
+        l1.put("assumption", "기존 API를 사용합니다.");
+        l1.putObject("effort_rule").put("kind", "general_test").put("id", "general_be_small").put("version", "test-v1");
         l1.putArray("item_ids").add(requestItemId.toString());
 
         List<EstimateLineResponse> synced = estimateService.syncEstimateLinesFromAgent3(reviewVersionId, a3Output, actorId);
@@ -153,11 +155,15 @@ class EstimatePersistenceIntegrationTest {
         UUID savedLineId = synced.get(0).estimateLineId();
 
         // 실제 DB 조회 검증
+        estimateLineRepository.flush();
+        entityManager.clear();
         List<EstimateLine> persistedLines = estimateLineRepository.findByRequestItemIdIn(List.of(requestItemId));
         assertThat(persistedLines).hasSize(1);
         assertThat(persistedLines.get(0).getTask()).isEqualTo("실제 DB 저장 검증 작업");
         assertThat(persistedLines.get(0).getEstimatedMd()).isEqualByComparingTo("2.5");
         assertThat(persistedLines.get(0).getEstimateStatus()).isEqualTo("DRAFT");
+        assertThat(persistedLines.get(0).getEffortRule()).isEqualTo(synced.get(0).effortRule());
+        assertThat(persistedLines.get(0).getEffortRule().id()).isEqualTo("general_be_small");
 
         // 2. PM이 라인 수정 (DRAFT 상태일 때 허용)
         given(changeRequestFacade.getRequestItemContext(requestItemId))
@@ -173,6 +179,13 @@ class EstimatePersistenceIntegrationTest {
         EstimateLine afterUpdate = estimateLineRepository.findById(savedLineId).orElseThrow();
         assertThat(afterUpdate.getTask()).isEqualTo("수정된 작업 내용");
         assertThat(afterUpdate.getEstimatedMd()).isEqualByComparingTo("3.0");
+        assertThat(afterUpdate.getEffortRule()).isEqualTo(synced.get(0).effortRule());
+        l1.put("md", 4);
+        l1.putObject("effort_rule").put("kind", "matched_test").put("id", "new_candidate").put("version", "test-v2");
+        var preserved = estimateService.syncImpactAnalysisCandidate(reviewVersionId, a3Output, actorId);
+        assertThat(preserved.applicationStatus().name()).isEqualTo("PRESERVED_PM_EDIT");
+        assertThat(estimateService.getEstimateSummary(reviewVersionId, actorId).lines().getFirst().effortRule())
+                .isEqualTo(synced.get(0).effortRule());
 
         // 3. PM 최종 승인 -> 라인 일괄 확정(CONFIRMED) 및 내부 결재 레코드 영속화
         UUID proposalVersionId = UUID.randomUUID();
@@ -428,6 +441,41 @@ class EstimatePersistenceIntegrationTest {
                 new com.weave.estimate.dto.EstimateDtos.ApprovalRequest("b".repeat(64), "응답 재시도"), actorId).internalApprovalId())
                 .isEqualTo(approved.internalApprovalId());
         assertThat(internalApprovalRepository.findByProposalVersionIdIn(List.of(proposalId))).hasSize(2);
+    }
+
+    @Test void twoHourNonbillableEditRoundTripsAndKeepsInternalCost() {
+        given(changeRequestFacade.getReviewItems(reviewVersionId)).willReturn(new ReviewItemsResponse(reviewVersionId,UUID.randomUUID(),projectId,UUID.randomUUID(),List.of(),List.of(new ReviewItemsResponse.Item(requestItemId,UUID.randomUUID(),"검토 항목","CHANGE",null,null,null,"CUSTOMER"))));
+        var line=estimateLineRepository.saveAndFlush(EstimateLine.create(requestItemId,roleRateBeId,jobRoleBeId,"검토 작업",BigDecimal.ONE,
+                new BigDecimal("400000"),new BigDecimal("600000"),"가정","DRAFT",actorId,OffsetDateTime.now()));
+        given(changeRequestFacade.getRequestItemContext(requestItemId)).willReturn(new RequestItemContext(requestItemId,UUID.randomUUID(),projectId,reviewVersionId,UUID.randomUUID(),null));
+        estimateService.updateEstimateLine(line.getEstimateLineId(),new EstimateLineUpdateRequest("검토 작업",jobRoleBeId,roleRateBeId,new BigDecimal("0.25"),"가정","PM 비청구 조정",false),actorId);
+        estimateLineRepository.flush();entityManager.clear();
+        var stored=estimateLineRepository.findById(line.getEstimateLineId()).orElseThrow();
+        assertThat(stored.isBillable()).isFalse();assertThat(stored.getEstimatedMd()).isEqualByComparingTo("0.25");
+        var summary=estimateService.getEstimateSummary(reviewVersionId,actorId);
+        assertThat(summary.totalPrice()).isZero();assertThat(summary.totalCost()).isEqualByComparingTo("100000");
+    }
+
+    @Test void supervisorProjectionRetainsTwoHourNonbillablePmWork() throws Exception {
+        prepareRealRunAndEdit();
+        UUID lineId=estimateLineRepository.findByRequestItemId(requestItemId).getFirst().getEstimateLineId();
+        estimateService.updateEstimateLine(lineId,new EstimateLineUpdateRequest("작업",jobRoleBeId,roleRateBeId,new BigDecimal("0.25"),"조건","비청구 검토",false),actorId);
+        var view=coordination.getCoordinatedRun(actorId,testRunId);
+        var result=runResultRepository.findByRunIdAndResultId(testRunId,view.state().agents().get("agent3").currentResultId()).orElseThrow();
+        var output=mapper.readTree(result.getResultPayload());
+        var line=output.path("estimates").path(0).path("lines").path(0);
+        assertThat(line.path("md").decimalValue()).isEqualByComparingTo("0.25");assertThat(line.path("billable").asBoolean()).isFalse();
+        assertThat(output.path("estimates").path(0).path("totals").path("price").asLong()).isZero();
+        assertThat(output.path("estimates").path(0).path("totals").path("cost").asLong()).isEqualTo(100000);
+    }
+
+    @Test void manualDraftBeforeFirstAgent3ResultDoesNotFabricateSupervisorCompletion() {
+        testChangeRequestId=UUID.randomUUID();
+        given(changeRequestFacade.getReviewContext(reviewVersionId)).willReturn(new ReviewContext(reviewVersionId,projectId,UUID.randomUUID(),null,testChangeRequestId,1,false));
+        given(changeRequestFacade.getCurrentReviewItems(testChangeRequestId)).willReturn(new com.weave.changerequest.dto.CurrentReviewItems(testChangeRequestId,projectId,reviewVersionId,List.of(requestItemId)));
+        testRunId=runState.create(actorId,new com.weave.run.dto.RunDtos.CreateRunRequest(projectId,testChangeRequestId)).runId();
+        coordination.applyEstimateEdit(reviewVersionId,actorId,"PM 수동 초안");
+        assertThat(coordination.getCoordinatedRun(actorId,testRunId).state().agents().get("agent3").currentResultId()).isNull();
     }
 
 }

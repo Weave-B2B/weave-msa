@@ -1,6 +1,7 @@
 package com.weave.run.facade;
 
 import com.weave.run.dto.orchestration.OrchestrationDtos.TriggerRequest;
+import com.weave.run.entity.AgentStatus;
 import com.weave.run.repository.AnalysisRunRepository;
 import com.weave.run.service.OrchestrationBridgeService;
 import java.util.UUID;
@@ -20,6 +21,17 @@ public class OrchestrationFacade {
     @Transactional(readOnly = true)
     public boolean hasRun(UUID changeRequestId) {
         return analysisRunRepository.findByChangeRequestId(changeRequestId).isPresent();
+    }
+
+    /** 단독 산정에는 Run이 없어도 된다. 진행 중이거나 무효화된 총괄 결과는 미리보기에 쓰지 않는다. */
+    @Transactional(readOnly = true)
+    public boolean hasInvalidatedImpact(UUID changeRequestId) {
+        return analysisRunRepository.findByChangeRequestId(changeRequestId)
+                .map(run -> run.getAgents().stream().anyMatch(agent -> agent.isStale()
+                        || agent.getStatus() == AgentStatus.RUNNING
+                        || (agent.getStatus() == AgentStatus.FAILED
+                            && agent.getCurrentResultId() != null)))
+                .orElse(false);
     }
 
     /** 기본 단가표로 Run을 만들고 전체 자동 실행한다 */

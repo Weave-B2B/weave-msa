@@ -47,6 +47,9 @@ import java.util.UUID;
 @Transactional(readOnly = true)
 public class ChangeRequestFacade {
 
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
+
     private static final List<String> CLOSED_STATUSES = List.of("CLOSED", "CANCELLED");
 
     private final ReviewVersionRepository reviewVersionRepository;
@@ -214,6 +217,43 @@ public class ChangeRequestFacade {
                         review.getReviewVersionId()
                 ))
         );
+    }
+
+    /** 재분석이 필요한 요청이나 이전 검토 버전의 산정을 현재 결과로 사용하지 않는다. */
+    public boolean isCurrentEstimateReview(UUID changeRequestId, UUID reviewVersionId) {
+        requireId(changeRequestId);
+        requireId(reviewVersionId);
+        var request = changeRequestRepository.findById(changeRequestId)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "변경 요청을 찾을 수 없습니다."));
+        return !Boolean.TRUE.equals(request.getNeedsReanalysis())
+                && !"NEEDS_REANALYSIS".equals(request.getProgressStatus())
+                && request.getReviewVersion() != null
+                && reviewVersionId.equals(request.getReviewVersion().getReviewVersionId());
+    }
+
+    /** 완료 결과 대조 중 항목·답변 수정과 같은 CR→검토 버전 순서로 잠근다. */
+    @Transactional
+    public ReviewDetailResponse lockCurrentReviewForAnalysis(UUID reviewVersionId) {
+        var context = getReviewContext(reviewVersionId);
+        var request = changeRequestRepository.findForReviewCreation(context.projectId(), context.changeRequestId())
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
+        entityManager.refresh(request, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        var review = requireReview(reviewVersionId);
+        entityManager.refresh(review, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        if (request.getReviewVersion() == null || !reviewVersionId.equals(request.getReviewVersion().getReviewVersionId())
+                || review.getFrozenAt() != null) return null;
+        return getReviewDetail(context.projectId(), context.changeRequestId(), reviewVersionId);
+    }
+
+    /** 호출자는 분석 원본과 현재 입력이 같음을 먼저 검증해야 한다. */
+    @Transactional
+    public boolean completeReanalysis(UUID reviewVersionId, long itemRevision, long questionRevision, UUID latestSourceId) {
+        var locked = lockCurrentReviewForAnalysis(reviewVersionId);
+        if (locked == null || locked.itemRevision() != itemRevision || locked.questionRevision() != questionRevision
+                || !Objects.equals(latestSourceId, getLatestSourceContext(locked.changeRequestId()).requestSourceId())) return false;
+        var request = changeRequestRepository.findById(locked.changeRequestId()).orElseThrow();
+        request.clearNeedsReanalysis();
+        return true;
     }
 
     /** 현재 유효 항목만 반환한다. */

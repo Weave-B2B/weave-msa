@@ -14,6 +14,7 @@ public interface ScopeProjectGateway {
     Optional<UUID> findChunk(UUID documentVersionId, String paragraphRef, Integer pageNumber);
 
     BaselineSummary getBaselineSummary(UUID baselineId);
+    UUID getCurrentBaselineId(UUID projectId);
 
     Optional<ProjectMembershipContext> findMembershipContext(UUID projectId);
 

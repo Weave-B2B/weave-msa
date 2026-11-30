@@ -18,6 +18,10 @@ public interface ChangeProjectGateway {
     void validateAgreementEvidenceFiles(UUID projectId, Collection<UUID> fileObjectIds);
     void validateAgreementReferences(UUID projectId, UUID baselineId, UUID documentVersionId);
     BaselineCreationResult createBaselineFromAgreement(AgreementBaselineCommand command);
+    Map<UUID, ProjectLabel> getProjectLabels(Collection<UUID> projectIds);
+    Optional<Integer> findBaselineVersionNo(UUID projectId, UUID baselineId);
+    java.util.List<AppliedRateVersion> findAppliedRateVersions(UUID projectId, Collection<UUID> roleRateIds);
+    BaselineSummary getBaselineSummary(UUID baselineId);
 
     record FileSummary(UUID fileObjectId, String fileName, long fileSize, String contentType) {}
     record ProjectMembershipContext(UUID projectId, UUID companyId) {}
@@ -28,4 +32,7 @@ public interface ChangeProjectGateway {
                                   UUID documentVersionId, OffsetDateTime createdAt) {}
     record BaselineChangedEvent(UUID projectId, UUID previousBaselineId, UUID newBaselineId,
                                 Integer newBaselineVersionNo, UUID changedBy, OffsetDateTime changedAt) {}
+    record ProjectLabel(UUID projectId, String projectName, String customerName) {}
+    record AppliedRateVersion(UUID roleRateId, UUID versionId, Integer versionNo) {}
+    record BaselineSummary(UUID baselineId, java.time.LocalDate baselineEffectiveDate) {}
 }

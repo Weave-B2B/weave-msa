@@ -87,10 +87,10 @@ class InternalEstimateCalculationControllerTest {
     }
 
     @Test
-    @DisplayName("0.5 단위가 아닌 공수는 400")
+    @DisplayName("0.25 단위가 아닌 공수는 400")
     void invalidMd() throws Exception {
         mvc.perform(post("/internal/v1/estimates/calculations").header("X-Internal-Token", TOKEN)
-                        .contentType(MediaType.APPLICATION_JSON).content(body("0.25")))
+                        .contentType(MediaType.APPLICATION_JSON).content(body("0.3")))
                 .andExpect(status().isBadRequest());
     }
 
