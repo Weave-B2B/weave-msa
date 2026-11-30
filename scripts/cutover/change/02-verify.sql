@@ -30,3 +30,22 @@ FROM public.request_item p JOIN change.request_item c USING (request_item_id)
 WHERE p.active_stable_item_key IS DISTINCT FROM c.active_stable_item_key;
 
 SELECT check_name, public_value, change_value FROM cutover_mismatch ORDER BY check_name;
+
+-- V2~V4 신규 칸도 값 손실 없이 옮겨졌는지 확인한다.
+SELECT 'estimate_line.effort_rule' AS check_name,
+       (SELECT count(*) FROM public.estimate_line WHERE effort_rule IS NOT NULL)::text AS public_value,
+       (SELECT count(*) FROM change.estimate_line WHERE effort_rule IS NOT NULL)::text AS change_value
+WHERE (SELECT count(*) FROM public.estimate_line WHERE effort_rule IS NOT NULL)
+   IS DISTINCT FROM (SELECT count(*) FROM change.estimate_line WHERE effort_rule IS NOT NULL)
+UNION ALL
+SELECT 'estimate_line.billable',
+       (SELECT count(*) FROM public.estimate_line WHERE billable IS DISTINCT FROM true)::text,
+       (SELECT count(*) FROM change.estimate_line WHERE billable IS DISTINCT FROM true)::text
+WHERE (SELECT count(*) FROM public.estimate_line WHERE billable IS DISTINCT FROM true)
+   IS DISTINCT FROM (SELECT count(*) FROM change.estimate_line WHERE billable IS DISTINCT FROM true)
+UNION ALL
+SELECT 'proposal_version.registration_details',
+       (SELECT count(*) FROM public.proposal_version WHERE registration_details IS NOT NULL)::text,
+       (SELECT count(*) FROM change.proposal_version WHERE registration_details IS NOT NULL)::text
+WHERE (SELECT count(*) FROM public.proposal_version WHERE registration_details IS NOT NULL)
+   IS DISTINCT FROM (SELECT count(*) FROM change.proposal_version WHERE registration_details IS NOT NULL);
