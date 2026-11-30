@@ -30,6 +30,8 @@ standalone project의 일반 기준선 변경은 `POST /internal/v1/change-reque
 - `POST /internal/v1/document-reviews/{documentReviewId}/ai-result` — `{aiAnalysisId,output}`을 받아 결과를 반영한다. 형식 오류는 400이며, 이미 findings가 저장된 재전송은 성공(204)으로 무시한다.
 - `POST /internal/v1/document-reviews/ai-failures` — `{aiAnalysisId,errorCode,retryable}`을 받아 실패 상태를 반영한다.
 
+change-service의 `POST /internal/v1/judgments/document-refs/query`를 호출할 때는 먼저 해당 문서 버전의 모든 `document_chunk`를 읽고 `{projectId,documentChunkIds}`로 전달한다. change 응답의 판정 참조에 project가 `documentVersionId`, `heading`, `pageNumber`를 채우고, `crNumber`, `requestItemId`, `pageNumber`, `documentChunkId` 순으로 정렬한다. 청크가 없으면 change를 호출하지 않고 빈 목록을 반환한다.
+
 change-service는 project 반영이 성공한 뒤에만 ai_analysis를 완료 처리하고, project의 5xx·연결 실패 시 완료 처리 없이 재시도한다.
 
 각 정상 예시는 목 서버가 그대로 반환할 수 있는 JSON이다. 검증 성공은 본문 없는 `204`다.

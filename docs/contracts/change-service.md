@@ -1,17 +1,36 @@
 # change-service 내부 계약
 
-## #22에서 구현 예정 (project 마진이 호출)
+## 1단계(#127 제외) 추가 계약
 
-### DOC_REVIEW (#21 project가 호출)
+### 견적·목록·최신성
 
-아래 API는 #22에서 구현 예정이다. project가 발송한 DOC_REVIEW의 대상 ID는 `documentReviewId`이며, project의 결과 반영이 성공한 뒤에만 change가 `ai_analysis`를 완료 처리한다. project가 5xx 또는 연결 실패를 반환하면 완료 처리하지 않고 AI 재시도를 요청한다.
+- `GET /api/v1/change-requests/{changeRequestId}/estimates/{reviewVersionId}/reviewers` — 승인 가능 구성원 목록을 반환한다.
+- 워크스페이스 변경 요청 목록은 원문 출처와 project의 labels/query 결과를 포함한다.
+- 견적 계산·재분석 최신성 검증은 기준선 버전과 적용 단가 버전을 비교한다.
+
+change-service가 호출하는 상대 서비스 내부 API:
+
+| 창구 | 서비스 | 내부 API |
+|---|---|---|
+| `ChangeIdentityGateway.getApprovers` | identity | `GET /internal/v1/auth/projects/{projectId}/approvers` |
+| `ChangeProjectGateway.getProjectLabels` | project | `POST /internal/v1/projects/labels/query` |
+| `ChangeProjectGateway.findBaselineVersionNo` | project | `GET /internal/v1/projects/{projectId}/baselines/{baselineId}/version` |
+| `ChangeProjectGateway.findAppliedRateVersions` | project | `POST /internal/v1/projects/rate-versions/query` |
+
+모든 내부 호출은 `X-Internal-Token`을 사용하며 상대 서비스의 4xx 업무 오류와 연결 실패(503) 전달 규칙을 따른다.
+
+## 구현됨(#22) (project 마진이 호출)
+
+### DOC_REVIEW (#21 project가 호출, 구현됨(#22))
+
+project가 발송한 DOC_REVIEW의 대상 ID는 `documentReviewId`이며, project의 결과 반영이 성공한 뒤에만 change가 `ai_analysis`를 완료 처리한다. project가 5xx 또는 연결 실패를 반환하면 완료 처리하지 않고 예외를 전파해 AI 재시도를 유도한다. project 400은 공통 경로에서 `OUTPUT_INVALID`, 404는 change가 `COMMON_DOC_REVIEW_TARGET_NOT_FOUND`(409)로 변환해 공통 경로에서 비재시도 실패로 기록한다.
 
 | 창구 메서드 | 예정 내부 API | 요청·응답 |
 |---|---|---|
 | `requestDocumentReview` | `POST /internal/v1/ai-analyses/document-reviews` | `{documentReviewId,requestedBy,input}` → 모놀리스 `AiJobView`와 같은 `{aiAnalysisId,status}` |
-| `getAiJudgmentRefs` | `POST /internal/v1/judgments/document-refs/query` | `{projectId,documentVersionIds}` → 모놀리스 `scope.dto.DocumentJudgmentRef`와 같은 필드의 배열 |
+| `getAiJudgmentRefs` | `POST /internal/v1/judgments/document-refs/query` | `{projectId,documentChunkIds}` → 청크 정보가 없는 판정 참조 배열. project가 자기 `document_chunk`로 `documentVersionId,heading,pageNumber`를 보강한다. |
 
-현재 change-service 코드에는 아래 내부 API가 없다. #22에서 구현하며, project-service의 `HttpProjectMarginGateway`는 이 계약을 호출한다. 모든 경로는 `X-Internal-Token`을 요구하고 기존 업무 오류 JSON과 HTTP 상태를 그대로 반환한다. `getEstimateSummary`는 기존 change-service의 행위자 전달 관례인 `X-Actor-Member-Id` 헤더를 사용하도록 구현한다.
+project-service의 `HttpProjectMarginGateway`가 호출하는 API는 구현되어 있다. 모든 경로는 `X-Internal-Token`을 요구하고 기존 업무 오류 JSON과 HTTP 상태를 그대로 반환한다. `getEstimateSummary`는 `X-Actor-Member-Id` 헤더를 사용한다.
 
 | 창구 메서드 | 예정 내부 API | 요청·응답 |
 |---|---|---|
