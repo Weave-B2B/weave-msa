@@ -25,6 +25,8 @@ import com.weave.estimate.dto.EstimateDtos.EstimateLineResponse;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.estimate.integration.EstimateProjectGateway.RateCardSnapshot;
+import com.weave.estimate.integration.EstimateProjectGateway.RoleRate;
+import com.weave.estimate.dto.RateGrade;
 import com.weave.estimate.exception.EstimateErrorCode;
 import com.weave.estimate.integration.EstimateProjectGateway;
 import java.math.BigDecimal;
@@ -82,11 +84,41 @@ public class EstimateCalculationService {
         if (request.lines().stream().anyMatch(l -> l == null || l.sellRate() != null || l.costRate() != null)) {
             throw invalid("외부 계산 요청에는 행 단가를 지정할 수 없습니다.");
         }
-        Map<String, RateInput> rates = new LinkedHashMap<>();
-        card.roleRates().forEach(rate -> rates.put(rate.jobRoleCode(),
-                new RateInput(rate.internalRate(), rate.sellingRate())));
-        return run(new RateCardInput(rateCardId.toString(), card.hoursPerMd(), rates), request.lines(),
+        boolean includeRateIds = usesRateIds(card, request.lines());
+        RateCardInput rateCard = snapshotRateCard(card, includeRateIds);
+        var lines = request.lines().stream().map(line -> resolveLineRate(card, line, includeRateIds)).toList();
+        return run(rateCard, lines,
                 request.adjustments(), request.previous(), policy(), request.projectId(), LocalDate.now(clock.withZone(ZONE)).toString());
+    }
+
+    private static boolean usesRateIds(RateCardSnapshot card, List<LineInput> lines) {
+        return card.roleRates().stream().anyMatch(rate -> rate.grade() != RateGrade.UNSPECIFIED)
+                || lines.stream().anyMatch(line -> line.roleRateId() != null);
+    }
+
+    private static RateCardInput snapshotRateCard(RateCardSnapshot card, boolean includeRateIds) {
+        Map<String, List<RoleRate>> byRole = card.roleRates().stream()
+                .collect(java.util.stream.Collectors.groupingBy(RoleRate::jobRoleCode));
+        Map<String, RateInput> rates = new LinkedHashMap<>();
+        byRole.forEach((role, matches) -> {
+            if (matches.size() == 1) {
+                var rate = matches.getFirst();
+                rates.put(role, new RateInput(rate.internalRate(), rate.sellingRate()));
+            }
+            if (includeRateIds) matches.stream().filter(rate -> rate.roleRateId() != null).forEach(rate -> rates.put(
+                    rate.roleRateId().toString(), new RateInput(rate.internalRate(), rate.sellingRate())));
+        });
+        return new RateCardInput(card.rateCardVersionId().toString(), card.hoursPerMd(), rates);
+    }
+
+    private static LineInput resolveLineRate(RateCardSnapshot card, LineInput line, boolean includeRateIds) {
+        if (line.role() == null) throw invalid("lines require role and md");
+        var matches = card.roleRates().stream().filter(rate -> rate.jobRoleCode().equals(line.role())).toList();
+        if (matches.isEmpty() && line.roleRateId() == null) return line;
+        UUID rateId = line.roleRateId() == null ? null : uuid(line.roleRateId(), "role_rate_id");
+        var selected = EstimateRateSelection.select(matches, rateId, null, line.role());
+        return new LineInput(line.key(), line.role(), line.md(), line.sellRate(), line.costRate(), line.billable(),
+                includeRateIds ? selected.roleRateId().toString() : null);
     }
 
     /** 항목별 인건비도 공식 계산기를 재사용한다. 경비·할인·VAT는 요청 전체 계산에서만 적용한다. */
@@ -147,8 +179,10 @@ public class EstimateCalculationService {
         try {
             JsonNode inputs = captured.path("inputs");
             var old = JSON.treeToValue(inputs.path("request"), PricingRequest.class);
+            boolean useRateIds = old.lines().stream().anyMatch(line -> line.roleRateId() != null);
             var rows = lines.stream().map(l -> new LineInput(l.estimateLineId().toString(), l.jobRoleCode(),
-                    l.estimatedMd(), l.sellingRateSnapshot(), l.internalRateSnapshot(), l.billable())).toList();
+                    l.estimatedMd(), l.sellingRateSnapshot(), l.internalRateSnapshot(), l.billable(),
+                    useRateIds && l.roleRateId() != null ? l.roleRateId().toString() : null)).toList();
             return run(old.rateCard(), rows, adjustments != null ? adjustments : old.adjustments(), previous,
                     refreshPolicy ? policy() : old.policy(), inputs.path("project_id").asText(null), inputs.path("as_of").asText(),
                     refreshPolicy ? new CalendarInput(properties.dailyEffectiveHours(),null,null) : JSON.treeToValue(inputs.path("calendar"), CalendarInput.class));
@@ -165,18 +199,23 @@ public class EstimateCalculationService {
                 throw invalid("계산 입력 스냅샷이 없거나 일치하지 않습니다.");
             }
             PricingRequest request = JSON.treeToValue(inputs.path("request"), PricingRequest.class);
-            if (request.rateCard() == null || request.lines() == null || request.lines().stream().anyMatch(java.util.Objects::isNull)) {
+            if (request.rateCard() == null || request.rateCard().rates() == null
+                    || request.lines() == null || request.lines().stream().anyMatch(java.util.Objects::isNull)) {
                 throw invalid("계산 스냅샷의 단가표·항목이 없습니다.");
             }
             UUID cardId = uuid(request.rateCard().id(), "rate_card_id");
             var card = projectFacade.findRateCardById(projectId, cardId)
                     .orElseThrow(() -> new BusinessException(EstimateErrorCode.RATE_CARD_NOT_FOUND));
-            var rates = new LinkedHashMap<String, RateInput>();
-            card.roleRates().forEach(r -> rates.put(r.jobRoleCode(), new RateInput(r.internalRate(), r.sellingRate())));
-            if (!CalculationFingerprint.hash(new RateCardInput(cardId.toString(), card.hoursPerMd(), rates))
-                    .equals(CalculationFingerprint.hash(request.rateCard()))) throw invalid("단가표 스냅샷이 일치하지 않습니다.");
+            boolean includeRateIds = request.lines().stream().anyMatch(line -> line.roleRateId() != null)
+                    || card.roleRates().stream().anyMatch(rate -> rate.roleRateId() != null
+                            && request.rateCard().rates().containsKey(rate.roleRateId().toString()));
+            RateCardInput expectedCard = snapshotRateCard(card, includeRateIds);
+            if (!CalculationFingerprint.hash(expectedCard).equals(CalculationFingerprint.hash(request.rateCard()))) {
+                throw invalid("단가표 스냅샷이 일치하지 않습니다.");
+            }
             for (var line : request.lines()) {
-                RateInput rate = rates.get(line.role());
+                var resolved = resolveLineRate(card, line, includeRateIds);
+                RateInput rate = expectedCard.rates().get(resolved.roleRateId() == null ? line.role() : resolved.roleRateId());
                 if (rate != null && ((line.sellRate()!=null && line.sellRate().compareTo(rate.price())!=0)
                         || (line.costRate()!=null && line.costRate().compareTo(rate.cost())!=0))) throw invalid("행 단가가 단가표와 다릅니다.");
             }

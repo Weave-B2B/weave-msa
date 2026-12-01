@@ -95,6 +95,7 @@ class EstimateCalculationServiceTest {
         assertThat(response.schedule().impactBusinessDays()).isNull();
     }
 
+
     @Test
     @DisplayName("단가표에 없는 직군은 임의 단가를 쓰지 않고 NEEDS_INPUT")
     void missingRateNeedsInput() {
@@ -121,6 +122,33 @@ class EstimateCalculationServiceTest {
         assertThat(response.pricing().mdDelta()).isEqualTo("0.5");
         assertThat(response.pricing().supplyDelta()).isEqualTo(325_000L);
         assertThat(response.pricing().provisionalReasons()).containsExactly("expenses:NOT_ENTERED");
+    }
+
+    @Test
+    void calculatesAndRestoresExactRateIdsForTwoGradesOfTheSameRole() {
+        UUID jobRoleId = UUID.randomUUID();
+        UUID junior = UUID.randomUUID();
+        UUID senior = UUID.randomUUID();
+        RateCardSnapshot graded = new RateCardSnapshot(rateCardId, new BigDecimal("8"), List.of(
+                new RoleRate(junior, jobRoleId, "BE", "BE", new BigDecimal("300000"),
+                        new BigDecimal("450000"), com.weave.estimate.dto.RateGrade.JUNIOR),
+                new RoleRate(senior, jobRoleId, "BE", "BE", new BigDecimal("600000"),
+                        new BigDecimal("900000"), com.weave.estimate.dto.RateGrade.SENIOR)));
+        when(projectFacade.findRateCardById(projectId, rateCardId)).thenReturn(Optional.of(graded));
+        var result = service("CONFIRMED", false).calculate(new CalculationRequest(
+                rateCardId.toString(), projectId.toString(), List.of(
+                new LineInput("junior", "BE", new BigDecimal("1.5"), null, null, true, junior.toString()),
+                new LineInput("senior", "BE", new BigDecimal("2"), null, null, true, senior.toString())), null, null));
+        assertThat(result.pricing().lines()).extracting(line -> line.amount())
+                .containsExactly(675_000L, 1_800_000L);
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var pricing = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.valueToTree(result.pricing());
+        result.snapshot().forEach((key, value) -> pricing.set(key, mapper.valueToTree(value)));
+        assertThat(pricing.at("/inputs/request/lines/1/role_rate_id").asText()).isEqualTo(senior.toString());
+        when(projectFacade.findRateCardByRoleRateId(junior)).thenReturn(Optional.of(graded));
+        when(projectFacade.findRateCardByRoleRateId(senior)).thenReturn(Optional.of(graded));
+        assertThat(service("CONFIRMED", false).restore(pricing, projectId).pricing().laborPrice())
+                .isEqualTo(2_475_000L);
     }
 
     @Test
