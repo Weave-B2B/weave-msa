@@ -3,6 +3,7 @@ package com.weave.project.service;
 import com.weave.project.entity.RateCardVersion;
 import com.weave.project.entity.RoleRate;
 import com.weave.project.entity.enums.JobRoleCode;
+import com.weave.project.dto.RateGrade;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -14,7 +15,6 @@ import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -79,8 +79,12 @@ public final class WorkbookRateCardParser {
             String displayName,
             BigDecimal internalRate,
             BigDecimal sellingRate,
-            String note
+            String note,
+            RateGrade grade
     ) {
+    }
+
+    record RoleGradeKey(JobRoleCode role, RateGrade grade) {
     }
 
     public record ParseResult(
@@ -220,26 +224,39 @@ public final class WorkbookRateCardParser {
         // 3) 단가표!B6: 통화
         String currency = parseCurrencyCell(rateCells.get("B6"), SHEET_RATE_CARD + "!B6", errors);
 
-        // 4) 단가표!A9:E13: 5개 직군 단가
-        Map<JobRoleCode, ParsedRoleRate> byRole = new EnumMap<>(JobRoleCode.class);
-        for (int row = 9; row <= 13; row++) {
-            String codeCellRef = SHEET_RATE_CARD + "!A" + row;
-            String nameCellRef = SHEET_RATE_CARD + "!B" + row;
-            String costCellRef = SHEET_RATE_CARD + "!C" + row;
-            String priceCellRef = SHEET_RATE_CARD + "!D" + row;
-            String noteCellRef = SHEET_RATE_CARD + "!E" + row;
+        String gradeColumn = rateCells.entrySet().stream()
+                .filter(e -> e.getKey().matches("[A-Z]+8"))
+                .filter(e -> Set.of("등급", "grade").contains(e.getValue().trimmed().toLowerCase(Locale.ROOT)))
+                .map(e -> e.getKey().substring(0, e.getKey().length() - 1)).findFirst().orElse(null);
+        // 기존 A:E 열의 순서를 유지하며 등급 열은 그 사이 또는 비고 뒤에 둘 수 있다.
+        List<String> cols = List.of("A", "B", "C", "D", "E", "F").stream()
+                .filter(col -> !col.equals(gradeColumn)).limit(5).toList();
+        String codeCol = cols.get(0), nameCol = cols.get(1), costCol = cols.get(2);
+        String priceCol = cols.get(3), noteCol = cols.get(4);
 
-            CellValue codeCell = rateCells.get("A" + row);
-            CellValue nameCell = rateCells.get("B" + row);
-            CellValue costCell = rateCells.get("C" + row);
-            CellValue priceCell = rateCells.get("D" + row);
-            CellValue noteCell = rateCells.get("E" + row);
+        Map<RoleGradeKey, ParsedRoleRate> byRoleGrade = new HashMap<>();
+        Set<JobRoleCode> foundRoles = EnumSet.noneOf(JobRoleCode.class);
+        for (int row = 9; ; row++) {
+            String codeCellRef = SHEET_RATE_CARD + "!" + codeCol + row;
+            String nameCellRef = SHEET_RATE_CARD + "!" + nameCol + row;
+            String costCellRef = SHEET_RATE_CARD + "!" + costCol + row;
+            String priceCellRef = SHEET_RATE_CARD + "!" + priceCol + row;
+            String noteCellRef = SHEET_RATE_CARD + "!" + noteCol + row;
 
+            CellValue codeCell = rateCells.get(codeCol + row);
+            CellValue nameCell = rateCells.get(nameCol + row);
+            CellValue costCell = rateCells.get(costCol + row);
+            CellValue priceCell = rateCells.get(priceCol + row);
+            CellValue noteCell = rateCells.get(noteCol + row);
+
+            String codeStr = codeCell == null ? "" : codeCell.trimmed().toUpperCase(Locale.ROOT);
+            // 공식 단가 행은 연속된다. 빈 구분 행 또는 하단 설명부터는 참고 정보다.
+            if (row > 13 && blank(costCell) && blank(priceCell)
+                    && !codeStr.matches("[A-Z]{2}") && (codeCell == null || !codeCell.hasFormula())) break;
             if (codeCell != null && codeCell.hasFormula()) {
                 errors.add(new CellIssue(codeCellRef, "FORMULA_NOT_ALLOWED", "직군 코드에는 수식을 사용할 수 없습니다."));
                 continue;
             }
-            String codeStr = codeCell == null ? "" : codeCell.trimmed().toUpperCase(Locale.ROOT);
             if (codeStr.isEmpty()) {
                 errors.add(new CellIssue(codeCellRef, "ROLE_CODE_MISSING", "직군 코드(PM/UX/FE/BE/QA)가 비어 있습니다."));
                 continue;
@@ -252,12 +269,29 @@ public final class WorkbookRateCardParser {
                         "지원하지 않는 직군 코드입니다: " + codeStr));
                 continue;
             }
-            if (byRole.containsKey(roleCode)) {
-                errors.add(new CellIssue(codeCellRef, "DUPLICATE_ROLE_CODE",
-                        "직군 코드가 중복되었습니다: " + roleCode.name()));
-                continue;
+
+            String note = noteCell == null ? "" : noteCell.trimmed();
+            RateGrade grade = RateGrade.fromNote(note);
+            CellValue gradeCell = gradeColumn == null ? null : rateCells.get(gradeColumn + row);
+            if (!blank(gradeCell)) {
+                String gradeCellRef = SHEET_RATE_CARD + "!" + gradeColumn + row;
+                if (gradeCell.hasFormula()) {
+                    errors.add(new CellIssue(gradeCellRef, "FORMULA_NOT_ALLOWED", "등급에는 수식을 사용할 수 없습니다."));
+                    continue;
+                }
+                grade = RateGrade.fromLabel(gradeCell.trimmed()).orElse(null);
+                if (grade == null) {
+                    errors.add(new CellIssue(gradeCellRef, "UNSUPPORTED_RATE_GRADE", "지원하지 않는 등급입니다."));
+                    continue;
+                }
             }
 
+            var key = new RoleGradeKey(roleCode, grade);
+            if (byRoleGrade.containsKey(key)) {
+                errors.add(new CellIssue(codeCellRef, "DUPLICATE_ROLE_CODE",
+                        "같은 직군과 등급의 단가가 중복되었습니다. " + roleCode.name() + " " + grade.name()));
+                continue;
+            }
             if (nameCell != null && nameCell.hasFormula()) {
                 errors.add(new CellIssue(nameCellRef, "FORMULA_NOT_ALLOWED", "직군명에는 수식을 사용할 수 없습니다."));
             }
@@ -267,22 +301,21 @@ public final class WorkbookRateCardParser {
 
             BigDecimal internalRate = parseRateCell(costCell, costCellRef, roleCode, "내부 원가", errors, zeroWarnings);
             BigDecimal sellingRate = parseRateCell(priceCell, priceCellRef, roleCode, "판매 단가", errors, zeroWarnings);
-
             String displayName = nameCell == null ? "" : nameCell.trimmed();
-            String note = noteCell == null ? "" : noteCell.trimmed();
-            byRole.put(roleCode, new ParsedRoleRate(row, roleCode, displayName, internalRate, sellingRate, note));
+            byRoleGrade.put(key, new ParsedRoleRate(row, roleCode, displayName, internalRate, sellingRate, note, grade));
+            foundRoles.add(roleCode);
         }
 
         Set<JobRoleCode> missing = EnumSet.allOf(JobRoleCode.class);
-        missing.removeAll(byRole.keySet());
+        missing.removeAll(foundRoles);
         if (!missing.isEmpty()) {
             String joined = String.join(", ", missing.stream().map(Enum::name).toList());
-            errors.add(new CellIssue(SHEET_RATE_CARD + "!A9:A13", "ROLE_CODE_MISSING",
+            errors.add(new CellIssue(SHEET_RATE_CARD + "!A9", "ROLE_CODE_MISSING",
                     "필수 직군 단가가 누락되었습니다: " + joined));
         }
 
-        List<ParsedRoleRate> ordered = byRole.values().stream()
-                .sorted(Comparator.comparing(ParsedRoleRate::jobRoleCode))
+        List<ParsedRoleRate> ordered = byRoleGrade.values().stream()
+                .sorted(Comparator.comparing(ParsedRoleRate::jobRoleCode).thenComparing(ParsedRoleRate::grade))
                 .toList();
 
         if (!errors.isEmpty()) {
@@ -293,6 +326,10 @@ public final class WorkbookRateCardParser {
         String normalizedHash = computeNormalizedHash(effectiveDate, currency, hoursPerMd, ordered);
         return new ParseResult(SheetStatus.READY, effectiveDate, hoursPerMd, staffingHours, currency,
                 ordered, List.of(), List.copyOf(zeroWarnings), normalizedHash);
+    }
+
+    private static boolean blank(CellValue value) {
+        return value == null || (!value.hasFormula() && value.trimmed().isEmpty());
     }
 
     private static boolean isBlankRateSheet(Map<String, CellValue> rateCells) {
@@ -503,20 +540,29 @@ public final class WorkbookRateCardParser {
             BigDecimal hoursPerMd,
             List<ParsedRoleRate> roleRates
     ) {
-        Map<JobRoleCode, ParsedRoleRate> byRole = new EnumMap<>(JobRoleCode.class);
+        Map<RoleGradeKey, ParsedRoleRate> byRoleGrade = new HashMap<>();
         for (ParsedRoleRate r : roleRates) {
-            byRole.put(r.jobRoleCode(), r);
+            byRoleGrade.put(new RoleGradeKey(r.jobRoleCode(), r.grade()), r);
         }
         StringBuilder sb = new StringBuilder();
         sb.append("effectiveDate=").append(effectiveDate)
                 .append("|currency=").append(currency)
                 .append("|hoursPerMd=").append(normalizeDecimal(hoursPerMd));
         for (JobRoleCode code : JobRoleCode.values()) {
-            ParsedRoleRate r = byRole.get(code);
+            ParsedRoleRate r = byRoleGrade.get(new RoleGradeKey(code, RateGrade.UNSPECIFIED));
             sb.append('|').append(code.name()).append('=')
                     .append(normalizeDecimal(r == null ? null : r.internalRate()))
                     .append(':')
                     .append(normalizeDecimal(r == null ? null : r.sellingRate()));
+            for (RateGrade grade : RateGrade.values()) {
+                if (grade == RateGrade.UNSPECIFIED) continue;
+                ParsedRoleRate graded = byRoleGrade.get(new RoleGradeKey(code, grade));
+                if (graded != null) {
+                    sb.append('|').append(code.name()).append('/').append(grade).append('=')
+                            .append(normalizeDecimal(graded.internalRate())).append(':')
+                            .append(normalizeDecimal(graded.sellingRate()));
+                }
+            }
         }
         return sha256Hex(sb.toString().getBytes(StandardCharsets.UTF_8));
     }
@@ -524,7 +570,7 @@ public final class WorkbookRateCardParser {
     public static String computeNormalizedHash(RateCardVersion version, List<RoleRate> roleRates) {
         List<ParsedRoleRate> mapped = roleRates.stream()
                 .map(r -> new ParsedRoleRate(0, r.getJobRole().getJobRoleCode(),
-                        r.getJobRole().getJobRoleName(), r.getInternalRate(), r.getSellingRate(), ""))
+                        r.getJobRole().getJobRoleName(), r.getInternalRate(), r.getSellingRate(), "", r.getGrade()))
                 .toList();
         return computeNormalizedHash(version.getRateEffectiveDate(), version.getRateCurrency(),
                 version.getHoursPerMd(), mapped);

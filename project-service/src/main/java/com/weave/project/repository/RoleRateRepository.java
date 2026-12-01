@@ -22,7 +22,7 @@ public interface RoleRateRepository extends JpaRepository<RoleRate, UUID> {
     List<RoleRate> findAppliedRates(@Param("ids") Collection<UUID> ids, @Param("projectId") UUID projectId);
 
     /** [rateCardVersionId(UUID), 직무 수(Long)] */
-    @Query("select r.rateCardVersion.rateCardVersionId, count(r) from RoleRate r "
+    @Query("select r.rateCardVersion.rateCardVersionId, count(distinct r.jobRole) from RoleRate r "
             + "where r.rateCardVersion in :versions group by r.rateCardVersion.rateCardVersionId")
     List<Object[]> countByRateCardVersions(@Param("versions") Collection<RateCardVersion> versions);
 }

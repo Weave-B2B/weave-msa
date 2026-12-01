@@ -105,6 +105,8 @@ class DocumentServiceTest {
         ReflectionTestUtils.setField(document, "documentId", UUID.randomUUID());
         when(documentRepository.findByDocumentIdAndProject(document.getDocumentId(), project))
                 .thenReturn(java.util.Optional.of(document));
+        when(documentRepository.findByDocumentIdAndProjectAndDeletedAtIsNull(document.getDocumentId(), project))
+                .thenReturn(java.util.Optional.of(document));
         when(documentVersionRepository.findMaxVersionNo(document)).thenReturn(1);
         DocumentVersionCreateRequest request = new DocumentVersionCreateRequest(fileId, null, null, "  변경 메모  ", null);
 
@@ -163,4 +165,33 @@ class DocumentServiceTest {
         org.mockito.Mockito.verifyNoInteractions(ingestRequester, baselineService);
     }
 
+    @Test
+    void 문서를_삭제하면_삭제_시각과_삭제자가_남는다() {
+        Document document = Document.create(project, "요구사항 정의서", DocumentType.FUNCTIONAL_SPEC, "SPC-001", pm.companyMemberId());
+        UUID documentId = UUID.randomUUID();
+        when(documentRepository.findByDocumentIdAndProjectAndDeletedAtIsNull(documentId, project))
+                .thenReturn(java.util.Optional.of(document));
+        when(baselineService.findCurrentBaselineDocumentIds(project)).thenReturn(java.util.Set.of());
+
+        service.delete(project.getProjectId(), documentId, pm);
+
+        org.junit.jupiter.api.Assertions.assertTrue(document.isDeleted());
+        assertEquals(pm.companyMemberId(), document.getDeletedBy());
+    }
+
+    @Test
+    void 현재_기준선에_포함된_문서는_삭제할_수_없다() {
+        Document document = Document.create(project, "계약서", DocumentType.CONTRACT, "CTR-001", pm.companyMemberId());
+        UUID documentId = UUID.randomUUID();
+        when(documentRepository.findByDocumentIdAndProjectAndDeletedAtIsNull(documentId, project))
+                .thenReturn(java.util.Optional.of(document));
+        when(baselineService.findCurrentBaselineDocumentIds(project)).thenReturn(java.util.Set.of(documentId));
+
+        com.weave.global.exception.BusinessException e = org.junit.jupiter.api.Assertions.assertThrows(
+                com.weave.global.exception.BusinessException.class,
+                () -> service.delete(project.getProjectId(), documentId, pm));
+
+        assertEquals(com.weave.project.exception.ProjectErrorCode.DOCUMENT_IN_CURRENT_BASELINE, e.getErrorCode());
+        org.junit.jupiter.api.Assertions.assertFalse(document.isDeleted());
+    }
 }

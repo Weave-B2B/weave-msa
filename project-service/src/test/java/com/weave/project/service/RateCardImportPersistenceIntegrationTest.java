@@ -18,11 +18,13 @@ import com.weave.global.storage.ObjectStorage;
 import com.weave.global.storage.S3Properties;
 import com.weave.project.dto.RateCardImportDtos.ConfirmRequest;
 import com.weave.project.dto.RateCardImportDtos.PreviewRequest;
+import com.weave.project.dto.RateGrade;
 import com.weave.project.entity.Document;
 import com.weave.project.entity.DocumentVersion;
 import com.weave.project.entity.FileObject;
 import com.weave.project.entity.JobRole;
 import com.weave.project.entity.Project;
+import com.weave.project.entity.RateCardImportHistory;
 import com.weave.project.entity.enums.ContractType;
 import com.weave.project.entity.enums.DocumentApprovalStatus;
 import com.weave.project.entity.enums.DocumentType;
@@ -48,6 +50,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -75,6 +78,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
         ProjectAccessChecker.class,
         RateCardService.class,
         RateCardImportService.class,
+        RateCardService.class,
         ProjectFacade.class,
         BaselineService.class,
         RateCardImportPersistenceIntegrationTest.Config.class
@@ -101,6 +105,7 @@ class RateCardImportPersistenceIntegrationTest {
     @Autowired private RateCardVersionRepository rateCardVersionRepository;
     @Autowired private RateCardImportHistoryRepository importHistoryRepository;
     @Autowired private RateCardImportService importService;
+    @Autowired private RateCardService rateCardService;
     @Autowired private ProjectFacade projectFacade;
     @Autowired private ObjectMapper objectMapper;
 
@@ -170,6 +175,74 @@ class RateCardImportPersistenceIntegrationTest {
         }
         return out.toByteArray();
     }
+
+    /* Grade selection is covered by change-service; this project test only verifies import persistence. */
+    @Test
+    void importsAndPersistsTwoGradesOfTheSameRoleAndPricesEach() throws IOException {
+        String sheet = "xl/worksheets/sheet6.xml";
+        byte[] withJunior = replaceInEntry(exampleBytes(), sheet, "<x:c r=\"E12\" s=\"111\" />",
+                """
+                <x:c r="E12" t="str"><x:v>초급 · 백엔드</x:v></x:c>""");
+        byte[] gradedWorkbook = replaceInEntry(withJunior, sheet,
+                """
+                <x:row r="14"><x:c r="A14" s="106" /><x:c r="B14" s="106" /><x:c r="C14" s="106" /><x:c r="D14" s="106" /><x:c r="E14" s="106" /></x:row>""",
+                """
+                <x:row r="14"><x:c r="A14" t="str"><x:v>BE</x:v></x:c>
+                <x:c r="C14" t="n"><x:v>800000</x:v></x:c>
+                <x:c r="D14" t="n"><x:v>1100000</x:v></x:c>
+                <x:c r="E14" t="str"><x:v>시니어 · 백엔드</x:v></x:c></x:row>""");
+        var document = storeWorkbook(gradedWorkbook, "graded-rates.xlsx", 1);
+        var preview = importService.preview(project.getProjectId(), admin, new PreviewRequest(document.getDocumentVersionId()));
+        assertThat(preview.status()).isEqualTo("READY");
+        var confirmed = importService.confirm(project.getProjectId(), admin,
+                new ConfirmRequest(document.getDocumentVersionId(), preview.sourceSha256(),
+                        preview.normalizedInputHash(), null, "graded-rates", false));
+        var repeated = importService.preview(project.getProjectId(), admin, new PreviewRequest(document.getDocumentVersionId()));
+        assertThat(repeated.matchingRateCardVersionId()).isEqualTo(confirmed.rateCardVersionId());
+        assertThat(repeated.status()).isEqualTo("UNCHANGED");
+
+        var rates = projectFacade.findRateCardById(project.getProjectId(), confirmed.rateCardVersionId()).orElseThrow()
+                .roleRates().stream().filter(r -> r.jobRoleCode() == JobRoleCode.BE).toList();
+        assertThat(rates).extracting(rate -> rate.grade()).containsExactly(RateGrade.JUNIOR, RateGrade.SENIOR);
+    }
+
+    @Test
+    void backfillsGradesOnlyForTheOriginallyRegisteredSourceWithoutChangingRateIds() throws IOException {
+        byte[] workbook = replaceInEntry(exampleBytes(), "xl/worksheets/sheet6.xml", "<x:c r=\"E12\" s=\"111\" />",
+                "<x:c r=\"E12\" t=\"str\"><x:v>전원 초급 · 백엔드</x:v></x:c>");
+        var document = storeWorkbook(workbook, "previously-registered.xlsx", 1);
+        var parsed = WorkbookRateCardParser.parse(workbook);
+        var companyRoles = jobRoleRepository.findByCompanyId(companyId);
+        var legacy = rateCardService.create(project.getProjectId(), admin,
+                new com.weave.project.dto.RateCardCreateRequest(parsed.rateEffectiveDate(), parsed.hoursPerMd(),
+                        parsed.rateCurrency(), parsed.roleRates().stream().map(rate ->
+                        new com.weave.project.dto.RateCardCreateRequest.RoleRateRequest(
+                                companyRoles.stream().filter(role -> role.getJobRoleCode() == rate.jobRoleCode())
+                                        .findFirst().orElseThrow().getJobRoleId(), rate.internalRate(), rate.sellingRate()))
+                        .toList()));
+        String sha = WorkbookRateCardParser.sha256Hex(workbook);
+        importHistoryRepository.saveAndFlush(RateCardImportHistory.create(
+                project.getProjectId(), companyId, document.getDocumentVersionId(), sha, sha,
+                legacy.rateCardVersionId(), "legacy-original", RateCardImportHistory.STATUS_REGISTERED,
+                admin.companyMemberId()));
+        var before = projectFacade.findCurrentRateCard(project.getProjectId()).orElseThrow();
+        var preview = importService.preview(project.getProjectId(), admin,
+                new PreviewRequest(document.getDocumentVersionId()));
+        var confirmation = importService.confirm(project.getProjectId(), admin,
+                new ConfirmRequest(document.getDocumentVersionId(), preview.sourceSha256(),
+                        preview.normalizedInputHash(), legacy.rateCardVersionId(), "refresh-grades", false));
+        assertThat(confirmation.rateCardVersionId()).isEqualTo(legacy.rateCardVersionId());
+        var after = projectFacade.findCurrentRateCard(project.getProjectId()).orElseThrow();
+        assertThat(after.roleRates()).extracting(rate -> rate.roleRateId())
+                .containsExactlyElementsOf(before.roleRates().stream().map(rate -> rate.roleRateId()).toList());
+        assertThat(after.roleRates()).extracting(rate -> List.of(rate.internalRate(), rate.sellingRate()))
+                .containsExactlyElementsOf(before.roleRates().stream()
+                        .map(rate -> List.of(rate.internalRate(), rate.sellingRate())).toList());
+        assertThat(after.roleRates()).filteredOn(rate -> rate.jobRoleCode() == JobRoleCode.BE)
+                .extracting(rate -> rate.grade()).containsExactly(RateGrade.JUNIOR);
+        // 계산과 rateId 복원 검증은 change-service의 등급별 계산 테스트가 담당한다.
+    }
+
 
     @Test
     @DisplayName("엑셀 등록 → 계산 → 단가 인상(BE 700,000→750,000, 2.5MD +125,000) → 승인 차단 → Run 컨텍스트 갱신 전체 흐름")

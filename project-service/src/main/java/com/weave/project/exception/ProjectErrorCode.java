@@ -53,6 +53,8 @@ public enum ProjectErrorCode implements ErrorCode {
     BASELINE_DOCUMENT_NOT_FOUND(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_DOCUMENT_NOT_FOUND", "기준선에 들어 있지 않은 문서입니다.", false),
     DOCUMENT_SUBTYPE_MISMATCH(HttpStatus.BAD_REQUEST, "PROJECT_DOCUMENT_SUBTYPE_MISMATCH", "세부 유형과 문서 유형이 맞지 않습니다.", false),
     BASELINE_ROLE_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_ROLE_NOT_ALLOWED", "회의·보고·참고 문서는 참고용으로만 기준선에 넣을 수 있습니다.", false),
+    DOCUMENT_IN_CURRENT_BASELINE(HttpStatus.BAD_REQUEST, "PROJECT_DOCUMENT_IN_CURRENT_BASELINE", "현재 기준선에 포함된 문서는 삭제할 수 없습니다. 기준선에서 먼저 빼 주세요.", false),
+    BASELINE_DOCUMENT_EXTRACTION_FAILED(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_DOCUMENT_EXTRACTION_FAILED", "내용 추출에 실패한 문서는 기준선에 넣을 수 없습니다. 다시 색인하거나 새 버전을 등록해 주세요.", false),
     // 문서 검토 (#127)
     DOCUMENT_REVIEW_NOT_FOUND(HttpStatus.BAD_REQUEST, "PROJECT_DOCUMENT_REVIEW_NOT_FOUND", "문서 검토를 찾을 수 없습니다.", false),
     DOCUMENT_REVIEW_TARGET_INVALID(HttpStatus.BAD_REQUEST, "PROJECT_DOCUMENT_REVIEW_TARGET_INVALID", "검토할 문서 버전을 1개 이상, 중복 없이 골라 주세요.", false),

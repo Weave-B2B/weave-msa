@@ -3,6 +3,7 @@ package com.weave.project.service;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.weave.project.entity.enums.JobRoleCode;
+import com.weave.project.dto.RateGrade;
 import com.weave.project.service.WorkbookRateCardParser.ParseResult;
 import com.weave.project.service.WorkbookRateCardParser.SheetStatus;
 import java.io.ByteArrayInputStream;
@@ -83,6 +84,56 @@ class WorkbookRateCardParserTest {
         assertThat(be.internalRate()).isEqualByComparingTo("500000");
         assertThat(be.sellingRate()).isEqualByComparingTo("700000");
         assertThat(result.normalizedInputHash()).hasSize(64);
+    }
+
+    @Test
+    void readsLeadingNoteGradeAndPrefersExplicitGradeColumn() throws IOException {
+        String sheet = "xl/worksheets/sheet6.xml";
+        String noteCell = """
+                <x:c r="E12" s="111" t="str"><x:v>전원 초급 · 서버 공통 단가</x:v></x:c>""";
+        byte[] withNote = replaceInEntry(exampleBytes(), sheet, "<x:c r=\"E12\" s=\"111\" />", noteCell);
+        var fromNote = WorkbookRateCardParser.parse(withNote);
+        assertThat(fromNote.errors()).isEmpty();
+        assertThat(fromNote.roleRates()).filteredOn(r -> r.jobRoleCode() == JobRoleCode.BE)
+                .extracting(WorkbookRateCardParser.ParsedRoleRate::grade).containsExactly(RateGrade.JUNIOR);
+
+        String headingCell = """
+                <x:c r="E8" s="116" t="str"><x:v>비고</x:v></x:c>""";
+        byte[] withHeading = replaceInEntry(withNote, sheet, headingCell,
+                headingCell + """
+                        <x:c r="F8" t="str"><x:v>등급</x:v></x:c>""");
+        byte[] withExplicit = replaceInEntry(withHeading, sheet, noteCell,
+                noteCell + """
+                        <x:c r="F12" t="str"><x:v>미드</x:v></x:c>""");
+        var fromExplicit = WorkbookRateCardParser.parse(withExplicit);
+        assertThat(fromExplicit.errors()).isEmpty();
+        assertThat(fromExplicit.roleRates()).filteredOn(r -> r.jobRoleCode() == JobRoleCode.BE)
+                .extracting(WorkbookRateCardParser.ParsedRoleRate::grade).containsExactly(RateGrade.MID);
+        assertThat(fromExplicit.normalizedInputHash()).isNotEqualTo(fromNote.normalizedInputHash());
+
+        var invalid = WorkbookRateCardParser.parse(replaceInEntry(withExplicit, sheet,
+                "<x:v>미드</x:v>", "<x:v>인턴</x:v>"));
+        assertThat(invalid.errors()).anyMatch(e -> e.cell().equals("단가표!F12")
+                && e.code().equals("UNSUPPORTED_RATE_GRADE"));
+    }
+
+    @Test
+    void ignoresSeparatedReferenceRatesAndReadsMidFromOfficialRemarks() throws IOException {
+        String sheet = "xl/worksheets/sheet6.xml";
+        byte[] withOfficialNote = replaceInEntry(exampleBytes(), sheet, "<x:c r=\"E9\" s=\"111\" />",
+                """
+                <x:c r="E9" t="str"><x:v>미드 · 프로젝트 관리</x:v></x:c>""");
+        byte[] withReference = replaceInEntry(withOfficialNote, sheet, "</x:sheetData>",
+                """
+                <x:row r="99"><x:c r="A99" t="str"><x:v>PM</x:v></x:c>
+                <x:c r="C99" t="str"><x:v>35 / 53</x:v></x:c>
+                <x:c r="D99" t="str"><x:v>49 / 74</x:v></x:c>
+                <x:c r="E99" t="str"><x:v>고급</x:v></x:c></x:row></x:sheetData>""");
+        var parsed = WorkbookRateCardParser.parse(withReference);
+        assertThat(parsed.errors()).isEmpty();
+        assertThat(parsed.roleRates()).hasSize(5)
+                .filteredOn(rate -> rate.jobRoleCode() == JobRoleCode.PM)
+                .extracting(WorkbookRateCardParser.ParsedRoleRate::grade).containsExactly(RateGrade.MID);
     }
 
     @Test

@@ -51,6 +51,22 @@ public class Document {
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
 
+    /** 문서 삭제 (소프트 삭제) — 목록·이름 확인에서 빠진다. 과거 기준선 이력은 남는다 */
+    @Column(name = "deleted_at")
+    private OffsetDateTime deletedAt;
+
+    @Column(name = "deleted_by")
+    private UUID deletedBy;
+
+    public boolean isDeleted() {
+        return deletedAt != null;
+    }
+
+    public void delete(UUID memberId) {
+        this.deletedAt = BusinessTime.now();
+        this.deletedBy = memberId;
+    }
+
     public static Document create(Project project, String documentTitle, DocumentType documentType,
                                   String documentCode, UUID createdBy) {
         return create(project, documentTitle, documentType, null, documentCode, createdBy);

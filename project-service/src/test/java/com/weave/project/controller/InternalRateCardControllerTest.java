@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.weave.global.exception.GlobalExceptionHandler;
 import com.weave.project.dto.RateCardResponse;
 import com.weave.project.dto.RateCardResponse.RoleRateResponse;
+import com.weave.project.dto.RateGrade;
 import com.weave.project.entity.enums.JobRoleCode;
 import com.weave.project.facade.ProjectFacade;
 import com.weave.project.exception.ProjectErrorCode;
@@ -64,7 +65,7 @@ class InternalRateCardControllerTest {
         RateCardResponse rateCard = new RateCardResponse(
                 rateCardId, 1, LocalDate.of(2026, 1, 1), BigDecimal.valueOf(8), "KRW",
                 List.of(new RoleRateResponse(roleRateId, jobRoleId, JobRoleCode.BE, "BE",
-                        BigDecimal.valueOf(500000), BigDecimal.valueOf(700000))),
+                        BigDecimal.valueOf(500000), BigDecimal.valueOf(700000), RateGrade.MID)),
                 OffsetDateTime.now(), UUID.randomUUID()
         );
         when(projectFacade.findCurrentRateCard(projectId)).thenReturn(Optional.of(rateCard));
@@ -75,7 +76,8 @@ class InternalRateCardControllerTest {
                 .andExpect(jsonPath("$.rateCardVersionId").value(rateCardId.toString()))
                 .andExpect(jsonPath("$.rateCurrency").value("KRW"))
                 .andExpect(jsonPath("$.roleRates[0].jobRoleCode").value("BE"))
-                .andExpect(jsonPath("$.roleRates[0].sellingRate").value(700000));
+                .andExpect(jsonPath("$.roleRates[0].sellingRate").value(700000))
+                .andExpect(jsonPath("$.roleRates[0].grade").value("MID"));
     }
 
     @Test

@@ -176,6 +176,17 @@ public class DocumentService {
         return PageResponse.of(versions, toVersionResponses(versions.getContent()));
     }
 
+    /** 문서 삭제 (이 프로젝트의 PM) — 소프트 삭제. 현재 기준선에 포함된 문서는 기준선에서 먼저 빼야 한다 */
+    @Transactional
+    public void delete(UUID projectId, UUID documentId, CurrentMember member) {
+        Project project = accessChecker.getProjectAsPmForUpdate(projectId, member);
+        Document document = getDocument(project, documentId);
+        if (baselineService.findCurrentBaselineDocumentIds(project).contains(documentId)) {
+            throw new BusinessException(ProjectErrorCode.DOCUMENT_IN_CURRENT_BASELINE);
+        }
+        document.delete(member.companyMemberId());
+    }
+
     /** 프로젝트 안의 문서 버전. 문서나 버전이 없으면 PROJECT_DOCUMENT_VERSION_NOT_FOUND */
     public DocumentVersion getVersionInProject(Project project, UUID documentId, UUID documentVersionId) {
         return documentRepository.findByDocumentIdAndProject(documentId, project)
@@ -184,7 +195,7 @@ public class DocumentService {
     }
 
     private Document getDocument(Project project, UUID documentId) {
-        return documentRepository.findByDocumentIdAndProject(documentId, project)
+        return documentRepository.findByDocumentIdAndProjectAndDeletedAtIsNull(documentId, project)
                 .orElseThrow(() -> new BusinessException(ProjectErrorCode.DOCUMENT_NOT_FOUND));
     }
 

@@ -19,6 +19,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -68,6 +69,13 @@ public class DocumentController {
     public DocumentNameCheckResponse checkName(@PathVariable UUID projectId, CurrentMember member,
                                                @RequestParam String documentTitle) {
         return documentService.checkName(projectId, member, documentTitle);
+    }
+
+    /** 문서 삭제 (소프트 삭제). 현재 기준선에 포함된 문서는 거절 */
+    @DeleteMapping("/{documentId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable UUID projectId, @PathVariable UUID documentId, CurrentMember member) {
+        documentService.delete(projectId, documentId, member);
     }
 
     /** A-13 새 버전 등록 */
