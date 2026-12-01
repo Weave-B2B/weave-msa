@@ -39,8 +39,20 @@ public class OrchestrationDtos {
             RunStateSnapshot state,
             List<JsonNode> questions,
             Map<String, Object> documents,
-            @JsonProperty("review_bundle") JsonNode reviewBundle
+            @JsonProperty("review_bundle") JsonNode reviewBundle,
+            List<JsonNode> assumptions
     ) {
+        public SupervisorViewResponse(
+                String status,
+                String action,
+                String reason,
+                RunStateSnapshot state,
+                List<JsonNode> questions,
+                Map<String, Object> documents,
+                JsonNode reviewBundle
+        ) {
+            this(status, action, reason, state, questions, documents, reviewBundle, List.of());
+        }
         @JsonIgnoreProperties(ignoreUnknown = true)
         public record RunStateSnapshot(
                 @JsonProperty("run_id") String runId,
@@ -111,6 +123,23 @@ public class OrchestrationDtos {
             Map<String, Object> documents,
             List<Map<String, Object>> items,
             Map<String, Object> latestScopeAnalysis,
-            Map<String, Object> estimateSummary
-    ) {}
+            Map<String, Object> estimateSummary,
+            List<JsonNode> assumptions
+    ) {
+        public OrchestrationView(
+                UUID runId,
+                String status,
+                String action,
+                String reason,
+                int stateRevision,
+                Map<String, Object> agentStates,
+                List<JsonNode> questions,
+                Map<String, Object> documents,
+                List<Map<String, Object>> items,
+                Map<String, Object> latestScopeAnalysis,
+                Map<String, Object> estimateSummary
+        ) {
+            this(runId, status, action, reason, stateRevision, agentStates, questions, documents, items, latestScopeAnalysis, estimateSummary, List.of());
+        }
+    }
 }

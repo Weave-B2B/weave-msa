@@ -52,12 +52,28 @@ public class InternalProjectAccessController {
     @PostMapping("/project-permissions/check")
     public ResponseEntity<Void> check(@Valid @RequestBody ProjectPermissionCheckRequest request) {
         switch (request.permission().trim().toUpperCase()) {
-            case "ACCESS" -> commonFacade.assertProjectAccess(request.companyMemberId(), request.projectId());
-            case "APPROVE" -> commonFacade.assertCanApprove(request.companyMemberId(), request.projectId());
-            case "MANAGE" -> commonFacade.validateExecutionPermission(request.companyMemberId(), request.projectId());
-            default -> throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "permission은 ACCESS, APPROVE, MANAGE 중 하나여야 합니다.");
+            case "ACCESS" -> {
+                requireProjectId(request.projectId());
+                commonFacade.assertProjectAccess(request.companyMemberId(), request.projectId());
+            }
+            case "APPROVE" -> {
+                requireProjectId(request.projectId());
+                commonFacade.assertCanApprove(request.companyMemberId(), request.projectId());
+            }
+            case "MANAGE" -> {
+                requireProjectId(request.projectId());
+                commonFacade.validateExecutionPermission(request.companyMemberId(), request.projectId());
+            }
+            case "AI_ANALYSIS_READ" -> commonFacade.assertAiAnalysisReadAccess(request.companyMemberId(), request.projectId());
+            default -> throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "permission은 ACCESS, APPROVE, MANAGE, AI_ANALYSIS_READ 중 하나여야 합니다.");
         }
         return ResponseEntity.noContent().build();
+    }
+
+    private void requireProjectId(UUID projectId) {
+        if (projectId == null) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "projectId은 필수입니다.");
+        }
     }
 
     @PostMapping("/project-members")

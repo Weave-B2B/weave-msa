@@ -234,6 +234,7 @@ export IDENTITY_SERVICE_BASE_URL=http://localhost:8084 PROJECT_SERVICE_BASE_URL=
 - 서비스를 하나만 띄우면 그 서비스가 부르는 다른 서비스 기능은 503(`…_EXTERNAL_NOT_CONNECTED`)이다.
 - Prometheus 지표를 보려면 `SPRING_PROFILES_ACTIVE=local,observability`로 띄운다. 지표는 관리 포트의 `/actuator/prometheus`(billing 9082, project 9083, identity 9084, change 9085)에 있다. 로컬 메일 서버(`MAIL_HOST`)가 없으면 identity의 `/actuator/health`는 메일 항목 때문에 503이다(모놀리스와 같음).
 - 컨테이너로 네 서비스 + AI + LocalStack을 함께 띄우는 스크립트와 결과는 project-docs `task/infra/1120-msa/test`에 있다.
+- change-service 비동기 오케스트레이션은 `AI_ORCHESTRATION_ASYNC=true`(기본값)로 켜며, `false`면 기존처럼 실행 완료를 기다린다.
 
 루트는 빌드 묶음이며 실행 앱이 아니다. 스키마 변경은 각 서비스의 `src/main/resources/db/<서비스>/`에 추가하며 자세한 절차는 [docs/migrations/README.md](docs/migrations/README.md)를 따른다.
 

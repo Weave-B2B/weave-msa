@@ -116,4 +116,14 @@ public class AiAnalysis {
         this.retryable = canRetry;
         this.completedAt = completedAt;
     }
+
+    /** G-12: 재시도 가능한 FAILED 분석을 다시 QUEUED로 돌린다. 원본 입력(input_snapshot)을 그대로 재사용한다. */
+    public void requeueForRetry(OffsetDateTime requestedAt) {
+        this.analysisStatus = "QUEUED";
+        this.errorCode = null;
+        this.completedAt = null;
+        this.retryable = false;
+        this.retryCount = retryCount == null ? 1 : retryCount + 1;
+        this.analysisCreatedAt = requestedAt;
+    }
 }

@@ -27,8 +27,14 @@ public record Agent1Request(
     public record Context(
             @JsonProperty("project_id") String projectId,
             @JsonProperty("case_id") String caseId,
-            @JsonProperty("request_revision") int requestRevision
-    ) {}
+            @JsonProperty("request_revision") int requestRevision,
+            @JsonProperty("baseline_id") String baselineId,
+            @JsonProperty("baseline_as_of") String baselineAsOf
+    ) {
+        public Context(String projectId, String caseId, int requestRevision) {
+            this(projectId, caseId, requestRevision, null, null);
+        }
+    }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record AnswerDto(
@@ -69,8 +75,22 @@ public record Agent1Request(
             String receivedAt,
             List<AnswerDto> answers
     ) {
+        return of(caseId, projectId, title, requestRevision, messageText, receivedAt, answers, null, null);
+    }
+
+    public static Agent1Request of(
+            String caseId,
+            String projectId,
+            String title,
+            int requestRevision,
+            String messageText,
+            String receivedAt,
+            List<AnswerDto> answers,
+            String baselineId,
+            String baselineAsOf
+    ) {
         return new Agent1Request(
-                new Context(projectId, caseId, Math.max(1, requestRevision)),
+                new Context(projectId, caseId, Math.max(1, requestRevision), baselineId, baselineAsOf),
                 "manual",
                 receivedAt,
                 DEFAULT_SENDER_ROLE,

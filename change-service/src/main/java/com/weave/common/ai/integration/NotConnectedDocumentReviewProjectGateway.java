@@ -13,4 +13,5 @@ public class NotConnectedDocumentReviewProjectGateway implements DocumentReviewP
     private BusinessException unavailable() { return new BusinessException(GlobalErrorCode.SERVICE_UNAVAILABLE); }
     public void reportCompleted(UUID documentReviewId, UUID aiAnalysisId, JsonNode output) { throw unavailable(); }
     public void reportFailed(UUID aiAnalysisId, String errorCode, boolean retryable) { throw unavailable(); }
+    public java.util.Optional<UUID> findProjectId(UUID documentReviewId) { throw unavailable(); }
 }

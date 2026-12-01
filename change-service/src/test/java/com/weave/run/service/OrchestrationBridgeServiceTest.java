@@ -6,12 +6,14 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.weave.changerequest.dto.ChangeRequestSourceContext;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.run.integration.RunAuthorizationGateway;
+import com.weave.run.dispatch.OrchestrationDispatcher;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.util.BusinessTime;
 import com.weave.run.integration.RunProjectGateway.RateCardView;
@@ -52,32 +54,46 @@ class OrchestrationBridgeServiceTest {
     @Mock private RunProjectGateway projectFacade;
     @Mock private RunStateService runStateService;
     @Mock private AiOrchestrationClient aiOrchestrationClient;
-
     private ObjectMapper objectMapper;
     private OrchestrationBridgeService service;
+    private RecordingDispatcher dispatcher;
+
+    static final class RecordingDispatcher implements OrchestrationDispatcher {
+        boolean async;
+        final List<String> sent = new java.util.ArrayList<>();
+        @Override public boolean async() { return async; }
+        @Override public void dispatch(UUID actor, UUID runId, int revision) {
+            sent.add(actor + ":" + runId + ":" + revision);
+        }
+    }
 
     @BeforeEach
     void setUp() {
         objectMapper = new ObjectMapper();
+        dispatcher = new RecordingDispatcher();
         service = new OrchestrationBridgeService(
                 changeRequestFacade, analysisRunRepository, runResultRepository,
                 authorizationGateway, projectFacade, runStateService,
-                aiOrchestrationClient, objectMapper);
+                aiOrchestrationClient, objectMapper, dispatcher);
     }
 
     @Test
-    @DisplayName("Supervisor 시작 시 합성 기본값을 쓰지 않고 프로젝트의 현재 유효 단가표 UUID를 전달한다")
+    @DisplayName("Supervisor 시작 시 합성 기본값을 쓰지 않고 프로젝트의 현재 유효 단가표 UUID와 활성 기준선을 전달한다")
     void startUsesCurrentProjectRateCardUuid() {
         UUID projectId = UUID.randomUUID();
         UUID crId = UUID.randomUUID();
         UUID actorId = UUID.randomUUID();
         UUID rateCardId = UUID.randomUUID();
+        UUID baselineId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();
 
         given(changeRequestFacade.getLatestSourceContext(crId)).willReturn(
                 new ChangeRequestSourceContext(crId, projectId, "쿠폰 중복", UUID.randomUUID(), "요청 원문", OffsetDateTime.now()));
         given(projectFacade.findCurrentRateCard(projectId)).willReturn(Optional.of(
                 new RateCardView(rateCardId, BusinessTime.today())));
+        given(projectFacade.getCurrentBaselineId(projectId)).willReturn(baselineId);
+        given(projectFacade.getBaselineSummary(baselineId)).willReturn(
+                new RunProjectGateway.BaselineSummary(baselineId, java.time.LocalDate.of(2026, 11, 1)));
         ObjectNode runNode = objectMapper.createObjectNode();
         runNode.put("run_id", runId.toString());
         runNode.put("state_revision", 0);
@@ -93,6 +109,76 @@ class OrchestrationBridgeServiceTest {
         ArgumentCaptor<CreateRunPayload> captor = ArgumentCaptor.forClass(CreateRunPayload.class);
         verify(aiOrchestrationClient).createRun(eq(actorId), captor.capture());
         assertThat(captor.getValue().rateCardId()).isEqualTo(rateCardId.toString());
+        assertThat(captor.getValue().agent1Input().context().baselineId()).isEqualTo(baselineId.toString());
+        assertThat(captor.getValue().agent1Input().context().baselineAsOf()).isEqualTo("2026-11-01");
+    }
+
+    @Test
+    @DisplayName("프로젝트에 활성 기준선이 없으면 Run 생성 전에 중단한다")
+    void startFailsWhenNoCurrentBaseline() {
+        UUID project = UUID.randomUUID(), cr = UUID.randomUUID(), actor = UUID.randomUUID();
+        given(changeRequestFacade.getLatestSourceContext(cr)).willReturn(
+                new ChangeRequestSourceContext(cr, project, "제목", UUID.randomUUID(), "원문", OffsetDateTime.now()));
+        given(projectFacade.findCurrentRateCard(project)).willReturn(Optional.of(
+                new RateCardView(UUID.randomUUID(), BusinessTime.today())));
+        given(projectFacade.getCurrentBaselineId(project)).willReturn(null);
+        assertThatThrownBy(() -> service.startOrchestration(project, cr, actor, new TriggerRequest(null, true)))
+                .isInstanceOf(BusinessException.class).hasMessageContaining("활성 기준선");
+    }
+
+    private SupervisorViewResponse view(UUID runId, String status, int revision, String runStatus) {
+        return new SupervisorViewResponse(status, null, null,
+                new SupervisorViewResponse.RunStateSnapshot(runId.toString(), revision, runStatus, Map.of()),
+                List.of(), Map.of(), null);
+    }
+
+    @Test
+    @DisplayName("비동기 모드: 기존 화면의 단계 실행 요청도 단계를 직접 돌리지 않고 이어 실행을 맡긴다")
+    void asyncStepRequestDispatchesInsteadOfSteppingSynchronously() {
+        dispatcher.async = true;
+        UUID project = UUID.randomUUID(), cr = UUID.randomUUID(), actor = UUID.randomUUID();
+        AnalysisRun run = AnalysisRun.create(project, cr, actor, OffsetDateTime.now());
+        given(analysisRunRepository.findByChangeRequestId(cr)).willReturn(Optional.of(run));
+        given(aiOrchestrationClient.getSupervisorView(actor, run.getRunId().toString()))
+                .willReturn(view(run.getRunId(), "ready", 3, "RUNNING"));
+        assertThat(service.step(project, cr, actor, 3).status()).isEqualTo("running");
+        assertThat(dispatcher.sent).containsExactly(actor + ":" + run.getRunId() + ":3");
+        verify(aiOrchestrationClient, never()).stepSupervisor(any(), any(), any(Integer.class));
+    }
+
+    @Test
+    @DisplayName("비동기 모드: 답변 뒤 실행 끝을 기다리지 않고 이어 실행을 요청하며 화면에는 실행 중으로 보인다")
+    void asyncAnswerDispatchesContinuationAndReturnsRunning() {
+        dispatcher.async = true;
+        UUID project = UUID.randomUUID(), cr = UUID.randomUUID(), actor = UUID.randomUUID();
+        AnalysisRun run = AnalysisRun.create(project, cr, actor, OffsetDateTime.now());
+        given(analysisRunRepository.findByChangeRequestId(cr)).willReturn(Optional.of(run));
+        given(aiOrchestrationClient.answerSupervisor(eq(actor), eq(run.getRunId().toString()), any()))
+                .willReturn(view(run.getRunId(), "ready", 8, "RUNNING"));
+        given(aiOrchestrationClient.getSupervisorView(actor, run.getRunId().toString()))
+                .willReturn(view(run.getRunId(), "ready", 8, "RUNNING"));
+        assertThat(service.answer(project, cr, actor,
+                new com.weave.run.dto.orchestration.OrchestrationDtos.AnswerRequest(7, "answer-1", "q1", "재사용 가능", "provided")).status())
+                .isEqualTo("running");
+        assertThat(dispatcher.sent).containsExactly(actor + ":" + run.getRunId() + ":8");
+        verify(aiOrchestrationClient, never()).executeSupervisor(any(), any(), org.mockito.ArgumentMatchers.anyInt());
+    }
+
+    @Test
+    @DisplayName("비동기 모드: 다시 이어 실행은 AI가 단계 사이에 있을 때만 요청하고, 사람이 할 일이 남았으면 보내지 않는다")
+    void continueRunOnlyDispatchesWhenIdle() {
+        dispatcher.async = true;
+        UUID project = UUID.randomUUID(), cr = UUID.randomUUID(), actor = UUID.randomUUID();
+        AnalysisRun run = AnalysisRun.create(project, cr, actor, OffsetDateTime.now());
+        given(analysisRunRepository.findByChangeRequestId(cr)).willReturn(Optional.of(run));
+        given(aiOrchestrationClient.getSupervisorView(actor, run.getRunId().toString()))
+                .willReturn(view(run.getRunId(), "waiting_input", 5, "WAITING_INPUT"));
+        assertThat(service.continueRun(project, cr, actor).status()).isEqualTo("waiting_input");
+        assertThat(dispatcher.sent).isEmpty();
+        given(aiOrchestrationClient.getSupervisorView(actor, run.getRunId().toString()))
+                .willReturn(view(run.getRunId(), "ready", 6, "RUNNING"));
+        assertThat(service.continueRun(project, cr, actor).status()).isEqualTo("running");
+        assertThat(dispatcher.sent).containsExactly(actor + ":" + run.getRunId() + ":6");
     }
 
     @Test

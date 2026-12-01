@@ -116,4 +116,35 @@ class AiOrchestrationClientTest {
         assertThat(response.state().agents()).containsKey("agent2");
         assertThat(response.state().agents()).containsKey("agent3");
     }
+
+    @Test
+    @DisplayName("AI 서버 409 오류 응답의 code와 retryable=false를 500으로 덮지 않고 보존한다")
+    void executeSupervisor_preservesUpstreamErrorStatusCodeAndRetryable() {
+        String errorJson = """
+                {
+                    "code": "INVALID_STATE_TRANSITION",
+                    "message": "baseline_id 필수",
+                    "retryable": false
+                }
+                """;
+
+        mockServer.expect(requestTo("http://localhost:8000/api/v2/runs/run-100/supervisor/execute"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(org.springframework.test.web.client.response.MockRestResponseCreators
+                        .withStatus(org.springframework.http.HttpStatus.CONFLICT)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(errorJson));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> client.executeSupervisor(actor, "run-100", 0))
+                .isInstanceOf(com.weave.global.exception.BusinessException.class)
+                .satisfies(ex -> {
+                    var be = (com.weave.global.exception.BusinessException) ex;
+                    assertThat(be.getErrorCode().getStatus()).isEqualTo(org.springframework.http.HttpStatus.CONFLICT);
+                    assertThat(be.getErrorCode().getCode()).isEqualTo("INVALID_STATE_TRANSITION");
+                    assertThat(be.getErrorCode().isRetryable()).isFalse();
+                    assertThat(be.getMessage()).isEqualTo("baseline_id 필수");
+                });
+
+        mockServer.verify();
+    }
 }

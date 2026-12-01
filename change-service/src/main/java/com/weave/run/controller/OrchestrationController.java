@@ -99,6 +99,13 @@ public class OrchestrationController {
         return ResponseEntity.ok(orchestrationBridgeService.review(projectId, changeRequestId, member.companyMemberId(), request));
     }
 
+    /** 멈춘 것처럼 보이는 실행을 다시 이어 실행한다 (사람이 할 일이 남은 상태면 아무것도 하지 않는다) */
+    @PostMapping("/continue")
+    public ResponseEntity<OrchestrationView> continueRun(@PathVariable UUID projectId,
+            @PathVariable UUID changeRequestId, CurrentMember member) {
+        return ResponseEntity.ok(orchestrationBridgeService.continueRun(projectId, changeRequestId, member.companyMemberId()));
+    }
+
     @PostMapping("/resume")
     public ResponseEntity<OrchestrationView> resume(@PathVariable UUID projectId,
             @PathVariable UUID changeRequestId, CurrentMember member,

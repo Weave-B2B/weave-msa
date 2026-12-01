@@ -225,6 +225,7 @@ class RunCoordinationServicePersistenceTest {
         JsonNode qSaved = view.coordination().path("questions").get(0);
         assertThat(qSaved.path("status").asText()).isEqualTo("resolved");
         assertThat(qSaved.path("answer").asText()).isEqualTo("가능합니다");
+        assertThat(qSaved.path("disposition").asText()).isEqualTo("provided");
     }
 
     @Test
@@ -262,6 +263,8 @@ class RunCoordinationServicePersistenceTest {
         JsonNode qSaved = view.coordination().path("questions").get(0);
         assertThat(qSaved.path("status").asText()).isEqualTo("resolved");
         assertThat(qSaved.path("answer").asText()).isEqualTo("모름");
+        // AI 총괄이 '모름'으로 닫힌 필수 질문을 구분할 수 있게 질문에 남긴다
+        assertThat(qSaved.path("disposition").asText()).isEqualTo("unknown");
         assertThat(view.coordination().path("segment_steps").asInt()).isEqualTo(0);
 
         // 이후 AI Agent가 state에 source_ref: null 등을 포함하여 saveCoordination 호출

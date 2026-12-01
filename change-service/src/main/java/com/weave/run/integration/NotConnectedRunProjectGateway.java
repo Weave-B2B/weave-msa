@@ -13,6 +13,8 @@ public class NotConnectedRunProjectGateway implements RunProjectGateway {
     private BusinessException unavailable() { return new BusinessException(RunErrorCode.EXTERNAL_NOT_CONNECTED); }
     public Optional<RateCardView> findRateCardById(UUID project, UUID rateCard) { throw unavailable(); }
     public Optional<RateCardView> findCurrentRateCard(UUID project) { throw unavailable(); }
+    public UUID getCurrentBaselineId(UUID project) { throw unavailable(); }
+    public BaselineSummary getBaselineSummary(UUID baseline) { throw unavailable(); }
     public Optional<WorkbookReference> findCurrentImpactWorkbook(UUID project) { throw unavailable(); }
     public void assertImpactWorkbookCurrent(UUID project, UUID version, String sha256) { throw unavailable(); }
 }

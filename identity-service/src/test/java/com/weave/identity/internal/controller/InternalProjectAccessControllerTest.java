@@ -68,6 +68,32 @@ class InternalProjectAccessControllerTest {
         mvc.perform(post("/internal/v1/auth/project-permissions/check").header("X-Internal-Token", TOKEN)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"projectId\":\"" + project + "\",\"permission\":\"ACCESS\"}"))
                 .andExpect(status().isBadRequest());
+        mvc.perform(post("/internal/v1/auth/project-permissions/check").header("X-Internal-Token", TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"companyMemberId\":\"" + member
+                        + "\",\"permission\":\"ACCESS\"}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("GLOBAL_INVALID_INPUT"));
+    }
+
+    @Test
+    @DisplayName("AI 분석 조회 권한은 프로젝트 없이 관리자에게 허용한다")
+    void aiAnalysisReadWithoutProjectAllowsManager() throws Exception {
+        mvc.perform(post("/internal/v1/auth/project-permissions/check").header("X-Internal-Token", TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"companyMemberId\":\"" + member
+                        + "\",\"permission\":\"AI_ANALYSIS_READ\"}"))
+                .andExpect(status().isNoContent());
+        verify(facade).assertAiAnalysisReadAccess(member, null);
+    }
+
+    @Test
+    @DisplayName("AI 분석 조회 권한은 프로젝트 없이 일반 사용자에게 404를 반환한다")
+    void aiAnalysisReadWithoutProjectReturnsNotFoundForMember() throws Exception {
+        doThrow(new BusinessException(GlobalErrorCode.NOT_FOUND, "AI 분석을 찾을 수 없습니다.")).when(facade)
+                .assertAiAnalysisReadAccess(member, null);
+        mvc.perform(post("/internal/v1/auth/project-permissions/check").header("X-Internal-Token", TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"companyMemberId\":\"" + member
+                        + "\",\"permission\":\"AI_ANALYSIS_READ\"}"))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("GLOBAL_NOT_FOUND"));
+        verify(facade).assertAiAnalysisReadAccess(member, null);
     }
 
     @Test

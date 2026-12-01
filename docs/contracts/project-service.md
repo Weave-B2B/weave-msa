@@ -27,6 +27,7 @@ standalone project의 일반 기준선 변경은 `POST /internal/v1/change-reque
 문서 검토 내부 API:
 
 - `GET /internal/v1/document-reviews/{reviewId}/source` — AI가 가져갈 원문 입력을 200으로 반환한다.
+- `GET /internal/v1/document-reviews/{reviewId}/project` — `{projectId}`를 반환한다. 없는 검토는 404다. change-service의 AI 분석 대상 권한 확인용이다.
 - `POST /internal/v1/document-reviews/{documentReviewId}/ai-result` — `{aiAnalysisId,output}`을 받아 결과를 반영한다. 형식 오류는 400이며, 이미 findings가 저장된 재전송은 성공(204)으로 무시한다.
 - `POST /internal/v1/document-reviews/ai-failures` — `{aiAnalysisId,errorCode,retryable}`을 받아 실패 상태를 반영한다.
 
