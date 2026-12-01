@@ -62,6 +62,7 @@ public class ChangeRequestFacade {
     // 항목 저장 서비스도 같은 이유로 호출 시 조회한다.
     private final ObjectProvider<RequestItemService> requestItemServiceProvider;
     private final ObjectProvider<ReviewQueryService> reviewQueryServiceProvider;
+    private final ObjectProvider<com.weave.changerequest.service.ReviewVersionService> reviewVersionServiceProvider;
 
     public Map<UUID, ChangeRequestCount> countChangeRequests(
             Collection<UUID> projectIds
@@ -176,6 +177,31 @@ public class ChangeRequestFacade {
                 item.getStableItemKey(),
                 item.getRetiredAt()
         );
+    }
+
+    /**
+     * 변경 요청에 검토 버전이 없으면 v1을 만든다. 이미 있으면 그대로 둔다.
+     * '요청 분석 및 근거'를 거치지 않고 AI 작업 화면에서 바로 오케스트레이션을 시작해도
+     * 최종 승인·항목 판단이 검토 버전에 연결되도록 한다. 생성 규칙(권한·기준선·감사 기록)은 기존 검토 버전 생성과 같다.
+     * 바깥 트랜잭션 없이 실행해, 동시에 생성된 경우의 충돌 예외가 호출한 쪽 트랜잭션을 되돌리지 않게 한다.
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    public void ensureCurrentReviewVersion(UUID projectId, UUID changeRequestId, UUID actorMemberId) {
+        requireId(changeRequestId);
+        var changeRequest = changeRequestRepository.findById(changeRequestId)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "변경 요청을 찾을 수 없습니다."));
+        if (changeRequest.getReviewVersion() != null) {
+            return;
+        }
+        try {
+            reviewVersionServiceProvider.getObject().create(projectId, changeRequestId, actorMemberId,
+                    new com.weave.changerequest.dto.CreateReviewVersionRequest(null));
+        } catch (BusinessException e) {
+            // 동시에 다른 요청이 v1을 먼저 만들었으면 그 버전을 쓴다
+            if (e.getErrorCode() != com.weave.changerequest.exception.ChangeRequestErrorCode.REVIEW_VERSION_OUTDATED) {
+                throw e;
+            }
+        }
     }
 
     public CurrentReviewItems getCurrentReviewItems(UUID changeRequestId) {
@@ -388,6 +414,14 @@ public class ChangeRequestFacade {
     }
 
     /** 동결 전이고 DRAFT 상태인 검토 버전만 반환한다. 아니면 예외. */
+    /** 수정 가능한 초안 검토 버전이면 그 정보를, 확정·비초안이면 빈 값을 돌려준다(예외를 던지지 않는다). */
+    public java.util.Optional<DraftReviewContext> findDraftReview(UUID reviewVersionId) {
+        requireId(reviewVersionId);
+        return reviewVersionRepository.findById(reviewVersionId)
+                .filter(review -> review.getFrozenAt() == null && "DRAFT".equals(review.getReviewStatus()))
+                .map(review -> new DraftReviewContext(review.getReviewVersionId(), review.getItemRevision()));
+    }
+
     public DraftReviewContext requireDraftReview(UUID reviewVersionId) {
         requireId(reviewVersionId);
 

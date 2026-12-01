@@ -37,6 +37,7 @@ import com.weave.run.entity.RunStatus;
 import com.weave.run.exception.RunErrorCode;
 import com.weave.run.exception.RunStateException;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -226,6 +227,68 @@ class RunCoordinationServicePersistenceTest {
         assertThat(qSaved.path("status").asText()).isEqualTo("resolved");
         assertThat(qSaved.path("answer").asText()).isEqualTo("가능합니다");
         assertThat(qSaved.path("disposition").asText()).isEqualTo("provided");
+    }
+
+    @Test
+    @DisplayName("초안 모드의 확인 필요 사항(비차단 질문)에 답하면 답만 기록하고 실행 상태·결과는 그대로 둔다")
+    void draftQuestionAnswer_isRecordedWithoutRestartingRun() {
+        ObjectNode coordState = mapper.createObjectNode();
+        coordState.put("contract_version", "run-coordination/1");
+        ArrayNode questions = coordState.putArray("questions");
+        ObjectNode q = questions.addObject();
+        q.put("question_id", "q-draft");
+        q.put("field", "clarification");
+        q.put("text", "변경할 조건은 무엇인가요?");
+        q.put("blocking", false);
+        q.put("status", "open");
+        q.put("stage", "agent1");
+        q.putNull("answer");
+        coordState.putObject("quote_links");
+        coordState.putObject("research_attempts");
+        coordState.put("llm_calls", 0);
+        coordState.put("segment_llm_calls", 3);
+        coordState.put("segment_steps", 2);
+        coordState.putArray("answers");
+        coordinationService.saveCoordination(actor, runId, new SaveCoordinationRequest(0L, "op-save-draft", coordState));
+        // 비차단 질문만 있으면 답을 기다리지 않고 실행 중(RUNNING)이다. 이 상태에서도 답할 수 있어야 한다
+        assertThat(coordinationService.getCoordinatedRun(actor, runId).state().status()).isNotEqualTo(RunStatus.WAITING_INPUT);
+
+        coordinationService.answerQuestion(actor, runId,
+                new AnswerQuestionRequest(1L, "op-ans-draft", "q-draft", "점수·순위 조건", "pm", "provided"));
+
+        CoordinatedRunView view = coordinationService.getCoordinatedRun(actor, runId);
+        JsonNode qSaved = view.coordination().path("questions").get(0);
+        assertThat(qSaved.path("status").asText()).isEqualTo("resolved");
+        assertThat(view.coordination().path("answers").size()).isEqualTo(1);
+        // 재분석 전까지 실행을 다시 돌리지 않는다: 실행 단계 계수와 에이전트 결과를 건드리지 않는다
+        assertThat(view.coordination().path("segment_steps").asInt()).isEqualTo(2);
+        assertThat(view.state().agents().values()).noneMatch(agent -> agent.stale());
+    }
+
+    @Test
+    @DisplayName("AI 재분석은 1차 초안이 있다는 표시(draft_ready)를 남겨 AI가 새 질문 없이 다시 산정만 하게 한다")
+    void reanalyze_marksDraftReady() {
+        long revision = 0L;
+        List<String> upstream = new ArrayList<>();
+        for (AgentType type : List.of(AgentType.AGENT1, AgentType.AGENT2, AgentType.AGENT3)) {
+            ExecutionReceiptView acq = coordinationService.acquireExecution(actor, runId,
+                    new AcquireExecutionRequest(type, revision, "op-acq-" + type, 600, false));
+            ObjectNode payload = mapper.createObjectNode();
+            payload.putObject("meta").put("result_id", "res-" + type);
+            revision = coordinationService.commitExecution(actor, runId,
+                    new FencedCommitRequest(type, acq.stateRevision(), "op-com-" + type, "res-" + type,
+                            acq.executionToken(), ResultExecutionStatus.COMPLETED, List.copyOf(upstream), payload,
+                            RunStatus.RUNNING))
+                    .stateRevision();
+            upstream.add("res-" + type);
+        }
+        assertThat(coordinationService.getCoordinatedRun(actor, runId).coordination().path("draft_ready").asBoolean(false))
+                .isFalse();
+
+        coordinationService.reanalyze(actor, runId, revision, "op-reanalyze");
+
+        JsonNode coord = coordinationService.getCoordinatedRun(actor, runId).coordination();
+        assertThat(coord.path("draft_ready").asBoolean(false)).isTrue();
     }
 
     @Test

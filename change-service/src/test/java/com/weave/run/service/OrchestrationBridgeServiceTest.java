@@ -30,6 +30,7 @@ import com.weave.run.entity.AnalysisRun;
 import com.weave.run.entity.RunStatus;
 import com.weave.run.repository.AnalysisRunRepository;
 import com.weave.run.repository.RunResultRepository;
+import com.weave.scope.facade.ScopeFacade;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -54,6 +55,8 @@ class OrchestrationBridgeServiceTest {
     @Mock private RunProjectGateway projectFacade;
     @Mock private RunStateService runStateService;
     @Mock private AiOrchestrationClient aiOrchestrationClient;
+    @Mock private RunCoordinationService runCoordinationService;
+    @Mock private ScopeFacade scopeFacade;
     private ObjectMapper objectMapper;
     private OrchestrationBridgeService service;
     private RecordingDispatcher dispatcher;
@@ -74,7 +77,7 @@ class OrchestrationBridgeServiceTest {
         service = new OrchestrationBridgeService(
                 changeRequestFacade, analysisRunRepository, runResultRepository,
                 authorizationGateway, projectFacade, runStateService,
-                aiOrchestrationClient, objectMapper, dispatcher);
+                aiOrchestrationClient, objectMapper, dispatcher, runCoordinationService, scopeFacade);
     }
 
     @Test
@@ -108,6 +111,8 @@ class OrchestrationBridgeServiceTest {
 
         ArgumentCaptor<CreateRunPayload> captor = ArgumentCaptor.forClass(CreateRunPayload.class);
         verify(aiOrchestrationClient).createRun(eq(actorId), captor.capture());
+        // AI 작업 화면에서 바로 시작해도 최종 승인에 필요한 검토 버전 v1을 먼저 보장한다
+        verify(changeRequestFacade).ensureCurrentReviewVersion(projectId, crId, actorId);
         assertThat(captor.getValue().rateCardId()).isEqualTo(rateCardId.toString());
         assertThat(captor.getValue().agent1Input().context().baselineId()).isEqualTo(baselineId.toString());
         assertThat(captor.getValue().agent1Input().context().baselineAsOf()).isEqualTo("2026-11-01");
@@ -124,6 +129,29 @@ class OrchestrationBridgeServiceTest {
         given(projectFacade.getCurrentBaselineId(project)).willReturn(null);
         assertThatThrownBy(() -> service.startOrchestration(project, cr, actor, new TriggerRequest(null, true)))
                 .isInstanceOf(BusinessException.class).hasMessageContaining("활성 기준선");
+    }
+
+    @Test
+    @DisplayName("AI 재분석: 1차 결과는 두고 영향 산정부터 다시 하도록 상태를 바꾼 뒤 실행을 AI에 맡긴다")
+    void reanalyzeMarksImpactForRerunAndDispatches() {
+        dispatcher.async = true;
+        UUID project = UUID.randomUUID(), cr = UUID.randomUUID(), actor = UUID.randomUUID();
+        AnalysisRun run = AnalysisRun.create(project, cr, actor, OffsetDateTime.now());
+        UUID runId = run.getRunId();
+        given(analysisRunRepository.findByChangeRequestId(cr)).willReturn(Optional.of(run));
+        given(analysisRunRepository.findById(runId)).willReturn(Optional.of(run));
+        UUID review = UUID.randomUUID(), item = UUID.randomUUID();
+        given(changeRequestFacade.getCurrentReviewItems(cr)).willReturn(
+                new com.weave.changerequest.dto.CurrentReviewItems(cr, project, review, List.of(item)));
+        given(scopeFacade.getConfirmedJudgments(review)).willReturn(List.of(
+                new com.weave.scope.dto.ConfirmedJudgmentView(item, UUID.randomUUID(), UUID.randomUUID(),
+                        com.weave.scope.dto.ScopeStatus.IN_SCOPE, "기존 범위", null, OffsetDateTime.now())));
+        given(runCoordinationService.reanalyze(eq(actor), eq(runId), eq(run.getStateRevision()), any(),
+                eq(Map.of(item, "in_scope")))).willReturn(
+                new StateChangeReceipt(runId, "op", 12L, RunStatus.RUNNING, null, null, false));
+        given(aiOrchestrationClient.getSupervisorView(actor, runId.toString())).willReturn(view(runId, "ready", 12, "RUNNING"));
+        assertThat(service.reanalyze(project, cr, actor).status()).isEqualTo("running");
+        assertThat(dispatcher.sent).containsExactly(actor + ":" + runId + ":12");
     }
 
     private SupervisorViewResponse view(UUID runId, String status, int revision, String runStatus) {

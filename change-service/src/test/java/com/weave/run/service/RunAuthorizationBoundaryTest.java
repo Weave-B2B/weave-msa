@@ -9,6 +9,7 @@ import com.weave.run.config.InternalRunProperties;
 import com.weave.run.dto.RunDtos.CreateRunRequest;
 import com.weave.run.entity.AnalysisRun;
 import com.weave.run.integration.RunAuthorizationGateway;
+import com.weave.run.integration.RunProjectGateway;
 import com.weave.run.repository.*;
 import java.time.Clock;
 import java.time.OffsetDateTime;
@@ -36,6 +37,8 @@ class RunAuthorizationBoundaryTest {
     private final UUID requestId = UUID.randomUUID();
     private final BusinessException denied = new BusinessException(GlobalErrorCode.FORBIDDEN);
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
+    private final RunCoordinationService coordination = mock(RunCoordinationService.class);
+    private final com.weave.scope.facade.ScopeFacade scopeFacade = mock(com.weave.scope.facade.ScopeFacade.class);
 
     private RunStateService stateService() {
         return new RunStateService(runs, results, operations, resolutions, inputs, authorization,
@@ -70,8 +73,8 @@ class RunAuthorizationBoundaryTest {
     @ValueSource(strings = {"start", "status", "step"})
     void deniedOrchestrationDoesNotCallAi(String action) {
         var service = new OrchestrationBridgeService(requests, runs, results, authorization,
-                mock(com.weave.run.integration.RunProjectGateway.class), mock(RunStateService.class), ai, mapper,
-                mock(com.weave.run.dispatch.OrchestrationDispatcher.class));
+                mock(RunProjectGateway.class), mock(RunStateService.class), ai, mapper,
+                mock(com.weave.run.dispatch.OrchestrationDispatcher.class), coordination, scopeFacade);
         doThrow(denied).when(authorization).assertCanReadChangeRequest(actor, project);
 
         assertThatThrownBy(() -> {
@@ -91,8 +94,8 @@ class RunAuthorizationBoundaryTest {
     @ValueSource(strings = {"start", "recalculate", "step"})
     void readPermissionAloneCannotStartAnalysis(String action) {
         var service = new OrchestrationBridgeService(requests, runs, results, authorization,
-                mock(com.weave.run.integration.RunProjectGateway.class), mock(RunStateService.class), ai, mapper,
-                mock(com.weave.run.dispatch.OrchestrationDispatcher.class));
+                mock(RunProjectGateway.class), mock(RunStateService.class), ai, mapper,
+                mock(com.weave.run.dispatch.OrchestrationDispatcher.class), coordination, scopeFacade);
         doThrow(denied).when(authorization).assertCanAnalyzeChangeRequest(actor, project);
 
         assertThatThrownBy(() -> {
@@ -112,8 +115,8 @@ class RunAuthorizationBoundaryTest {
     @Test
     void readPermissionAloneCannotApproveSupervisorOutput() {
         var service = new OrchestrationBridgeService(requests, runs, results, authorization,
-                mock(com.weave.run.integration.RunProjectGateway.class), mock(RunStateService.class), ai, mapper,
-                mock(com.weave.run.dispatch.OrchestrationDispatcher.class));
+                mock(RunProjectGateway.class), mock(RunStateService.class), ai, mapper,
+                mock(com.weave.run.dispatch.OrchestrationDispatcher.class), coordination, scopeFacade);
         var run = AnalysisRun.create(project, requestId, actor, OffsetDateTime.now());
         when(runs.findByChangeRequestId(requestId)).thenReturn(Optional.of(run));
         doThrow(denied).when(authorization).assertCanApprove(actor, project);

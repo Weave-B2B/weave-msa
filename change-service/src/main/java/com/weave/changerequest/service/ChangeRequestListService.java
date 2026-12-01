@@ -181,16 +181,14 @@ public class ChangeRequestListService {
                 .distinct()
                 .toList();
 
-        Map<UUID, List<UUID>> itemIdsByReview = reviewIds.isEmpty()
+        Map<UUID, List<RequestItemRepository.ReviewItemId>> itemsByReview = reviewIds.isEmpty()
                 ? Map.of()
                 : requestItemRepository.findIdsForReviews(reviewIds).stream()
-                        .collect(Collectors.groupingBy(
-                                RequestItemRepository.ReviewItemId::getReviewVersionId,
-                                Collectors.mapping(
-                                        RequestItemRepository.ReviewItemId::getRequestItemId,
-                                        Collectors.toList()
-                                )
-                        ));
+                        .collect(Collectors.groupingBy(RequestItemRepository.ReviewItemId::getReviewVersionId,
+                                LinkedHashMap::new, Collectors.toList()));
+        Map<UUID, List<UUID>> itemIdsByReview = itemsByReview.entrySet().stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, entry -> entry.getValue().stream()
+                        .map(RequestItemRepository.ReviewItemId::getRequestItemId).toList()));
 
         var summaryQueries = content.stream().map(cr -> {
             var review = cr.getReviewVersion();
@@ -241,8 +239,26 @@ public class ChangeRequestListService {
                                 first == null ? null : first.getSummary(),
                                 rows.stream().limit(MAX_LIST_SOURCES)
                                         .map(row -> new ChangeRequestListResponse.SourceResponse(row.getChannel(), row.getReceivedAt()))
-                                        .toList()
+                                        .toList(),
+                                toRequestItems(changeRequest, itemsByReview, summaries.get(changeRequest.getChangeRequestId()))
                         );
+                })
+                .toList();
+    }
+
+    /** 현재 검토 버전의 항목 내용 + 범위 요약의 항목별 판단·AI 라벨 (항목 순서). 검토 전이면 빈 목록 */
+    private List<ChangeRequestListResponse.RequestItemResponse> toRequestItems(
+            ChangeRequest changeRequest, Map<UUID, List<RequestItemRepository.ReviewItemId>> itemsByReview, ScopeSummary summary) {
+        if (changeRequest.getReviewVersion() == null) {
+            return List.of();
+        }
+        Map<UUID, ScopeSummary.ItemStatus> statuses = summary == null || summary.items() == null ? Map.of()
+                : summary.items().stream().collect(Collectors.toMap(ScopeSummary.ItemStatus::requestItemId, status -> status));
+        return itemsByReview.getOrDefault(changeRequest.getReviewVersion().getReviewVersionId(), List.of()).stream()
+                .map(item -> {
+                    var status = statuses.get(item.getRequestItemId());
+                    return new ChangeRequestListResponse.RequestItemResponse(item.getRequestItemId(), item.getContent(),
+                            status == null ? null : status.pmStatus(), status == null ? null : status.aiLabel());
                 })
                 .toList();
     }
