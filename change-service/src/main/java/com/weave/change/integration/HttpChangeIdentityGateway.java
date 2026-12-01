@@ -27,6 +27,9 @@ public class HttpChangeIdentityGateway implements ChangeIdentityGateway {
     public void assertProjectAccess(UUID actorMemberId, UUID projectId) {
         checkProjectPermission(actorMemberId, projectId, "ACCESS");
     }
+    @Override public void assertAiAnalysisReadAccess(UUID actorMemberId, UUID projectId) {
+        checkProjectPermission(actorMemberId, projectId, "AI_ANALYSIS_READ");
+    }
 
     @Override
     public void assertCanApprove(UUID actorMemberId, UUID projectId) {

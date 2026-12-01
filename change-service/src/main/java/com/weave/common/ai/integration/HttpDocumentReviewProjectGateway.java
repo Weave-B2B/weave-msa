@@ -18,6 +18,10 @@ public class HttpDocumentReviewProjectGateway implements DocumentReviewProjectGa
             @Value("${app.project.timeout:3s}") Duration timeout) {
         client = new InternalApiClient(baseUrl, token, timeout, GlobalErrorCode.SERVICE_UNAVAILABLE);
     }
+    @Override public java.util.Optional<UUID> findProjectId(UUID documentReviewId) {
+        return client.getOptional("/internal/v1/document-reviews/{id}/project", Project.class, documentReviewId)
+                .map(Project::projectId);
+    }
     public void reportCompleted(UUID documentReviewId, UUID aiAnalysisId, JsonNode output) {
         client.postNoContent("/internal/v1/document-reviews/{documentReviewId}/ai-result",
                 new Completed(aiAnalysisId, output), documentReviewId);
@@ -27,4 +31,5 @@ public class HttpDocumentReviewProjectGateway implements DocumentReviewProjectGa
     }
     private record Completed(UUID aiAnalysisId, JsonNode output) {}
     private record Failed(UUID aiAnalysisId, String errorCode, boolean retryable) {}
+    private record Project(UUID projectId) {}
 }

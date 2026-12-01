@@ -55,6 +55,8 @@ public class AiAnalysisFacade {
 
     public AiAnalysisView getAnalysis(UUID aiAnalysisId) { return aiAnalysisService.get(aiAnalysisId); }
 
+    public AiJobView retry(UUID aiAnalysisId) { return aiAnalysisService.retry(aiAnalysisId); }
+
     public Map<UUID, LatestAnalysisView> getLatestAnalyses(Collection<UUID> reviewVersionIds, String analysisType) {
         return aiAnalysisService.latest(reviewVersionIds, analysisType);
     }

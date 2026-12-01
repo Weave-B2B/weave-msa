@@ -98,6 +98,23 @@ public class AiAnalysisService {
                         a.getAnalysisStatus(), a.getRequestedBy(), a.getAnalysisCreatedAt(), a.getCompletedAt())).toList();
     }
 
+    /**
+     * G-12: FAILED·재시도 가능 분석을 같은 행으로 QUEUED 되돌리고, 커밋 후 원본 입력으로 다시 보낸다.
+     * 재시도 불가 상태는 상태 재확인에서 409로 거부한다(동시 요청으로 이미 재시도된 경우 포함).
+     */
+    @Transactional
+    public AiJobView retry(UUID analysisId) {
+        AiAnalysis analysis = require(analysisId);
+        if (!"FAILED".equals(analysis.getAnalysisStatus()) || !Boolean.TRUE.equals(analysis.getRetryable())) {
+            throw new BusinessException(com.weave.common.ai.exception.AiAnalysisErrorCode.AI_ANALYSIS_NOT_RETRYABLE);
+        }
+        JsonNode input = read(analysis.getInputSnapshot());
+        analysis.requeueForRetry(OffsetDateTime.now(clock));
+        eventPublisher.publishEvent(new com.weave.common.ai.dispatch.AiAnalysisRequestedEvent(
+                analysis.getAiAnalysisId(), analysis.getAnalysisType(), input));
+        return new AiJobView(analysis.getAiAnalysisId(), analysis.getAnalysisStatus());
+    }
+
     /** Queue consumers call this; duplicate completed deliveries are no-ops. */
     @Transactional
     public void complete(UUID analysisId, JsonNode output) {
