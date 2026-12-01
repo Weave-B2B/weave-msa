@@ -9,6 +9,7 @@ out
 *.iml
 .DS_Store
 .env
+.env.*
 compose.yaml
 Dockerfile
 README.md
@@ -16,3 +17,13 @@ README.md
 # 비밀 설정은 이미지에 넣지 않는다 (운영은 환경 변수/Secret)
 **/src/main/resources/application-secret.yml
 **/application-secret.yml
+
+# 이미지에 쓰지 않는 폴더·파일. 지금 Dockerfile은 필요한 경로만 복사해 들어가지 않지만,
+# 나중에 "전부 복사"로 바뀌어도 들어가지 않게 막아 둔다
+docker/
+scripts/
+docs/
+.github/
+architecture-test/
+gradlew.bat
+.gitignore
