@@ -84,7 +84,7 @@
 
 모든 경로는 `X-Internal-Token`이 필요하며 `/internal/v1/auth/**` 인터셉터가 인증한다. 누락·불일치 토큰은 `401 GLOBAL_UNAUTHORIZED`, 필수 필드 누락은 `400 GLOBAL_INVALID_INPUT`이다.
 
-- `POST /internal/v1/auth/project-permissions/check`: `{companyMemberId, projectId, permission}` (`UUID, UUID, ACCESS|APPROVE|MANAGE`)를 받아 성공 시 `204`를 반환한다. 권한 오류는 facade의 `403`을 그대로 반환한다.
+- `POST /internal/v1/auth/project-permissions/check`: `{companyMemberId, projectId, permission}` (`UUID, UUID, ACCESS|APPROVE|MANAGE|AI_ANALYSIS_READ`)를 받아 성공 시 `204`를 반환한다. `AI_ANALYSIS_READ`는 `projectId` 생략을 허용하며 회사 관리자면 `204`, 일반 사용자는 `404 GLOBAL_NOT_FOUND`를 반환한다. 그 외 권한은 `projectId`가 필수이고 누락 시 `400 GLOBAL_INVALID_INPUT`이다.
 - `POST /internal/v1/auth/project-members`: `{companyId, projectId, companyMemberId, role, addedBy}` (`UUID, UUID, UUID, ProjectRole, UUID`)를 받아 `200 {"projectMemberId":"..."}`를 반환한다.
 - `GET /internal/v1/auth/project-members/role?projectId=...&companyMemberId=...`: `200 {"role":"PM"}` 또는 멤버가 없으면 `204`를 반환한다.
 - `GET /internal/v1/auth/members/{companyMemberId}/project-ids`: `200 ["<projectId>"]`를 반환한다.

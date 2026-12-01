@@ -7,12 +7,12 @@
 
 | 모듈 | 모놀리스 경로 | 마지막으로 반영한 모놀리스 커밋 | 반영한 날 | 상태 |
 | --- | --- | --- | --- | --- |
-| `billing-service` | `src/{main,test}/java/com/weave/billing` | `2ad232d` | 2026-11-30 | #59 정산 계획 API·테스트·billing V2 반영. 외부 호출은 `BillingExternalGateway`로 연결하고 정산 동시성은 billing DB advisory lock으로 처리 |
-| `shared-lib` | `src/{main,test}/java/com/weave/global` (`global/storage`, `JwtCurrentMemberProvider`, `LocalCurrentMemberProvider` 제외) | `2ad232d` | 2026-11-30 | #59 `JsonFingerprint` 및 테스트 추가. |
-| `change-service/mail` | `src/{main,test}/java/com/weave/mail` | `2ad232d` | 2026-11-30 | 변경 없음, #122는 #20에서 반영 |
-| `change-service` | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common/ai` | `2ad232d` | 2026-11-30 | 2단계: #59·#120 advisory lock·#124·#127 change 영역, #21 요청 API 8개 구현 |
-| `identity-service` | `src/{main,test}/java/com/weave/common` (`common/ai` 제외), `global/auth`의 현재 사용자 구현 | `2ad232d` | 2026-11-30 | #59 승인 가능 프로젝트 멤버 내부 API와 모놀리스 동일 조건·응답 테스트 반영. |
-| `project-service` | `project`, `global/storage` | `2ad232d` | 2026-11-30 | 1·2단계 반영: #59 마진, #124 라벨, #125 기준선, #126 문서 세부 정보, #127 문서 검토 반영(change 연결은 #22). #120·#59 행 잠금은 다른 서비스 트랜잭션에서 제공하지 않으며 대안은 #22·#23에서 결정. |
+| `billing-service` | `src/{main,test}/java/com/weave/billing` | `bd057d2` | 2026-12-01 | #31 범위 변경 없음 |
+| `shared-lib` | `src/{main,test}/java/com/weave/global` (`global/storage`, `JwtCurrentMemberProvider`, `LocalCurrentMemberProvider` 제외) | `bd057d2` | 2026-12-01 | #31 범위 변경 없음 |
+| `change-service/mail` | `src/{main,test}/java/com/weave/mail` | `bd057d2` | 2026-12-01 | #31 범위 변경 없음 |
+| `change-service` | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common/ai` | `bd057d2` | 2026-12-01 | #31 AI 분석 권한·재시도, 비동기 오케스트레이션, 기준선·clarifier 반영 |
+| `identity-service` | `src/{main,test}/java/com/weave/common` (`common/ai` 제외), `global/auth`의 현재 사용자 구현 | `bd057d2` | 2026-12-01 | #31 AI 분석 조회 권한과 404 은닉 조건 반영 |
+| `project-service` | `project`, `global/storage` | `bd057d2` | 2026-12-01 | #31 문서 검토 소유 프로젝트 내부 API 추가 |
 
 `042d968` = `042d968b54e772ab5e2ba672004342c4cca1317b` (복사 시점의 모놀리스 `dev`)
 `2b19794` = 모놀리스 `dev`에 #113(`feat/#59-workbook-rate-card-and-run-sync`)이 머지된 커밋. 바뀐 곳은 `project`, `run`, `estimate`, 마이그레이션 `V7`(`run_input` 변경, 단가표 가져오기 이력 테이블), 로컬 설정으로, 모두 루트(아직 안 나눈 코드)에 해당한다. 변경 처리는 #3에서 해당 변경을 Gateway 계약에 맞춰 반영했다. 프로젝트·문서는 Java 코드와 엑셀 템플릿 이관이 남아 있어 기준을 유지한다. 공유 루트의 새 V7은 원본 그대로 추가했으며 기존 마이그레이션은 수정하지 않았다.
