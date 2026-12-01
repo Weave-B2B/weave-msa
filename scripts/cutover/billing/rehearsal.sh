@@ -7,7 +7,9 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"; cd "$root"
 tmp="$(mktemp -d)"; db=billing_cutover_rehearsal; mono_pid=""; identity_pid=""; project_pid=""; change_pid=""; billing_pid=""
 mono_dir="${MONOLITH_DIR:-$root/../weave-backend}"; pg_container="${PG_CONTAINER:-weave-postgres}"; pg_port="${PG_PORT:-5432}"
 p_mono=18180; p_billing=18182; p_project=18183; p_identity=18184; p_change=18185
-psql_db(){ docker exec -i "$pg_container" psql -q -U weave -v ON_ERROR_STOP=1 "$@"; }
+db_user=weave
+psql_db(){ docker exec -i "$pg_container" psql -q -U "$db_user" -v ON_ERROR_STOP=1 "$@"; }
+bootstrap_db(){ psql_db -d "$1" -v identity_app_password=identity_app -v project_app_password=project_app -v change_app_password=change_app -v billing_app_password=billing_app -v weave_cutover_password=weave_cutover < docker/postgres/01-create-roles.sql; psql_db -d "$1" < docker/postgres/02-grant-weave.sql; }
 cleanup(){ set +e; for p in "$mono_pid" "$identity_pid" "$project_pid" "$change_pid" "$billing_pid"; do [[ -n "$p" ]] && kill "$p" 2>/dev/null; done; sleep 2; psql_db -d weave -c "DROP DATABASE IF EXISTS $db" >/dev/null 2>&1; rm -rf "$tmp"; if [[ "$finished" != 1 ]]; then echo '스크립트가 끝까지 실행되지 않았습니다' >&2; exit 1; fi; }; trap cleanup EXIT
 wait_started(){ for _ in $(seq 1 120); do grep -q 'Started ' "$1" && return; grep -q 'APPLICATION FAILED' "$1" && break; sleep 1; done; tail -50 "$1" >&2; return 1; }
 field(){ python3 -c "import json,sys; print(json.load(open(sys.argv[1]))$2)" "$1"; }
@@ -23,7 +25,8 @@ PY
 }
 start(){
   local name="$1" port="$2" jar="$3"; shift 3
-  env DB_URL="$DB_URL" DB_USERNAME=weave DB_PASSWORD=weave GOOGLE_CLIENT_ID=rehearsal SPRING_PROFILES_ACTIVE=default SERVER_PORT="$port" "$@" java -jar "$jar" >"$tmp/$name.log" 2>&1 &
+  local db_account="$name"; case "$name" in identity) db_account=identity_app;; project) db_account=project_app;; change) db_account=change_app;; billing) db_account=billing_app;; esac
+  env DB_URL="$DB_URL" DB_USERNAME="$db_account" DB_PASSWORD="$db_account" GOOGLE_CLIENT_ID=rehearsal SPRING_PROFILES_ACTIVE=default SERVER_PORT="$port" "$@" java -jar "$jar" >"$tmp/$name.log" 2>&1 &
   local pid=$!; case "$name" in identity) identity_pid=$pid;; project) project_pid=$pid;; change) change_pid=$pid;; billing) billing_pid=$pid;; esac
   wait_started "$tmp/$name.log"
 }
@@ -33,6 +36,7 @@ echo '[1/9] 빌드·DB 준비'
 mono_jar="$(ls "$mono_dir"/build/libs/*.jar | grep -v plain | head -1)"; identity_jar="$(ls identity-service/build/libs/*.jar | grep -v plain | head -1)"; project_jar="$(ls project-service/build/libs/*.jar | grep -v plain | head -1)"; change_jar="$(ls change-service/build/libs/*.jar | grep -v plain | head -1)"; billing_jar="$(ls billing-service/build/libs/*.jar | grep -v plain | head -1)"
 hs="$(openssl rand -base64 32)"; token="$(openssl rand -hex 32)"; export DB_URL="jdbc:postgresql://localhost:$pg_port/$db" DB_USERNAME=weave DB_PASSWORD=weave GOOGLE_CLIENT_ID=rehearsal SPRING_PROFILES_ACTIVE=local SQS_ENABLED=false
 psql_db -d weave -c "DROP DATABASE IF EXISTS $db" -c "CREATE DATABASE $db" >/dev/null 2>&1
+bootstrap_db "$db"
 
 echo '[2/9] 모놀리스 회원·회사·프로젝트·직무'
 APP_JWT_SECRET_BASE64="$hs" SERVER_PORT=$p_mono java -jar "$mono_jar" >"$tmp/mono.log" 2>&1 & mono_pid=$!; wait_started "$tmp/mono.log"; api="http://localhost:$p_mono/api/v1"
@@ -141,15 +145,17 @@ INSERT INTO public.invoice_draft(invoice_draft_id,billing_date,created_at,create
 INSERT INTO public.project_settlement_plan(project_id,revision,context_hash,rows,receipts,updated_by,updated_at) VALUES (:'project'::uuid,3,'boundary',jsonb_build_array(jsonb_build_object('id','00000000-0000-0000-0000-000000000943','installment','1','name','a','basis','b','amount',0.01),jsonb_build_object('id','00000000-0000-0000-0000-000000000944','installment','2','name','b','basis','b','amount',9999999999999999.99),jsonb_build_object('id','00000000-0000-0000-0000-000000000945','installment','3','name','c','basis','b','amount',0)),jsonb_build_array(jsonb_build_object('invoiceId','00000000-0000-0000-0000-000000000942','receivedAt','2026-12-01','note','a'),jsonb_build_object('invoiceId','00000000-0000-0000-0000-000000000942','receivedAt','2026-12-15','note','b')),:'member'::uuid,now());
 SQL
 kill "$mono_pid"; wait "$mono_pid" 2>/dev/null || true; mono_pid=""
+psql_db -d "$db" < docker/postgres/02-grant-weave.sql
 
 echo '[7/9] 네 서비스 스키마 생성·일괄 이전'
+db_user=weave_cutover
 for spec in "identity:$p_identity:$identity_jar" "project:$p_project:$project_jar" "change:$p_change:$change_jar" "billing:$p_billing:$billing_jar"; do name="${spec%%:*}"; rest="${spec#*:}"; port="${rest%%:*}"; jar="${rest#*:}"; start "$name" "$port" "$jar" APP_JWT_SECRET_BASE64="$hs" INTERNAL_SERVICE_TOKEN="$token"; pid_var="${name}_pid"; kill "${!pid_var}" 2>/dev/null || true; wait "${!pid_var}" 2>/dev/null || true; printf -v "$pid_var" ''; done
 psql_db -d "$db" <<'SQL'
 CREATE TEMP TABLE column_diff AS SELECT coalesce(p.table_name,b.table_name) table_name,coalesce(p.ordinal_position,b.ordinal_position) ordinal_position,p.column_name public_column,b.column_name billing_column,p.data_type public_type,b.data_type billing_type FROM (SELECT table_name,ordinal_position,column_name,data_type FROM information_schema.columns WHERE table_schema='public' AND table_name IN ('execution','execution_status_history','actual_effort','acceptance_record','acceptance_evidence','billing_condition','billing_candidate','billing_evidence','invoice_draft','invoice_item','billing_record','project_settlement_plan')) p FULL JOIN (SELECT table_name,ordinal_position,column_name,data_type FROM information_schema.columns WHERE table_schema='billing' AND table_name IN ('execution','execution_status_history','actual_effort','acceptance_record','acceptance_evidence','billing_condition','billing_candidate','billing_evidence','invoice_draft','invoice_item','billing_record','project_settlement_plan')) b USING(table_name,ordinal_position) WHERE p.column_name IS DISTINCT FROM b.column_name OR p.data_type IS DISTINCT FROM b.data_type;
 DO $$ BEGIN IF EXISTS(SELECT 1 FROM column_diff) THEN RAISE EXCEPTION 'public/billing column structure differs'; END IF; END $$;
 SQL
-CUTOVER_DB="$db" PG_CONTAINER="$pg_container" PGUSER=weave scripts/cutover/run-all.sh --yes
-if CUTOVER_DB="$db" PG_CONTAINER="$pg_container" PGUSER=weave scripts/cutover/run-all.sh --yes; then
+CUTOVER_DB="$db" PG_CONTAINER="$pg_container" PGUSER=weave_cutover scripts/cutover/run-all.sh --yes
+if CUTOVER_DB="$db" PG_CONTAINER="$pg_container" PGUSER=weave_cutover scripts/cutover/run-all.sh --yes; then
   echo 'run-all.sh 두 번째 실행이 중단되지 않았습니다' >&2
   exit 1
 else

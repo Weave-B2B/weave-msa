@@ -1,5 +1,7 @@
 # change-service 일괄 전환 런북
 
+서비스 실행 계정은 `change_app`(change 스키마 소유)이며, SQL 이전은 `weave_cutover`로 수행한다. 새 리허설 DB에는 계정 생성 후 `02-grant-weave.sql`을 적용한다.
+
 ## 전제 조건
 
 - 모놀리스 쓰기 중지와 배포 창구를 공지한다.

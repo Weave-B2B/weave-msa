@@ -13,7 +13,9 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"; cd "$repo_ro
 work_dir="$(mktemp -d)"; db_name=change_cutover_rehearsal; monolith_pid=""; change_pid=""; identity_pid=""; project_pid=""
 pg_container="${PG_CONTAINER:-weave-postgres}"; pg_port="${PG_PORT:-5432}"
 monolith_dir="${MONOLITH_DIR:-$repo_root/../weave-backend}"; port_monolith=18180; port_change=18185; port_identity=18184; port_project=18183
-psql_db() { docker exec -i "$pg_container" psql -q -U weave -v ON_ERROR_STOP=1 "$@"; }
+db_user=weave
+psql_db() { docker exec -i "$pg_container" psql -q -U "$db_user" -v ON_ERROR_STOP=1 "$@"; }
+bootstrap_db() { psql_db -d "$1" -v identity_app_password=identity_app -v project_app_password=project_app -v change_app_password=change_app -v billing_app_password=billing_app -v weave_cutover_password=weave_cutover < docker/postgres/01-create-roles.sql; psql_db -d "$1" < docker/postgres/02-grant-weave.sql; }
 cleanup() {
     set +e
     if [[ -n "$monolith_pid" ]]; then kill "$monolith_pid" 2>/dev/null; fi
@@ -60,6 +62,7 @@ project_jar="$(ls project-service/build/libs/*.jar | grep -v plain | head -1)"
 export DB_URL="jdbc:postgresql://localhost:$pg_port/$db_name" DB_USERNAME=weave DB_PASSWORD=weave GOOGLE_CLIENT_ID=rehearsal SPRING_PROFILES_ACTIVE=local SQS_ENABLED=false
 hs_secret="$(openssl rand -base64 32)"; internal_token="$(openssl rand -hex 32)"
 psql_db -d weave -c "DROP DATABASE IF EXISTS $db_name" -c "CREATE DATABASE $db_name" >/dev/null 2>&1
+bootstrap_db "$db_name"
 
 echo '[2/6] 새 DB에서 모놀리스로 가입·로그인·회사·프로젝트 생성 (API)'
 APP_JWT_SECRET_BASE64="$hs_secret" SERVER_PORT=$port_monolith java -jar "$monolith_jar" >"$work_dir/monolith.log" 2>&1 &
@@ -132,13 +135,15 @@ VALUES ('00000000-0000-0000-0000-000000000822',now(),:'member_id'::uuid,'KRW','r
 SQL
 echo '  합의 1개·합의 항목 1개(SQL, 123,456 KRW)'
 kill "$monolith_pid"; wait "$monolith_pid" 2>/dev/null || true; monolith_pid=""
+psql_db -d "$db_name" < docker/postgres/02-grant-weave.sql
 
 echo '[4/6] public → change 이전과 검증'
 # change 스키마·테이블은 change-service의 Flyway(db/change V1)가 만든다. 한 번 띄웠다가 내린다
-APP_JWT_SECRET_BASE64="$hs_secret" INTERNAL_SERVICE_TOKEN="$internal_token" SERVER_PORT=$port_change java -jar "$change_jar" >"$work_dir/change-init.log" 2>&1 &
+DB_USERNAME=change_app DB_PASSWORD=change_app APP_JWT_SECRET_BASE64="$hs_secret" INTERNAL_SERVICE_TOKEN="$internal_token" SERVER_PORT=$port_change java -jar "$change_jar" >"$work_dir/change-init.log" 2>&1 &
 change_pid=$!
 wait_started "$work_dir/change-init.log"
 kill "$change_pid"; wait "$change_pid" 2>/dev/null || true; change_pid=""
+db_user=weave_cutover
 psql_db -d "$db_name" < scripts/cutover/change/01-migrate.sql >/dev/null
 for t in change_request review_version request_source request_item change_agreement agreement_item customer_response delivery_record; do
     echo "    $t: $(psql_db -d "$db_name" -Atc "SELECT (SELECT count(*) FROM public.$t) || ' / ' || (SELECT count(*) FROM change.$t)")"
@@ -158,31 +163,31 @@ echo "  두 번째 실행 → 중단: $(grep -o 'change\.[a-z_]* already contain
 echo '[5/6] change-service가 이전된 데이터를 그대로 읽는지'
 # 서비스는 로그인 사용자를 identity에, 프로젝트 정보를 project에 HTTP로 묻는다.
 # 일괄 전환처럼 같은 DB에서 identity·project도 이전하고(scripts/cutover/identity, project) 함께 띄운다
-APP_JWT_SECRET_BASE64="$hs_secret" SERVER_PORT=$port_identity java -jar "$identity_jar" >"$work_dir/identity-init.log" 2>&1 &
+DB_USERNAME=identity_app DB_PASSWORD=identity_app APP_JWT_SECRET_BASE64="$hs_secret" SERVER_PORT=$port_identity java -jar "$identity_jar" >"$work_dir/identity-init.log" 2>&1 &
 identity_pid=$!
 wait_started "$work_dir/identity-init.log"
 kill "$identity_pid"; wait "$identity_pid" 2>/dev/null || true; identity_pid=""
 psql_db -d "$db_name" < scripts/cutover/identity/01-migrate.sql >/dev/null
 echo "  identity 이전: 검증 $(psql_db -d "$db_name" -At < scripts/cutover/identity/02-verify.sql | wc -l | tr -d ' ')행 차이"
-APP_JWT_SECRET_BASE64="$hs_secret" SERVER_PORT=$port_project java -jar "$project_jar" >"$work_dir/project-init.log" 2>&1 &
+DB_USERNAME=project_app DB_PASSWORD=project_app APP_JWT_SECRET_BASE64="$hs_secret" SERVER_PORT=$port_project java -jar "$project_jar" >"$work_dir/project-init.log" 2>&1 &
 project_pid=$!
 wait_started "$work_dir/project-init.log"
 kill "$project_pid"; wait "$project_pid" 2>/dev/null || true; project_pid=""
 psql_db -d "$db_name" < scripts/cutover/project/01-migrate.sql >/dev/null
 echo "  project 이전: 검증 $(psql_db -d "$db_name" -At < scripts/cutover/project/02-verify.sql | wc -l | tr -d ' ')행 차이"
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$work_dir/rsa.pem" 2>/dev/null
-APP_JWT_SECRET_BASE64="$hs_secret" APP_JWT_RSA_PRIVATE_KEY="$(cat "$work_dir/rsa.pem")" APP_JWT_RSA_KEY_ID=rehearsal INTERNAL_SERVICE_TOKEN="$internal_token" \
+DB_USERNAME=identity_app DB_PASSWORD=identity_app APP_JWT_SECRET_BASE64="$hs_secret" APP_JWT_RSA_PRIVATE_KEY="$(cat "$work_dir/rsa.pem")" APP_JWT_RSA_KEY_ID=rehearsal INTERNAL_SERVICE_TOKEN="$internal_token" \
     SERVER_PORT=$port_identity java -jar "$identity_jar" >"$work_dir/identity.log" 2>&1 &
 identity_pid=$!
 wait_started "$work_dir/identity.log"
 SPRING_PROFILES_ACTIVE=default APP_JWT_SECRET_BASE64="$hs_secret" INTERNAL_SERVICE_TOKEN="$internal_token" SQS_ENABLED=false \
     IDENTITY_SERVICE_BASE_URL="http://localhost:$port_identity" APP_JWT_JWK_SET_URI="http://localhost:$port_identity/.well-known/jwks.json" \
-    CHANGE_SERVICE_BASE_URL="http://localhost:$port_change" SERVER_PORT=$port_project java -jar "$project_jar" >"$work_dir/project.log" 2>&1 &
+    DB_USERNAME=project_app DB_PASSWORD=project_app CHANGE_SERVICE_BASE_URL="http://localhost:$port_change" SERVER_PORT=$port_project java -jar "$project_jar" >"$work_dir/project.log" 2>&1 &
 project_pid=$!
 wait_started "$work_dir/project.log"
-SPRING_PROFILES_ACTIVE=default APP_JWT_SECRET_BASE64="$hs_secret" INTERNAL_SERVICE_TOKEN="$internal_token" \
+SPRING_PROFILES_ACTIVE=default DB_USERNAME=change_app DB_PASSWORD=change_app APP_JWT_SECRET_BASE64="$hs_secret" INTERNAL_SERVICE_TOKEN="$internal_token" \
     IDENTITY_SERVICE_BASE_URL="http://localhost:$port_identity" APP_JWT_JWK_SET_URI="http://localhost:$port_identity/.well-known/jwks.json" \
-    PROJECT_SERVICE_BASE_URL="http://localhost:$port_project" SERVER_PORT=$port_change java -jar "$change_jar" >"$work_dir/change.log" 2>&1 &
+    DB_USERNAME=change_app DB_PASSWORD=change_app PROJECT_SERVICE_BASE_URL="http://localhost:$port_project" SERVER_PORT=$port_change java -jar "$change_jar" >"$work_dir/change.log" 2>&1 &
 change_pid=$!
 wait_started "$work_dir/change.log"
 capi="http://localhost:$port_change"

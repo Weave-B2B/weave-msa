@@ -41,7 +41,9 @@ export SPRING_PROFILES_ACTIVE=local SQS_ENABLED=false
 hs_secret="$(openssl rand -base64 32)"
 internal_token="$(openssl rand -hex 32)"
 
-psql_db() { docker exec -i "$pg_container" psql -q -U weave -v ON_ERROR_STOP=1 "$@"; }
+db_user=weave
+psql_db() { docker exec -i "$pg_container" psql -q -U "$db_user" -v ON_ERROR_STOP=1 "$@"; }
+bootstrap_db() { psql_db -d "$1" -v identity_app_password=identity_app -v project_app_password=project_app -v change_app_password=change_app -v billing_app_password=billing_app -v weave_cutover_password=weave_cutover < docker/postgres/01-create-roles.sql; psql_db -d "$1" < docker/postgres/02-grant-weave.sql; }
 
 cleanup() {
     set +e
@@ -76,6 +78,7 @@ same() { [[ "$1" == "$2" ]] && echo "같음" || { echo "다름 ($1 / $2)"; retur
 
 echo "[1/5] 새 DB에서 모놀리스(weave-backend)로 가입·로그인·회사·프로젝트·직무·단가표 생성"
 psql_db -d weave -c "DROP DATABASE IF EXISTS $db_name" -c "CREATE DATABASE $db_name" >/dev/null 2>&1
+bootstrap_db "$db_name"
 APP_JWT_SECRET_BASE64="$hs_secret" SERVER_PORT=$port_root java -jar "$monolith_jar" >"$work_dir/monolith.log" 2>&1 &
 monolith_pid=$!
 wait_started "$work_dir/monolith.log"
@@ -174,9 +177,10 @@ INSERT INTO public.project_margin_basis
 SQL
 
 echo "  마진 기준값 2건을 public에 준비(IDENTITY 전환 검증)"
+psql_db -d "$db_name" < docker/postgres/02-grant-weave.sql
 
 echo "[2/5] project-service를 한 번 띄워 Flyway로 project 스키마·빈 테이블 생성"
-APP_JWT_SECRET_BASE64="$hs_secret" INTERNAL_SERVICE_TOKEN="$internal_token" SERVER_PORT=$port_project \
+DB_USERNAME=project_app DB_PASSWORD=project_app APP_JWT_SECRET_BASE64="$hs_secret" INTERNAL_SERVICE_TOKEN="$internal_token" SERVER_PORT=$port_project \
     java -jar "$project_jar" >"$work_dir/project-init.log" 2>&1 &
 project_pid=$!
 wait_started "$work_dir/project-init.log"
@@ -184,6 +188,7 @@ kill "$project_pid"; wait "$project_pid" 2>/dev/null || true; project_pid=""
 echo "  project.project 건수(이전 전): $(psql_db -d $db_name -At -c 'select count(*) from project.project')"
 
 echo "[3/5] 데이터 이전 → 검증 → 다시 실행하면 중단되는지"
+db_user=weave_cutover
 psql_db -d "$db_name" < scripts/cutover/project/01-migrate.sql >/dev/null
 echo "  이전 후 건수(public / project):"
 for t in $tables; do
@@ -216,7 +221,7 @@ fi
 echo "  두 번째 실행 → 중단: $(grep -o 'project\.[a-z_]* already contains [0-9]* row(s)' "$work_dir/repeat.err" | head -1)"
 
 echo "[4/5] project-service에서 이전된 데이터가 내부 API로 그대로 나오는지"
-APP_JWT_SECRET_BASE64="$hs_secret" INTERNAL_SERVICE_TOKEN="$internal_token" SERVER_PORT=$port_project \
+DB_USERNAME=project_app DB_PASSWORD=project_app APP_JWT_SECRET_BASE64="$hs_secret" INTERNAL_SERVICE_TOKEN="$internal_token" SERVER_PORT=$port_project \
     java -jar "$project_jar" >"$work_dir/project.log" 2>&1 &
 project_pid=$!
 wait_started "$work_dir/project.log"
