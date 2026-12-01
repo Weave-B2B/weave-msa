@@ -13,6 +13,7 @@
 # local 프로필은 IDENTITY_SERVICE_BASE_URL이 비어 있으면 JWT 대신 개발용 헤더만 받기 때문이다.
 # 그래서 데이터 이전과 서비스 간 내부 API까지만 확인한다.
 set -Eeuo pipefail
+finished=0
 # 호출한 쪽의 표준 입력을 읽지 않는다(아래 docker exec -i가 붙여 넣은 다음 명령 줄을 삼키지 않게). 파일·heredoc 입력은 그대로 동작한다
 exec </dev/null
 
@@ -20,6 +21,8 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "$repo_root"
 work_dir="$(mktemp -d)"
 db_name="project_cutover_rehearsal"
+pg_container="${PG_CONTAINER:-weave-postgres}"
+pg_port="${PG_PORT:-5432}"
 port_root=18180
 port_project=18183
 monolith_pid=""
@@ -32,21 +35,25 @@ monolith_jar="$(ls "$monolith_dir"/build/libs/*.jar | grep -v plain | head -1)"
 project_jar="$(ls project-service/build/libs/*.jar | grep -v plain | head -1)"
 tables="project job_role file_object document document_version document_chunk baseline baseline_document rate_card_version role_rate rate_card_import_history project_margin_basis document_review document_review_finding"
 
-export DB_URL="jdbc:postgresql://localhost:5432/$db_name" DB_USERNAME=weave DB_PASSWORD=weave GOOGLE_CLIENT_ID=rehearsal
+export DB_URL="jdbc:postgresql://localhost:$pg_port/$db_name" DB_USERNAME=weave DB_PASSWORD=weave GOOGLE_CLIENT_ID=rehearsal
 export SPRING_PROFILES_ACTIVE=local SQS_ENABLED=false
 # 모놀리스와 project-service가 같은 HS256 비밀키를 쓴다 (전환 병행 기간 설정)
 hs_secret="$(openssl rand -base64 32)"
 internal_token="$(openssl rand -hex 32)"
 
-psql_db() { docker exec -i weave-postgres psql -q -U weave -v ON_ERROR_STOP=1 "$@"; }
+psql_db() { docker exec -i "$pg_container" psql -q -U weave -v ON_ERROR_STOP=1 "$@"; }
 
 cleanup() {
     set +e
-    [[ -n "$monolith_pid" ]] && kill "$monolith_pid" 2>/dev/null
-    [[ -n "$project_pid" ]] && kill "$project_pid" 2>/dev/null
+    if [[ -n "$monolith_pid" ]]; then kill "$monolith_pid" 2>/dev/null; fi
+    if [[ -n "$project_pid" ]]; then kill "$project_pid" 2>/dev/null; fi
     sleep 2
     psql_db -d weave -c "DROP DATABASE IF EXISTS $db_name" >/dev/null 2>&1
     rm -rf "$work_dir"
+    if [[ "$finished" != 1 ]]; then
+        echo '스크립트가 끝까지 실행되지 않았습니다' >&2
+        exit 1
+    fi
 }
 trap cleanup EXIT
 
@@ -98,7 +105,7 @@ job_role_id=""
 for role in PM UX FE BE QA; do
     created="$(status -X POST "$api/job-roles" "${auth[@]}" -d "{\"jobRoleCode\":\"$role\",\"jobRoleName\":\"$role\"}")"
     id="$(out "['jobRoleId']")"
-    [[ -z "$job_role_id" ]] && job_role_id="$id"
+    if [[ -z "$job_role_id" ]]; then job_role_id="$id"; fi
     role_rates="$role_rates${role_rates:+,}{\"jobRoleId\":\"$id\",\"internalRate\":700000,\"sellingRate\":900000}"
 done
 echo "  직무 5개 생성 → 마지막 응답 $created"
@@ -184,10 +191,13 @@ for t in $tables; do
 done
 verify="$(psql_db -d "$db_name" -At < scripts/cutover/project/02-verify.sql)"
 echo "  02-verify.sql 결과: ${verify:-(0행, 차이 없음)}"
-[[ -z "$verify" ]] || exit 1
+if [[ -n "$verify" ]]; then
+    echo "project 02-verify.sql 결과가 0행이 아닙니다: $verify" >&2
+    exit 1
+fi
 document_fields="$(psql_db -d "$db_name" -At -c "select d.document_subtype || ' / ' || v.version_note from project.document d join project.document_version v using (document_id) where d.document_id = '00000000-0000-0000-0000-000000000106'")"
 echo "  문서 세부 유형·버전 메모 → $document_fields"
-[[ "$document_fields" == "REQUIREMENTS_DEFINITION / 전환 리허설 버전 메모" ]] || exit 1
+if [[ "$document_fields" != "REQUIREMENTS_DEFINITION / 전환 리허설 버전 메모" ]]; then exit 1; fi
 margin_revision="$(psql_db -d "$db_name" -At -v project_id="$project_id" <<'SQL'
 BEGIN;
 INSERT INTO project.project_margin_basis
@@ -198,7 +208,7 @@ RETURNING revision;
 ROLLBACK;
 SQL
 )"
-[[ "$margin_revision" -gt 2 ]] || { echo "  전환 후 마진 revision이 시퀀스 충돌 없이 증가하지 않았습니다" >&2; exit 1; }
+if [[ "$margin_revision" -le 2 ]]; then echo "  전환 후 마진 revision이 시퀀스 충돌 없이 증가하지 않았습니다" >&2; exit 1; fi
 echo "  전환 후 마진 기본 revision → $margin_revision (롤백됨, 2보다 큼)"
 if psql_db -d "$db_name" < scripts/cutover/project/01-migrate.sql >/dev/null 2>"$work_dir/repeat.err"; then
     echo "  두 번째 실행이 중단되지 않았습니다" >&2; exit 1
@@ -221,16 +231,17 @@ echo "  파일 요약 → $code, 파일 이름 $(out "['$file_id']['fileName']")
 body="{\"ids\":[\"$chunk_id\"]}"
 code="$(internal -X POST "$base/document-chunks/query" -H 'Content-Type: application/json' -d "$body")"
 echo "  이전된 문서 청크 → $code, 본문 $(out "['$chunk_id']['chunkText']")"
-[[ "$(out "['$chunk_id']['chunkText']")" == "rehearsal chunk" ]] || exit 1
+if [[ "$(out "['$chunk_id']['chunkText']")" != "rehearsal chunk" ]]; then exit 1; fi
 code="$(internal "$base/document-chunks/find?documentVersionId=$version_id&pageNumber=1")"
 if [[ "$code" != 200 ]]; then
     echo "  이전된 문서 버전의 청크 → 기대 200, 실제 $code" >&2
     exit 1
 fi
 echo "  이전된 문서 버전의 청크 → $code, ID $(out "['documentChunkId']")"
-[[ "$(out "['documentChunkId']")" == "$chunk_id" ]] || exit 1
+if [[ "$(out "['documentChunkId']")" != "$chunk_id" ]]; then exit 1; fi
 echo "  현재 기준선 있음 → $(internal "$base/$project_id/baseline/active"), active=$(out "['active']")"
 echo "  AI용 기존 단가표 API → $(internal "$base/$project_id/rate-card")"
 echo "  토큰 없이 내부 API → $(status "$base/$project_id/require") (401이어야 함)"
 
 echo "[5/5] 정리 (앱 종료, DB 삭제)"
+finished=1

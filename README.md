@@ -170,7 +170,10 @@ weave DB
 
 `docker compose up -d`로 로컬 의존성을 준비하고 change 8085, billing 8082, project 8083, identity 8084를 local 프로필로 실행한다.
 
+일괄 전환 순서는 먼저 [`docs/cutover/README.md`](docs/cutover/README.md)를 보고, 서비스별 세부 절차를 따른다.
+
 identity 리허설은 `MONOLITH_DIR=../weave-backend ./gradlew :identity-service:bootJar && MONOLITH_DIR=../weave-backend bash scripts/cutover/identity/rehearsal.sh`, project 리허설은 `MONOLITH_DIR=../weave-backend ./gradlew :project-service:bootJar && MONOLITH_DIR=../weave-backend bash scripts/cutover/project/rehearsal.sh`로 실행한다. 실제 절차는 `docs/cutover/` 문서를 따른다.
+billing 리허설은 `MONOLITH_DIR=../weave-backend bash scripts/cutover/billing/rehearsal.sh`로 실행한다. 기본 Postgres 컨테이너·포트는 `weave-postgres:5432`이며 `PG_CONTAINER`, `PG_PORT`로 바꿀 수 있다. 실제 절차는 `docs/cutover/billing-service.md`를 따른다.
 
 ## 모놀리스 변경 반영
 

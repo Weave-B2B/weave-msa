@@ -6,21 +6,27 @@
 # 실행: MONOLITH_DIR=../weave-backend bash scripts/cutover/change/rehearsal.sh
 # 내부 토큰·JWT 키는 실행 중 만들고 출력하지 않는다.
 set -Eeuo pipefail
+finished=0
 # 호출한 쪽의 표준 입력을 읽지 않는다(아래 docker exec -i가 붙여 넣은 다음 명령 줄을 삼키지 않게). 파일·heredoc 입력은 그대로 동작한다
 exec </dev/null
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"; cd "$repo_root"
 work_dir="$(mktemp -d)"; db_name=change_cutover_rehearsal; monolith_pid=""; change_pid=""; identity_pid=""; project_pid=""
+pg_container="${PG_CONTAINER:-weave-postgres}"; pg_port="${PG_PORT:-5432}"
 monolith_dir="${MONOLITH_DIR:-$repo_root/../weave-backend}"; port_monolith=18180; port_change=18185; port_identity=18184; port_project=18183
-psql_db() { docker exec -i weave-postgres psql -q -U weave -v ON_ERROR_STOP=1 "$@"; }
+psql_db() { docker exec -i "$pg_container" psql -q -U weave -v ON_ERROR_STOP=1 "$@"; }
 cleanup() {
     set +e
-    [[ -n "$monolith_pid" ]] && kill "$monolith_pid" 2>/dev/null
-    [[ -n "$change_pid" ]] && kill "$change_pid" 2>/dev/null
-    [[ -n "$identity_pid" ]] && kill "$identity_pid" 2>/dev/null
-    [[ -n "$project_pid" ]] && kill "$project_pid" 2>/dev/null
+    if [[ -n "$monolith_pid" ]]; then kill "$monolith_pid" 2>/dev/null; fi
+    if [[ -n "$change_pid" ]]; then kill "$change_pid" 2>/dev/null; fi
+    if [[ -n "$identity_pid" ]]; then kill "$identity_pid" 2>/dev/null; fi
+    if [[ -n "$project_pid" ]]; then kill "$project_pid" 2>/dev/null; fi
     sleep 2
     psql_db -d weave -c "DROP DATABASE IF EXISTS $db_name" >/dev/null 2>&1
     rm -rf "$work_dir"
+    if [[ "$finished" != 1 ]]; then
+        echo '스크립트가 끝까지 실행되지 않았습니다' >&2
+        exit 1
+    fi
 }
 trap cleanup EXIT
 wait_started() {
@@ -38,7 +44,10 @@ expect() {
     local want="$1" label="$2"; shift 2
     local got; got="$(curl -s -o "$work_dir/out.json" -w '%{http_code}' "$@")"
     echo "  $label → $got (기대 $want)"
-    [[ "$got" == "$want" ]] || { echo "  응답: $(head -c 300 "$work_dir/out.json")" >&2; exit 1; }
+    if [[ "$got" != "$want" ]]; then
+        echo "  응답: $(head -c 300 "$work_dir/out.json")" >&2
+        exit 1
+    fi
 }
 
 echo '[1/6] 모놀리스와 change-service jar 빌드 (예전 jar를 쓰지 않도록 항상 빌드)'
@@ -48,7 +57,7 @@ monolith_jar="$(ls "$monolith_dir"/build/libs/*.jar | grep -v plain | head -1)"
 change_jar="$(ls change-service/build/libs/*.jar | grep -v plain | head -1)"
 identity_jar="$(ls identity-service/build/libs/*.jar | grep -v plain | head -1)"
 project_jar="$(ls project-service/build/libs/*.jar | grep -v plain | head -1)"
-export DB_URL="jdbc:postgresql://localhost:5432/$db_name" DB_USERNAME=weave DB_PASSWORD=weave GOOGLE_CLIENT_ID=rehearsal SPRING_PROFILES_ACTIVE=local SQS_ENABLED=false
+export DB_URL="jdbc:postgresql://localhost:$pg_port/$db_name" DB_USERNAME=weave DB_PASSWORD=weave GOOGLE_CLIENT_ID=rehearsal SPRING_PROFILES_ACTIVE=local SQS_ENABLED=false
 hs_secret="$(openssl rand -base64 32)"; internal_token="$(openssl rand -hex 32)"
 psql_db -d weave -c "DROP DATABASE IF EXISTS $db_name" -c "CREATE DATABASE $db_name" >/dev/null 2>&1
 
@@ -136,7 +145,11 @@ for t in change_request review_version request_source request_item change_agreem
 done
 verify="$(psql_db -d "$db_name" -At < scripts/cutover/change/02-verify.sql)"
 echo "  02-verify.sql 결과: ${verify:-(0행, 차이 없음)}"
-[[ -z "$verify" ]]
+if [[ -n "$verify" ]]; then
+    echo 'change 02-verify.sql에서 차이가 발견되었습니다:' >&2
+    printf '%s\n' "$verify" >&2
+    exit 1
+fi
 if psql_db -d "$db_name" < scripts/cutover/change/01-migrate.sql >/dev/null 2>"$work_dir/repeat.err"; then
     echo '  두 번째 실행이 멈추지 않았다' >&2; exit 1
 fi
@@ -176,7 +189,10 @@ capi="http://localhost:$port_change"
 body="{\"projectIds\":[\"$project_id\"]}"
 expect 200 '내부 API 변경 요청 건수' -X POST "$capi/internal/v1/change-requests/counts" -H "X-Internal-Token: $internal_token" -H 'Content-Type: application/json' -d "$body"
 echo "    열린 요청·전체: $(field "['$project_id']['openCount']") / $(field "['$project_id']['totalCount']") (기대 1 / 1)"
-[[ "$(field "['$project_id']['totalCount']")" == 1 ]]
+if [[ "$(field "['$project_id']['totalCount']")" != 1 ]]; then
+    echo 'change 내부 API 변경 요청 건수가 기대값과 다릅니다' >&2
+    exit 1
+fi
 expect 200 '내부 API 합의 항목' "$capi/internal/v1/agreements/items/00000000-0000-0000-0000-000000000816" -H "X-Internal-Token: $internal_token"
 echo "    금액·통화: $(field "['agreedAmount']") $(field "['currency']") (기대 123456 KRW), 프로젝트 같음: $([[ "$(field "['projectId']")" == "$project_id" ]] && echo 예 || echo 아니오)"
 expect 200 '사용자 API 변경 요청 목록(모놀리스 access 토큰 그대로)' "$capi/api/v1/projects/$project_id/change-requests" -H "Authorization: Bearer $access" -H "X-Company-Id: $company_id"
@@ -184,3 +200,4 @@ echo "    제목: $(field "['items'][0]['title']") (기대 $cr_title), 건수: $
 expect 401 '토큰 없이 내부 API' "$capi/internal/v1/agreements/items/00000000-0000-0000-0000-000000000816"
 
 echo '[6/6] 정리 (앱 종료, DB·키·임시 파일 삭제)'
+finished=1
