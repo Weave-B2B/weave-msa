@@ -11,6 +11,9 @@ services:
       - "5432:5432"
     volumes:
       - weave-pgdata:/var/lib/postgresql/data
+      - ./docker/postgres/01-create-roles.sql:/docker-entrypoint-initdb.d/01-create-roles.sql.in:ro
+      - ./docker/postgres/02-grant-weave.sql:/docker-entrypoint-initdb.d/02-grant-weave.sql.in:ro
+      - ./docker/postgres/init-accounts.sh:/docker-entrypoint-initdb.d/00-init-accounts.sh:ro
   localstack:
     image: localstack/localstack:4.0.3@sha256:17c2f79ca4e1f804eb912291a19713d4134806325ef0d21d4c1053161dfa72d0
     container_name: weave-localstack

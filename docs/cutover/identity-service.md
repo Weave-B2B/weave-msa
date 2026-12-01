@@ -1,5 +1,7 @@
 # identity-service 일괄 전환 런북
 
+서비스 실행 계정은 `identity_app`(identity 스키마 소유)이며, SQL 이전은 `weave_cutover`로 수행한다. 새 리허설 DB에는 계정 생성 후 `02-grant-weave.sql`을 적용한다.
+
 이 절차는 일괄 전환 당일에 수행한다. `public`은 모놀리스가 계속 사용하는 원본이며, 이 절차는 `public`의 데이터나 마이그레이션을 수정·삭제하지 않는다.
 
 ## 전제 조건

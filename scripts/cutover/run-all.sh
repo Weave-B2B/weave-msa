@@ -17,11 +17,11 @@ fi
 
 pg_container="${PG_CONTAINER:-}"
 if [[ -n "$pg_container" ]]; then
-  pg_user="${PGUSER:-weave}"
+  pg_user="${PGUSER:-weave_cutover}"
   psql_db() { docker exec -i "$pg_container" psql -q -U "$pg_user" -v ON_ERROR_STOP=1 "$@"; }
   target="컨테이너=$pg_container DB=$db 계정=$pg_user"
 else
-  pg_user="${PGUSER:-$(id -un)}"
+  pg_user="${PGUSER:-weave_cutover}"
   psql_db() { psql -v ON_ERROR_STOP=1 "$@"; }
   target="호스트=${PGHOST:-localhost} 포트=${PGPORT:-5432} DB=$db 계정=$pg_user"
 fi

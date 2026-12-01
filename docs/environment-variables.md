@@ -9,8 +9,8 @@
 | 변수 | 용도 | 로컬 값 / 비고 |
 |---|---|---|
 | `DB_URL` | PostgreSQL JDBC URL | `jdbc:postgresql://localhost:5432/weave` |
-| `DB_USERNAME` | DB 계정 | compose 기준 `weave` |
-| `DB_PASSWORD` | DB 비밀번호 | compose 기준 `weave` |
+| `DB_USERNAME` | DB 계정 | 서비스별 `identity_app` / `project_app` / `change_app` / `billing_app` |
+| `DB_PASSWORD` | DB 비밀번호 | 로컬 기본값은 계정 이름과 같다(로컬 전용). **운영에서는 이 값을 쓰지 않고, 서비스 계정마다 따로 정한 비밀번호를 Secret으로 주입한다.** 계정을 만들 때 `01-create-roles.sql`에 같은 비밀번호를 넘긴다 |
 | `GOOGLE_CLIENT_ID` | Google OAuth 클라이언트 ID | 팀 공유 채널에서 받는다 |
 | `APP_JWT_SECRET_BASE64` | JWT 서명 키 (Base64, 32바이트 이상) | `openssl rand -base64 32`로 생성한다 |
 | `APP_JWT_RSA_PRIVATE_KEY` | identity RS256 PKCS#8 PEM 개인키 | Secrets Manager → ExternalSecret 주입 |
@@ -117,7 +117,7 @@ project-service는 아래 환경 변수를 읽는다. DB·JWT·내부 서비스 
 
 | 서비스 | 변수 | 값 |
 |---|---|---|
-| postgres | `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | `weave` / `weave` / `weave` |
+| postgres | `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | `weave` / `weave` / `weave` (관리 계정) |
 | localstack | `SERVICES` | `s3` |
 | localstack | `PERSISTENCE` | `"1"` |
 

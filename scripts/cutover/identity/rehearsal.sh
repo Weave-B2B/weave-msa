@@ -34,7 +34,9 @@ export SPRING_PROFILES_ACTIVE=local
 # 모놀리스와 identity가 같은 HS256 비밀키를 쓴다 (전환 병행 기간 설정)
 hs_secret="$(openssl rand -base64 32)"
 
-psql_db() { docker exec -i "$pg_container" psql -q -U weave -v ON_ERROR_STOP=1 "$@"; }
+db_user=weave
+psql_db() { docker exec -i "$pg_container" psql -q -U "$db_user" -v ON_ERROR_STOP=1 "$@"; }
+bootstrap_db() { psql_db -d "$1" -v identity_app_password=identity_app -v project_app_password=project_app -v change_app_password=change_app -v billing_app_password=billing_app -v weave_cutover_password=weave_cutover < docker/postgres/01-create-roles.sql; psql_db -d "$1" < docker/postgres/02-grant-weave.sql; }
 
 cleanup() {
     set +e
@@ -67,6 +69,7 @@ status() { curl -s -o "$work_dir/out.json" -w '%{http_code}' "$@"; }
 
 echo "[1/5] 새 DB에서 모놀리스(weave-backend)로 가입·로그인·회사 생성"
 psql_db -d weave -c "DROP DATABASE IF EXISTS $db_name" -c "CREATE DATABASE $db_name" >/dev/null 2>&1
+bootstrap_db "$db_name"
 APP_JWT_SECRET_BASE64="$hs_secret" SERVER_PORT=$port_root java -jar "$monolith_jar" >"$work_dir/monolith.log" 2>&1 &
 monolith_pid=$!
 wait_started "$work_dir/monolith.log"
@@ -88,15 +91,17 @@ company_id="$(curl -s -X POST "$api/companies" -H "Authorization: Bearer $access
     -d '{"companyName":"cutover-co"}' | json "['companyId']")"
 echo "  내 정보(모놀리스) → $(status "$api/users/me" -H "Authorization: Bearer $access")"
 kill "$monolith_pid"; wait "$monolith_pid" 2>/dev/null || true; monolith_pid=""
+psql_db -d "$db_name" < docker/postgres/02-grant-weave.sql
 
 echo "[2/5] identity-service를 한 번 띄워 Flyway로 identity 스키마·빈 테이블 생성"
-APP_JWT_SECRET_BASE64="$hs_secret" SERVER_PORT=$port_identity java -jar "$identity_jar" >"$work_dir/identity-init.log" 2>&1 &
+DB_USERNAME=identity_app DB_PASSWORD=identity_app APP_JWT_SECRET_BASE64="$hs_secret" SERVER_PORT=$port_identity java -jar "$identity_jar" >"$work_dir/identity-init.log" 2>&1 &
 identity_pid=$!
 wait_started "$work_dir/identity-init.log"
 kill "$identity_pid"; wait "$identity_pid" 2>/dev/null || true; identity_pid=""
 echo "  identity.app_user 건수(이전 전): $(psql_db -d $db_name -At -c 'select count(*) from identity.app_user')"
 
 echo "[3/5] 데이터 이전 → 검증 → 다시 실행하면 중단되는지"
+db_user=weave_cutover
 psql_db -d "$db_name" < scripts/cutover/identity/01-migrate.sql >/dev/null
 echo "  이전 후 건수(public / identity):"
 for t in app_user company company_member auth_session audit_event; do
@@ -115,7 +120,7 @@ echo "  두 번째 실행 → 중단: $(grep -o 'identity\.[a-z_]* already conta
 
 echo "[4/5] identity-service(RS256 키 + HS256 병행)에서 모놀리스 토큰·쿠키 그대로 사용"
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$work_dir/rsa.pem" 2>/dev/null
-APP_JWT_SECRET_BASE64="$hs_secret" APP_JWT_RSA_PRIVATE_KEY="$(cat "$work_dir/rsa.pem")" APP_JWT_RSA_KEY_ID=rehearsal \
+DB_USERNAME=identity_app DB_PASSWORD=identity_app APP_JWT_SECRET_BASE64="$hs_secret" APP_JWT_RSA_PRIVATE_KEY="$(cat "$work_dir/rsa.pem")" APP_JWT_RSA_KEY_ID=rehearsal \
     SERVER_PORT=$port_identity java -jar "$identity_jar" >"$work_dir/identity.log" 2>&1 &
 identity_pid=$!
 wait_started "$work_dir/identity.log"

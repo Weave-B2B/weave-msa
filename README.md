@@ -130,13 +130,13 @@ com.weave.<module>
 | 이미지 빌드 | `docker build -f identity-service/Dockerfile -t weave-identity:local .` |
 | 이미지 빌드 | `docker build -f change-service/Dockerfile -t weave-change:local .` |
 
-이미지 명령을 포함한 모든 명령은 반드시 레포 루트에서 실행한다. JWT 키 로테이션은 [docs/jwt-key-rotation.md](docs/jwt-key-rotation.md)를 참고한다. DB 통합 테스트는 `WEAVE_DB_TEST=true`와 `DB_URL`(새 데이터베이스 권장, Flyway가 서비스 스키마를 만든다)로 켠다. 테스트 실행에서는 연결 풀을 3개로 줄인다(루트 `build.gradle`). 모듈 이동은 `python3 scripts/move-change-module.py`로 계획을 보고 필요할 때 `--apply`를 붙인다.
+이미지 명령을 포함한 모든 명령은 반드시 레포 루트에서 실행한다. JWT 키 로테이션은 [docs/jwt-key-rotation.md](docs/jwt-key-rotation.md)를 참고한다. DB 통합 테스트는 `WEAVE_DB_TEST=true`와 `DB_URL`(새 데이터베이스 권장, Flyway가 서비스 스키마를 만든다)로 켠다. DB 통합 테스트는 관리 계정(`weave`)으로 실행한다. 일부 테스트가 임시 스키마를 만들기 때문에 서비스 계정으로 실행하면 해당 테스트에서 권한 오류가 난다. 테스트 실행에서는 연결 풀을 3개로 줄인다(루트 `build.gradle`). 모듈 이동은 `python3 scripts/move-change-module.py`로 계획을 보고 필요할 때 `--apply`를 붙인다.
 
 ### 청구 서비스 로컬 실행
 
 ```bash
 docker compose up -d
-DB_URL=jdbc:postgresql://localhost:5432/weave DB_USERNAME=weave DB_PASSWORD=weave \
+DB_URL=jdbc:postgresql://localhost:5432/weave DB_USERNAME=billing_app DB_PASSWORD=billing_app \
   ./gradlew :billing-service:bootRun
 
 # 합의(change-service 8085)·인증(8084)·프로젝트(8083)를 HTTP로 부른다. 넣지 않은 주소의 기능은 503이다.
@@ -145,7 +145,17 @@ INTERNAL_SERVICE_TOKEN=<같은-내부-토큰> APP_JWT_SECRET_BASE64=<같은-base
 ./gradlew :billing-service:bootRun
 ```
 
+- 로컬 DB 계정은 `identity_app`, `project_app`, `change_app`, `billing_app`이며 각 서비스는 자기 스키마만 사용한다. `weave`는 DB 초기화·사람이 확인할 때 쓰는 관리 계정이고, `weave_cutover`는 데이터 전환용 계정이다.
 - 청구 서비스는 `billing` 스키마와 청구 테이블을 만든다. 스키마 생성 권한이 없으면 미리 만들고 `FLYWAY_CREATE_SCHEMAS=false`로 실행한다.
+- 기존 데이터가 필요 없으면 `docker compose down -v` 후 다시 띄우는 것이 가장 간단하다. 기존 볼륨을 유지하려면 컨테이너 안에서 다음처럼 실행한다. Postgres init script는 새 볼륨에서만 자동 실행된다.
+  ```bash
+  docker exec -i weave-postgres psql -U weave -d weave -v ON_ERROR_STOP=1 \
+    -v identity_app_password=identity_app -v project_app_password=project_app \
+    -v change_app_password=change_app -v billing_app_password=billing_app \
+    -v weave_cutover_password=weave_cutover < docker/postgres/01-create-roles.sql
+  docker exec -i weave-postgres psql -U weave -d weave -v ON_ERROR_STOP=1 < docker/postgres/02-grant-weave.sql
+  ```
+- `02-grant-weave.sql`은 관리 계정이 이후 `public`에 만드는 테이블에도 `weave_cutover`의 SELECT 권한이 자동으로 부여되도록 default privilege를 설정한다. 전환 직전에는 원본 테이블 소유자가 다를 수 있으므로 (나)를 한 번 더 적용한다.
 - 주소를 넣지 않은 서비스의 호출(예: `PROJECT_SERVICE_BASE_URL`이 없을 때 직무·증빙 검증·감사)은 `503 BILLING_EXTERNAL_NOT_CONNECTED`다.
 
 ## DB·Flyway
@@ -217,17 +227,17 @@ git fetch monolith
 ```bash
 docker compose up -d     # Postgres(+ LocalStack S3). SQS·AI까지 쓰려면 weave-infra의 compose.local.yaml(LocalStack S3·SQS)을 쓴다
 
-# 네 서비스가 같은 값을 쓴다 (값은 직접 만들고 출력·커밋하지 않는다)
-export DB_URL=jdbc:postgresql://localhost:5432/weave DB_USERNAME=weave DB_PASSWORD=weave GOOGLE_CLIENT_ID=local
+# 각 서비스는 자기 계정으로 실행한다 (값은 직접 만들고 출력·커밋하지 않는다)
+export DB_URL=jdbc:postgresql://localhost:5432/weave GOOGLE_CLIENT_ID=local
 export APP_JWT_SECRET_BASE64="$(openssl rand -base64 32)" INTERNAL_SERVICE_TOKEN="$(openssl rand -hex 24)"
 export IDENTITY_SERVICE_BASE_URL=http://localhost:8084 PROJECT_SERVICE_BASE_URL=http://localhost:8083 \
        BILLING_SERVICE_BASE_URL=http://localhost:8082 CHANGE_SERVICE_BASE_URL=http://localhost:8085 \
        APP_JWT_JWK_SET_URI=http://localhost:8084/.well-known/jwks.json
 
-./gradlew :identity-service:bootRun   # 터미널마다 하나씩 (RS256 서명 키는 identity의 application-secret.yml)
-./gradlew :project-service:bootRun
-./gradlew :billing-service:bootRun
-./gradlew :change-service:bootRun
+DB_USERNAME=identity_app DB_PASSWORD=identity_app ./gradlew :identity-service:bootRun   # 터미널마다 하나씩 (RS256 서명 키는 identity의 application-secret.yml)
+DB_USERNAME=project_app DB_PASSWORD=project_app ./gradlew :project-service:bootRun
+DB_USERNAME=billing_app DB_PASSWORD=billing_app ./gradlew :billing-service:bootRun
+DB_USERNAME=change_app DB_PASSWORD=change_app ./gradlew :change-service:bootRun
 ```
 
 - local 프로필은 identity 주소가 없으면 개발용 헤더(`X-Dev-*`)로 사용자를 받는다. 위처럼 identity를 띄우고 주소를 넣으면 JWT로 받는다.

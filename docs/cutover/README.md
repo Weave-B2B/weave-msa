@@ -33,7 +33,9 @@ git log --oneline bd057d2..monolith/dev -- src/main/resources/db/migration   # �
 
 ## 실행 계정과 통과 조건
 
-마이그레이션 실행 계정은 `public` 읽기와 네 서비스 스키마 쓰기 권한을 가진 별도 관리 계정이다. 서비스 계정은 자기 스키마만 사용하도록 제한하므로 원본 읽기와 여러 스키마 쓰기를 동시에 맡기지 않는다. 각 단계는 migration 성공, 대조 SQL 0행, 외부 참조 0행을 확인한 뒤 다음 단계로 진행한다.
+서비스 계정은 `identity_app`, `project_app`, `change_app`, `billing_app`이며 자기 스키마만 소유한다. 마이그레이션 실행 계정은 `weave_cutover`로 `public` 읽기와 네 서비스 스키마의 DML·sequence 권한만 가진다. `weave`는 관리 계정이다. 각 단계는 migration 성공, 대조 SQL 0행, 외부 참조 0행을 확인한 뒤 다음 단계로 진행한다.
+
+리허설 DB를 새로 만들 때마다 `docker/postgres/02-grant-weave.sql`을 대상 DB에 적용한다. 이 SQL은 실행한 관리 계정이 이후 `public`에 만드는 테이블에도 `weave_cutover`의 SELECT 권한을 자동 부여한다. 다만 원본 테이블 소유자가 다른 계정일 수 있으므로 전환 직전에 (나)를 한 번 더 적용한다. 계정 생성 SQL은 클러스터에서 한 번만 실행하고, 운영에서는 두 SQL에 비밀번호를 psql 변수로 전달한다. 서비스가 Flyway로 나중에 만드는 테이블도 `ALTER DEFAULT PRIVILEGES`로 `weave_cutover`에 DML 권한이 부여된다.
 
 ## 리허설 순서
 
@@ -49,7 +51,7 @@ git log --oneline bd057d2..monolith/dev -- src/main/resources/db/migration   # �
 실제 전환에서는 `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` 또는 `PGSERVICE`를 설정하고 다음처럼 실행한다. 비밀번호는 인자로 전달하지 않는다.
 
 ```bash
-export PGHOST=db.example.internal PGPORT=5432 PGDATABASE=weave PGUSER=cutover
+export PGHOST=db.example.internal PGPORT=5432 PGDATABASE=weave PGUSER=weave_cutover
 scripts/cutover/run-all.sh weave
 ```
 
