@@ -13,6 +13,7 @@ import com.weave.global.util.BusinessTime;
 import com.weave.run.integration.RunProjectGateway.RateCardView;
 import com.weave.run.integration.RunProjectGateway;
 import com.weave.run.client.AiOrchestrationClient;
+import com.weave.run.dispatch.OrchestrationDispatcher;
 import com.weave.run.dto.RunDtos.RunInputsView;
 import com.weave.run.dto.RunDtos.StateChangeReceipt;
 import com.weave.run.dto.RunDtos.UpdateCalculationContextRequest;
@@ -62,6 +63,7 @@ public class OrchestrationBridgeService {
     private final RunStateService runStateService;
     private final AiOrchestrationClient aiOrchestrationClient;
     private final ObjectMapper objectMapper;
+    private final OrchestrationDispatcher orchestrationDispatcher;
 
     /**
      * 오케스트레이션 시작/실행 트리거
@@ -84,6 +86,16 @@ public class OrchestrationBridgeService {
                 projectId, request == null ? null : request.rateCardId());
         String rateCardId = effectiveRateCard.rateCardVersionId().toString();
 
+        UUID baselineId = projectFacade.getCurrentBaselineId(projectId);
+        if (baselineId == null) {
+            throw new BusinessException(GlobalErrorCode.CONFLICT,
+                    "프로젝트에 유효한 활성 기준선이 없습니다. 기준선을 먼저 확정하세요.");
+        }
+        var baselineSummary = projectFacade.getBaselineSummary(baselineId);
+        String baselineAsOf = baselineSummary != null && baselineSummary.baselineEffectiveDate() != null
+                ? baselineSummary.baselineEffectiveDate().toString()
+                : null;
+
         // 1. AI 서버 POST /api/v2/runs 호출하여 Run 생성 또는 기존 확인
         CreateRunPayload createPayload = new CreateRunPayload(
                 projectId.toString(),
@@ -95,7 +107,9 @@ public class OrchestrationBridgeService {
                         1,
                         cr.originalText(),
                         cr.receivedAt().toString(),
-                        List.of()
+                        List.of(),
+                        baselineId.toString(),
+                        baselineAsOf
                 ),
                 rateCardId
         );
@@ -117,10 +131,11 @@ public class OrchestrationBridgeService {
 
         // 2. 자동 실행 또는 단계 실행
         SupervisorViewResponse supervisorView;
-        boolean autoExecute = request == null || request.autoExecute();
+        // 비동기 모드에서는 화면이 단계 실행을 요청해도 실행을 AI에 맡긴다 (실행을 이끄는 것은 AI 워커)
+        boolean autoExecute = request == null || request.autoExecute() || orchestrationDispatcher.async();
         if (autoExecute) {
             log.info("오케스트레이션 전체 자동 실행 시작: runId={}, rateCardId={}", runIdStr, rateCardId);
-            supervisorView = aiOrchestrationClient.executeSupervisor(actorMemberId, runIdStr, revision);
+            supervisorView = execute(actorMemberId, runId, revision);
         } else {
             log.info("오케스트레이션 1단계 실행 시작: runId={}, rateCardId={}", runIdStr, rateCardId);
             supervisorView = aiOrchestrationClient.stepSupervisor(actorMemberId, runIdStr, revision);
@@ -158,9 +173,9 @@ public class OrchestrationBridgeService {
         int nextRevision = applyCalculationContextUpdate(
                 projectId, run.getRunId(), actorMemberId, run.getStateRevision(), rateCardId, reason);
 
-        boolean autoExecute = request == null || !Boolean.FALSE.equals(request.autoExecute());
+        boolean autoExecute = request == null || !Boolean.FALSE.equals(request.autoExecute()) || orchestrationDispatcher.async();
         SupervisorViewResponse supervisorView = autoExecute
-                ? aiOrchestrationClient.executeSupervisor(actorMemberId, run.getRunId().toString(), nextRevision)
+                ? execute(actorMemberId, run.getRunId(), nextRevision)
                 : aiOrchestrationClient.stepSupervisor(actorMemberId, run.getRunId().toString(), nextRevision);
         return buildOrchestrationView(run.getRunId(), supervisorView);
     }
@@ -222,7 +237,6 @@ public class OrchestrationBridgeService {
 
         AnalysisRun run = analysisRunRepository.findByChangeRequestId(changeRequestId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "해당 변경 요청의 분석 Run이 존재하지 않습니다."));
-
         SupervisorViewResponse supervisorView = aiOrchestrationClient.getSupervisorView(
                 actorMemberId, run.getRunId().toString()
         );
@@ -244,6 +258,10 @@ public class OrchestrationBridgeService {
 
         AnalysisRun run = analysisRunRepository.findByChangeRequestId(changeRequestId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "해당 변경 요청의 분석 Run이 존재하지 않습니다."));
+        if (orchestrationDispatcher.async()) {
+            // 단계를 화면이 하나씩 실행하지 않는다. 멈춰 있으면 이어 실행을 맡긴다
+            return continueRun(projectId, changeRequestId, actorMemberId);
+        }
 
         SupervisorViewResponse supervisorView = aiOrchestrationClient.stepSupervisor(
                 actorMemberId, run.getRunId().toString(), expectedStateRevision
@@ -290,9 +308,39 @@ public class OrchestrationBridgeService {
     private SupervisorViewResponse continueIfReady(UUID actor, UUID runId, SupervisorViewResponse response) {
         if ("ready".equals(response.status()) && response.state() != null
                 && "RUNNING".equals(response.state().status())) {
-            return aiOrchestrationClient.executeSupervisor(actor, runId.toString(), response.state().stateRevision());
+            return execute(actor, runId, response.state().stateRevision());
         }
         return response;
+    }
+
+    /**
+     * 다음 질문·보류·최종 검토 대기까지 실행한다. 비동기 모드면 AI에 이어 실행을 맡기고 현재 상태를 바로 돌려준다
+     * (화면은 상태 조회로 진행을 확인한다). 화면을 닫거나 백엔드 응답이 끊겨도 실행은 계속된다.
+     */
+    private SupervisorViewResponse execute(UUID actor, UUID runId, int revision) {
+        if (!orchestrationDispatcher.async()) {
+            return aiOrchestrationClient.executeSupervisor(actor, runId.toString(), revision);
+        }
+        orchestrationDispatcher.dispatch(actor, runId, revision);
+        log.info("오케스트레이션 이어 실행 요청: runId={}, revision={}", runId, revision);
+        return aiOrchestrationClient.getSupervisorView(actor, runId.toString());
+    }
+
+    /**
+     * 이어 실행 요청을 다시 보낸다. 실행이 멈춘 것처럼 보일 때(큐 지연·서버 재시작) 화면에서 쓴다.
+     * 질문·보류·검토 대기처럼 사람이 할 일이 남은 상태면 보내지 않는다.
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public OrchestrationView continueRun(UUID projectId, UUID changeRequestId, UUID actor) {
+        UUID runId = requireRun(projectId, changeRequestId, actor);
+        authorizationGateway.assertCanAnalyzeChangeRequest(actor, projectId);
+        SupervisorViewResponse current = aiOrchestrationClient.getSupervisorView(actor, runId.toString());
+        boolean idle = "ready".equals(current.status()) && current.state() != null
+                && ("RUNNING".equals(current.state().status()) || "QUEUED".equals(current.state().status()));
+        if (!idle) {
+            return buildOrchestrationView(runId, current);
+        }
+        return buildOrchestrationView(runId, execute(actor, runId, current.state().stateRevision()));
     }
 
     private UUID requireRun(UUID projectId, UUID changeRequestId, UUID actor) {
@@ -384,7 +432,7 @@ public class OrchestrationBridgeService {
                     if (node.has("estimates")) {
                         estimateSummary.put("estimates", objectMapper.convertValue(node.get("estimates"), new TypeReference<List<Object>>() {}));
                     }
-                    for (String field : List.of("pricing", "plan_detail", "impact_workbook")) {
+                    for (String field : List.of("pricing", "plan_detail", "impact_workbook", "work_activity")) {
                         if (node.hasNonNull(field)) estimateSummary.put(field, objectMapper.convertValue(node.get(field), Object.class));
                     }
                 } catch (Exception e) {
@@ -395,7 +443,7 @@ public class OrchestrationBridgeService {
 
         return new OrchestrationView(
                 runId,
-                supervisor.status(),
+                displayStatus(supervisor),
                 supervisor.action(),
                 supervisor.reason(),
                 supervisor.state() != null ? supervisor.state().stateRevision() : 0,
@@ -404,7 +452,20 @@ public class OrchestrationBridgeService {
                 supervisor.documents() != null ? supervisor.documents() : Map.of(),
                 items,
                 latestScopeAnalysis,
-                estimateSummary
+                estimateSummary,
+                supervisor.assumptions() != null ? supervisor.assumptions() : List.of()
         );
+    }
+
+    /**
+     * 비동기 모드에서 AI가 단계 사이에 있으면(ready) 화면에는 실행 중(running)으로 보인다.
+     * 실행을 이끄는 것은 AI 워커이므로 화면이 단계를 직접 호출하지 않게 한다.
+     */
+    private String displayStatus(SupervisorViewResponse supervisor) {
+        if (orchestrationDispatcher.async() && "ready".equals(supervisor.status()) && supervisor.state() != null
+                && ("RUNNING".equals(supervisor.state().status()) || "QUEUED".equals(supervisor.state().status()))) {
+            return "running";
+        }
+        return supervisor.status();
     }
 }

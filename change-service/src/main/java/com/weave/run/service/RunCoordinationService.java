@@ -376,7 +376,7 @@ public class RunCoordinationService {
                     }
 
                     boolean unknown = "unknown".equalsIgnoreCase(request.dispositionOr())
-                            || Set.of("모름", "모르겠어요", "unknown", "확인 필요").contains(answer.toLowerCase());
+                            || Set.of("모름", "모르겠어요", "unknown", "확인 필요", "현재 확인 불가").contains(answer.toLowerCase());
 
                     if (!unknown && !targetQuestion.path("allow_other").asBoolean(true)) {
                         boolean allowed = false;
@@ -394,6 +394,8 @@ public class RunCoordinationService {
                     OffsetDateTime now = now();
                     targetQuestion.put("answer", answer);
                     targetQuestion.put("status", "resolved");
+                    // AI 총괄은 '모름'으로 닫힌 필수 질문을 이 값으로 구분한다 (가정으로 진행하거나 '모름' 사유로 보류)
+                    targetQuestion.put("disposition", unknown ? "unknown" : "provided");
 
                     // 공통 Answer 추가
                     ArrayNode answers = (ArrayNode) coordState.path("answers");

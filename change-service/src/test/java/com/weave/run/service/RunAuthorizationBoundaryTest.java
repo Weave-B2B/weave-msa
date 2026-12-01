@@ -70,7 +70,8 @@ class RunAuthorizationBoundaryTest {
     @ValueSource(strings = {"start", "status", "step"})
     void deniedOrchestrationDoesNotCallAi(String action) {
         var service = new OrchestrationBridgeService(requests, runs, results, authorization,
-                mock(com.weave.run.integration.RunProjectGateway.class), mock(RunStateService.class), ai, mapper);
+                mock(com.weave.run.integration.RunProjectGateway.class), mock(RunStateService.class), ai, mapper,
+                mock(com.weave.run.dispatch.OrchestrationDispatcher.class));
         doThrow(denied).when(authorization).assertCanReadChangeRequest(actor, project);
 
         assertThatThrownBy(() -> {
@@ -90,7 +91,8 @@ class RunAuthorizationBoundaryTest {
     @ValueSource(strings = {"start", "recalculate", "step"})
     void readPermissionAloneCannotStartAnalysis(String action) {
         var service = new OrchestrationBridgeService(requests, runs, results, authorization,
-                mock(com.weave.run.integration.RunProjectGateway.class), mock(RunStateService.class), ai, mapper);
+                mock(com.weave.run.integration.RunProjectGateway.class), mock(RunStateService.class), ai, mapper,
+                mock(com.weave.run.dispatch.OrchestrationDispatcher.class));
         doThrow(denied).when(authorization).assertCanAnalyzeChangeRequest(actor, project);
 
         assertThatThrownBy(() -> {
@@ -110,7 +112,8 @@ class RunAuthorizationBoundaryTest {
     @Test
     void readPermissionAloneCannotApproveSupervisorOutput() {
         var service = new OrchestrationBridgeService(requests, runs, results, authorization,
-                mock(com.weave.run.integration.RunProjectGateway.class), mock(RunStateService.class), ai, mapper);
+                mock(com.weave.run.integration.RunProjectGateway.class), mock(RunStateService.class), ai, mapper,
+                mock(com.weave.run.dispatch.OrchestrationDispatcher.class));
         var run = AnalysisRun.create(project, requestId, actor, OffsetDateTime.now());
         when(runs.findByChangeRequestId(requestId)).thenReturn(Optional.of(run));
         doThrow(denied).when(authorization).assertCanApprove(actor, project);

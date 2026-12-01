@@ -135,18 +135,56 @@ public class RunStateService {
         AnalysisRun run = runs.findByChangeRequestId(request.changeRequestId()).orElseGet(() ->
                 runs.saveAndFlush(AnalysisRun.create(request.projectId(), request.changeRequestId(),
                         actorMemberId, now())));
-        // 최초 입력은 한 번만 고정한다(이미 있으면 기존 값을 유지).
-        if (request.agent1Input() != null && request.rateCardId() != null && !request.rateCardId().isBlank()
-                && inputs.findFirstByRunIdAndKindOrderByInputRevisionDesc(run.getRunId(),
-                RunInput.REQUEST_INPUT).isEmpty()) {
-            ObjectNode payload = objectMapper.createObjectNode();
-            payload.set("agent1_input", request.agent1Input());
-            payload.put("rate_card_id", request.rateCardId());
-            String json = serialize(payload);
-            requirePayloadSize(json);
-            inputs.save(RunInput.of(run.getRunId(), RunInput.REQUEST_INPUT, 1, json, actorMemberId, null, now()));
+        // 최초 입력은 한 번만 고정한다. 단, 미완료 Run에서 기준선 정보(baseline_id / baseline_as_of)가 누락되어 저장된 경우에만 보완한다.
+        if (request.agent1Input() != null && request.rateCardId() != null && !request.rateCardId().isBlank()) {
+            var latestRequestInput = inputs.findFirstByRunIdAndKindOrderByInputRevisionDesc(
+                    run.getRunId(), RunInput.REQUEST_INPUT);
+            if (latestRequestInput.isEmpty()) {
+                ObjectNode payload = objectMapper.createObjectNode();
+                payload.set("agent1_input", request.agent1Input());
+                payload.put("rate_card_id", request.rateCardId());
+                String json = serialize(payload);
+                requirePayloadSize(json);
+                inputs.save(RunInput.of(run.getRunId(), RunInput.REQUEST_INPUT, 1, json, actorMemberId, null, now()));
+            } else if (run.getStatus() != RunStatus.COMPLETED) {
+                backfillMissingBaselineInput(run, latestRequestInput.get(), request.agent1Input(), actorMemberId);
+            }
         }
         return toView(run);
+    }
+
+    private void backfillMissingBaselineInput(AnalysisRun run, RunInput latestInput, JsonNode incomingAgent1Input,
+                                              UUID actorMemberId) {
+        JsonNode incomingContext = incomingAgent1Input.path("context");
+        String incomingBaselineId = incomingContext.path("baseline_id").asText("").trim();
+        String incomingBaselineAsOf = incomingContext.path("baseline_as_of").asText("").trim();
+        if (incomingBaselineId.isEmpty() && incomingBaselineAsOf.isEmpty()) {
+            return;
+        }
+        ObjectNode existingPayload = parse(latestInput.getPayload());
+        JsonNode existingAgent1 = existingPayload.get("agent1_input");
+        if (!(existingAgent1 instanceof ObjectNode agent1Obj)) {
+            return;
+        }
+        ObjectNode contextObj = agent1Obj.get("context") instanceof ObjectNode ctx
+                ? ctx
+                : agent1Obj.putObject("context");
+        boolean changed = false;
+        if (contextObj.path("baseline_id").asText("").isBlank() && !incomingBaselineId.isEmpty()) {
+            contextObj.put("baseline_id", incomingBaselineId);
+            changed = true;
+        }
+        if (contextObj.path("baseline_as_of").asText("").isBlank() && !incomingBaselineAsOf.isEmpty()) {
+            contextObj.put("baseline_as_of", incomingBaselineAsOf);
+            changed = true;
+        }
+        if (!changed) {
+            return;
+        }
+        String json = serialize(existingPayload);
+        requirePayloadSize(json);
+        inputs.save(RunInput.of(run.getRunId(), RunInput.REQUEST_INPUT,
+                latestInput.getInputRevision() + 1, json, actorMemberId, null, now()));
     }
 
     @Transactional(readOnly = true)

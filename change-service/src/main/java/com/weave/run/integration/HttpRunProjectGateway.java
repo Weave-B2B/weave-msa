@@ -32,6 +32,12 @@ public class HttpRunProjectGateway implements RunProjectGateway {
         return client.getOptional("/internal/v1/projects/{projectId}/rate-cards/current",
                 RateCardView.class, projectId);
     }
+    @Override public UUID getCurrentBaselineId(UUID projectId) {
+        return client.get("/internal/v1/projects/{projectId}/baseline/current", CurrentBaseline.class, projectId).baselineId();
+    }
+    @Override public BaselineSummary getBaselineSummary(UUID baselineId) {
+        return client.get("/internal/v1/projects/baselines/{baselineId}/summary", BaselineSummary.class, baselineId);
+    }
 
     @Override
     public Optional<WorkbookReference> findCurrentImpactWorkbook(UUID projectId) {
@@ -47,4 +53,5 @@ public class HttpRunProjectGateway implements RunProjectGateway {
 
     private record Workbook(UUID documentVersionId, String sha256) {
     }
+    private record CurrentBaseline(UUID baselineId) {}
 }

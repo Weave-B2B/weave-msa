@@ -9,6 +9,8 @@ public interface RunProjectGateway {
     Optional<RateCardView> findRateCardById(UUID projectId, UUID rateCardVersionId);
 
     Optional<RateCardView> findCurrentRateCard(UUID projectId);
+    UUID getCurrentBaselineId(UUID projectId);
+    BaselineSummary getBaselineSummary(UUID baselineId);
 
     Optional<WorkbookReference> findCurrentImpactWorkbook(UUID projectId);
 
@@ -17,4 +19,5 @@ public interface RunProjectGateway {
     record RateCardView(UUID rateCardVersionId, LocalDate rateEffectiveDate) {}
 
     record WorkbookReference(UUID documentVersionId, String sha256) {}
+    record BaselineSummary(UUID baselineId, LocalDate baselineEffectiveDate) {}
 }
