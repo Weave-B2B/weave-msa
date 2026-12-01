@@ -13,6 +13,7 @@ import com.weave.common.service.AuditEventService;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.common.integration.ProjectMembershipGateway;
+import com.weave.common.service.RolePermissionService;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -44,6 +45,20 @@ public class CommonFacade {
         requireActiveMember(companyMemberId);
         if (!projectMemberRepository.existsByProjectIdAndCompanyMember_CompanyMemberIdAndRemovedAtIsNull(
                 projectId, companyMemberId)) throw new BusinessException(GlobalErrorCode.FORBIDDEN);
+    }
+
+    @Transactional(readOnly = true)
+    public void assertAiAnalysisReadAccess(UUID companyMemberId, UUID projectId) {
+        CompanyMember member = requireActiveMember(companyMemberId);
+        if (RolePermissionService.canManageCompanyMembers(member.getMemberRole())) return;
+        boolean projectMember = member.getCompany() != null
+                && projectId != null
+                && projectMembershipGateway.findCompanyId(projectId)
+                .map(companyId -> member.getCompany().getCompanyId().equals(companyId))
+                .orElse(false)
+                && projectMemberRepository.existsByProjectIdAndCompanyMember_CompanyMemberIdAndRemovedAtIsNull(
+                projectId, companyMemberId);
+        if (!projectMember) throw new BusinessException(GlobalErrorCode.NOT_FOUND, "AI 분석을 찾을 수 없습니다.");
     }
 
     @Transactional(readOnly = true)
