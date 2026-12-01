@@ -6,8 +6,8 @@
 
 | 항목 | 값 |
 | --- | --- |
-| 스크립트가 맞춰진 모놀리스 DB 구조 | Flyway `V16`까지 (코드 반영 기준 커밋 `2ad232d`, 서비스별 반영 기준은 `docs/monolith-sync.md`) |
-| 마지막으로 리허설한 모놀리스 | `dev`의 `bd057d2` (2026-12-01). `2ad232d` 이후 커밋 11개는 DB 구조(Flyway)를 바꾸지 않았다 |
+| 스크립트가 맞춰진 모놀리스 DB 구조 | Flyway `V18`까지 (MSA project 마이그레이션 `V5`·`V6`, 서비스별 반영 기준은 `docs/monolith-sync.md`) |
+| 마지막으로 리허설한 모놀리스 | `dev`의 `a9d6efe` (2026-12-01) |
 | 옮기는 테이블 | 63개 (identity 8, project 14, change 29, billing 12). 모놀리스 `public`의 테이블 전체에서 `flyway_schema_history`만 뺀 목록과 같다 |
 
 모놀리스에 새 Flyway 파일(`V17` 이후)이 생기거나 테이블·칸이 바뀌면, 해당 서비스의 마이그레이션과 `01-migrate.sql`·`02-verify.sql`·`run-all.sh` 테이블 목록을 맞춘 뒤 위 표를 갱신하고 리허설을 다시 돌린다. 반영하지 않고 실행하면 `run-all.sh` 시작 전 점검(테이블 목록)이나 대조(한쪽에만 있는 칸)에서 멈춘다.
@@ -47,6 +47,8 @@ git log --oneline bd057d2..monolith/dev -- src/main/resources/db/migration   # �
 4. `billing/rehearsal.sh`
 
 공통 환경변수는 `MONOLITH_DIR`, `PG_CONTAINER`(기본 `weave-postgres`), `PG_PORT`(기본 `5432`)이다. 세부 단계는 각 서비스 문서를 따른다.
+
+리허설은 모놀리스와 change-service를 `APP_ORCHESTRATION_AUTO_START=false`로 실행한다. 직접 등록 변경 요청의 비동기 AI 자동 시작이 검토 버전 생성과 경쟁하지 않도록 하기 위해서다.
 
 실제 전환에서는 `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` 또는 `PGSERVICE`를 설정하고 다음처럼 실행한다. 비밀번호는 인자로 전달하지 않는다.
 
