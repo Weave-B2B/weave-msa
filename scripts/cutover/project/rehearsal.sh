@@ -79,7 +79,7 @@ same() { [[ "$1" == "$2" ]] && echo "같음" || { echo "다름 ($1 / $2)"; retur
 echo "[1/5] 새 DB에서 모놀리스(weave-backend)로 가입·로그인·회사·프로젝트·직무·단가표 생성"
 psql_db -d weave -c "DROP DATABASE IF EXISTS $db_name" -c "CREATE DATABASE $db_name" >/dev/null 2>&1
 bootstrap_db "$db_name"
-APP_JWT_SECRET_BASE64="$hs_secret" SERVER_PORT=$port_root java -jar "$monolith_jar" >"$work_dir/monolith.log" 2>&1 &
+APP_JWT_SECRET_BASE64="$hs_secret" APP_ORCHESTRATION_AUTO_START=false SERVER_PORT=$port_root java -jar "$monolith_jar" >"$work_dir/monolith.log" 2>&1 &
 monolith_pid=$!
 wait_started "$work_dir/monolith.log"
 api="http://localhost:$port_root/api/v1"
@@ -138,11 +138,27 @@ CREATE TEMP TABLE ids AS SELECT
     '00000000-0000-0000-0000-000000000113'::uuid AS import_id,
     :'rate_card_id'::uuid AS rate_card_id
 FROM public.project p WHERE p.project_id = :'project_id'::uuid;
+
+-- 등급 전환 검증용: 같은 직군에 JUNIOR/MID 두 단가를 원본에 준비한다.
+UPDATE public.role_rate
+SET grade = 'JUNIOR'
+WHERE rate_card_version_id = :'rate_card_id'::uuid
+  AND job_role_id = (SELECT jr.job_role_id FROM public.job_role jr JOIN public.project p ON p.company_id = jr.company_id
+                     WHERE p.project_id = :'project_id'::uuid AND jr.job_role_code = 'BE');
+INSERT INTO public.role_rate (role_rate_id, internal_rate, selling_rate, job_role_id, rate_card_version_id, grade)
+SELECT '00000000-0000-0000-0000-000000000116', 750000, 950000, job_role_id, :'rate_card_id'::uuid, 'MID'
+FROM public.job_role
+WHERE company_id = (SELECT company_id FROM public.project WHERE project_id = :'project_id'::uuid)
+  AND job_role_code = 'BE';
 INSERT INTO public.file_object SELECT file_id, company_id, now(), user_id, 'CONTRACT_DOCUMENT', 'application/pdf',
     'cutover/rehearsal.pdf', 'rehearsal.pdf', repeat('a', 64), 12, 'UPLOADED', project_id FROM ids;
 INSERT INTO public.document
-    (document_id, created_at, created_by, document_title, document_type, document_subtype, project_id, document_code)
-    SELECT document_id, now(), user_id, 'rehearsal', 'FUNCTIONAL_SPEC', 'REQUIREMENTS_DEFINITION', project_id, 'CUTOVER-001' FROM ids;
+    (document_id, created_at, created_by, document_title, document_type, document_subtype, project_id, document_code, deleted_at, deleted_by)
+    SELECT document_id, now(), user_id, 'rehearsal', 'FUNCTIONAL_SPEC', 'REQUIREMENTS_DEFINITION', project_id, 'CUTOVER-001', NULL, NULL FROM ids;
+INSERT INTO public.document
+    (document_id, created_at, created_by, document_title, document_type, document_subtype, project_id, document_code, deleted_at, deleted_by)
+    SELECT '00000000-0000-0000-0000-000000000111'::uuid, now(), user_id, 'deleted rehearsal document',
+           'FUNCTIONAL_SPEC', 'REQUIREMENTS_DEFINITION', project_id, 'CUTOVER-DELETED-001', now(), user_id FROM ids;
 INSERT INTO public.document_version
     (document_version_id, created_at, created_by, document_approval_status,
      document_version_no, extraction_status, document_id, file_object_id, version_note)

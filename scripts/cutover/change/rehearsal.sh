@@ -65,7 +65,7 @@ psql_db -d weave -c "DROP DATABASE IF EXISTS $db_name" -c "CREATE DATABASE $db_n
 bootstrap_db "$db_name"
 
 echo '[2/6] 새 DB에서 모놀리스로 가입·로그인·회사·프로젝트 생성 (API)'
-APP_JWT_SECRET_BASE64="$hs_secret" SERVER_PORT=$port_monolith java -jar "$monolith_jar" >"$work_dir/monolith.log" 2>&1 &
+APP_JWT_SECRET_BASE64="$hs_secret" APP_ORCHESTRATION_AUTO_START=false SERVER_PORT=$port_monolith java -jar "$monolith_jar" >"$work_dir/monolith.log" 2>&1 &
 monolith_pid=$!
 wait_started "$work_dir/monolith.log"
 api="http://localhost:$port_monolith/api/v1"
@@ -185,7 +185,7 @@ SPRING_PROFILES_ACTIVE=default APP_JWT_SECRET_BASE64="$hs_secret" INTERNAL_SERVI
     DB_USERNAME=project_app DB_PASSWORD=project_app CHANGE_SERVICE_BASE_URL="http://localhost:$port_change" SERVER_PORT=$port_project java -jar "$project_jar" >"$work_dir/project.log" 2>&1 &
 project_pid=$!
 wait_started "$work_dir/project.log"
-SPRING_PROFILES_ACTIVE=default DB_USERNAME=change_app DB_PASSWORD=change_app APP_JWT_SECRET_BASE64="$hs_secret" INTERNAL_SERVICE_TOKEN="$internal_token" \
+SPRING_PROFILES_ACTIVE=default APP_ORCHESTRATION_AUTO_START=false DB_USERNAME=change_app DB_PASSWORD=change_app APP_JWT_SECRET_BASE64="$hs_secret" INTERNAL_SERVICE_TOKEN="$internal_token" \
     IDENTITY_SERVICE_BASE_URL="http://localhost:$port_identity" APP_JWT_JWK_SET_URI="http://localhost:$port_identity/.well-known/jwks.json" \
     DB_USERNAME=change_app DB_PASSWORD=change_app PROJECT_SERVICE_BASE_URL="http://localhost:$port_project" SERVER_PORT=$port_change java -jar "$change_jar" >"$work_dir/change.log" 2>&1 &
 change_pid=$!

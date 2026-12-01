@@ -37,6 +37,14 @@ WITH field_mismatches(check_name, mismatches) AS (
     SELECT 'version_note', count(*)
     FROM public.document_version d JOIN project.document_version p USING (document_version_id)
     WHERE d.version_note IS DISTINCT FROM p.version_note
+    UNION ALL
+    SELECT 'document_soft_delete', count(*)
+    FROM public.document d JOIN project.document p USING (document_id)
+    WHERE d.deleted_at IS DISTINCT FROM p.deleted_at OR d.deleted_by IS DISTINCT FROM p.deleted_by
+    UNION ALL
+    SELECT 'role_rate_grade', count(*)
+    FROM public.role_rate d JOIN project.role_rate p USING (role_rate_id)
+    WHERE d.grade IS DISTINCT FROM p.grade
 )
 SELECT check_name, mismatches FROM field_mismatches WHERE mismatches <> 0;
 

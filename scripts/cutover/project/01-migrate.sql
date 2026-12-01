@@ -41,8 +41,8 @@ SELECT file_object_id, company_id, created_at, created_by, file_purpose, mime_ty
 FROM public.file_object;
 
 INSERT INTO project.document
-    (document_id, created_at, created_by, document_title, document_type, document_subtype, project_id, document_code)
-SELECT document_id, created_at, created_by, document_title, document_type, document_subtype, project_id, document_code
+    (document_id, created_at, created_by, document_title, document_type, document_subtype, project_id, document_code, deleted_at, deleted_by)
+SELECT document_id, created_at, created_by, document_title, document_type, document_subtype, project_id, document_code, deleted_at, deleted_by
 FROM public.document;
 
 INSERT INTO project.document_version
@@ -117,8 +117,8 @@ SELECT rate_card_version_id, created_at, created_by, hours_per_md, rate_card_ver
 FROM public.rate_card_version;
 
 INSERT INTO project.role_rate
-    (role_rate_id, internal_rate, selling_rate, job_role_id, rate_card_version_id)
-SELECT role_rate_id, internal_rate, selling_rate, job_role_id, rate_card_version_id
+    (role_rate_id, internal_rate, selling_rate, job_role_id, rate_card_version_id, grade)
+SELECT role_rate_id, internal_rate, selling_rate, job_role_id, rate_card_version_id, grade
 FROM public.role_rate;
 
 INSERT INTO project.rate_card_import_history
