@@ -2,6 +2,23 @@
 
 모든 서비스는 한 번의 점검 창에서 함께 전환한다. 세부 SQL과 서비스별 확인 항목은 [`identity-service.md`](identity-service.md), [`project-service.md`](project-service.md), [`change-service.md`](change-service.md), [`billing-service.md`](billing-service.md)를 따른다.
 
+## 기준 모놀리스와 확인 범위
+
+| 항목 | 값 |
+| --- | --- |
+| 스크립트가 맞춰진 모놀리스 DB 구조 | Flyway `V16`까지 (코드 반영 기준 커밋 `2ad232d`, 서비스별 반영 기준은 `docs/monolith-sync.md`) |
+| 마지막으로 리허설한 모놀리스 | `dev`의 `bd057d2` (2026-12-01). `2ad232d` 이후 커밋 11개는 DB 구조(Flyway)를 바꾸지 않았다 |
+| 옮기는 테이블 | 63개 (identity 8, project 14, change 29, billing 12). 모놀리스 `public`의 테이블 전체에서 `flyway_schema_history`만 뺀 목록과 같다 |
+
+모놀리스에 새 Flyway 파일(`V17` 이후)이 생기거나 테이블·칸이 바뀌면, 해당 서비스의 마이그레이션과 `01-migrate.sql`·`02-verify.sql`·`run-all.sh` 테이블 목록을 맞춘 뒤 위 표를 갱신하고 리허설을 다시 돌린다. 반영하지 않고 실행하면 `run-all.sh` 시작 전 점검(테이블 목록)이나 대조(한쪽에만 있는 칸)에서 멈춘다.
+
+전환 직전에 모놀리스가 위 표보다 앞서 있는지 확인한다.
+
+```bash
+git fetch monolith
+git log --oneline bd057d2..monolith/dev -- src/main/resources/db/migration   # 출력이 없으면 DB 구조 변경 없음
+```
+
 ## 전체 순서
 
 1. 점검 모드로 전환하고 모놀리스의 모든 쓰기(인증·프로젝트·변경·청구)를 중지한다.
