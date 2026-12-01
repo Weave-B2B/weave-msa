@@ -127,9 +127,9 @@ LocalStack이 준비되면 `docker/localstack/init-s3.sh`가 `weave-dev-files` �
 
 | 위치 | 변수 | 비고 |
 |---|---|---|
-| Repo Variables | `AWS_ROLE_ARN` | OIDC로 맡을 IAM 역할 ARN. 비어 있으면 ECR 푸시를 건너뛴다 |
+| Repo Variables | `AWS_ROLE_ARN` | OIDC로 맡을 IAM 역할 ARN(`weave-github-actions-ecr`, weave-backend와 같은 역할). 비어 있으면 ECR 푸시를 건너뛴다 |
 | Repo Variables | `IMAGE_PLATFORM` | `linux/amd64`(기본) 또는 `linux/arm64` |
-| 워크플로 env | `ECR_REPOSITORY` | `weave-backend` (하드코딩) |
+| 워크플로 env | `ECR_REPOSITORY` | `weave-<모듈 이름>` (예: `weave-identity-service`). 이미지마다 저장소가 따로 있으며 ECR에 미리 만들어 둬야 한다. dev/main 머지 때 `dev-<SHA 7자리>`·`main-<SHA 7자리>` 태그로 푸시하고, 배포(Argo CD)에는 아직 연결하지 않는다 |
 | 워크플로 env | `AWS_REGION` | `ap-northeast-2` (하드코딩) |
 | 워크플로 env | `GITLEAKS_VERSION` | `8.28.0` (시크릿 스캔) |
 | build-and-test env | `SPRING_PROFILES_ACTIVE`, `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `GOOGLE_CLIENT_ID` | CI 전용 더미 값 |
