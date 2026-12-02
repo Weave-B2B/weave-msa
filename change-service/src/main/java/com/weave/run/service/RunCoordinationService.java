@@ -11,7 +11,10 @@ import com.weave.agreement.dto.AgreementDtos.ProposalCreateRequest;
 import com.weave.agreement.dto.AgreementDtos.ProposalResponse;
 import com.weave.agreement.facade.AgreementFacade;
 import com.weave.changerequest.dto.CurrentReviewItems;
+import com.weave.changerequest.dto.SaveRequestItemsRequest;
 import com.weave.changerequest.facade.ChangeRequestFacade;
+import com.weave.common.ai.dto.agent1.Agent1Response;
+import com.weave.common.ai.facade.AiAnalysisFacade;
 import com.weave.run.integration.RunAuthorizationGateway;
 import com.weave.estimate.facade.EstimateFacade;
 import com.weave.run.config.InternalRunProperties;
@@ -52,6 +55,7 @@ import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -76,6 +80,7 @@ public class RunCoordinationService {
     private static final String FINAL_REVIEW_DECISION = "FINAL_REVIEW_DECISION";
     private static final String RESERVE_LLM = "RESERVE_LLM_ATTEMPT";
     private static final String RESUME = "RESUME_RUN";
+    private static final String REANALYZE = "REANALYZE_RUN";
 
     private final AnalysisRunRepository runs;
     private final RunResultRepository results;
@@ -209,6 +214,10 @@ public class RunCoordinationService {
                     results.save(RunResult.of(runId, request.agentType(), request.resultId(), revision,
                             request.executionStatus(), request.upstreamResultIds(), payload, now));
 
+                    if (request.agentType() == AgentType.AGENT1
+                            && request.executionStatus() == ResultExecutionStatus.COMPLETED) {
+                        trySyncRequestItems(run, request.resultPayload(), actorMemberId);
+                    }
                     if (request.agentType() == AgentType.AGENT3
                             && request.executionStatus() == ResultExecutionStatus.COMPLETED) {
                         JsonNode payloadNode = request.resultPayload();
@@ -354,9 +363,6 @@ public class RunCoordinationService {
     public StateChangeReceipt answerQuestion(UUID actorMemberId, UUID runId, AnswerQuestionRequest request) {
         return write(actorMemberId, runId, request.operationId(), ANSWER_QUESTION, digest(ANSWER_QUESTION, request),
                 request.expectedStateRevision(), (run, coord) -> {
-                    if (run.getStatus() != RunStatus.WAITING_INPUT) {
-                        throw invalid("Question is not open for answers");
-                    }
                     ObjectNode coordState = (ObjectNode) parse(coord.getCoordinationState());
                     ArrayNode questions = (ArrayNode) coordState.path("questions");
                     ObjectNode targetQuestion = null;
@@ -367,6 +373,12 @@ public class RunCoordinationService {
                         }
                     }
                     if (targetQuestion == null || !"open".equals(targetQuestion.path("status").asText())) {
+                        throw invalid("Question is not open for answers");
+                    }
+                    // 필수 질문은 답을 기다리는 동안(WAITING_INPUT)만 받는다. 초안 모드의 확인 필요 사항(비차단)은
+                    // 초안 완료 뒤에도 답할 수 있고, 최종 승인 전까지 받는다(답은 AI 재분석 때 반영)
+                    boolean blockingQuestion = targetQuestion.path("blocking").asBoolean(true);
+                    if (blockingQuestion ? run.getStatus() != RunStatus.WAITING_INPUT : run.getStatus() == RunStatus.COMPLETED) {
                         throw invalid("Question is not open for answers");
                     }
 
@@ -410,14 +422,17 @@ public class RunCoordinationService {
                     ansNode.put("answered_at", now.toString());
                     ansNode.put("verified", false);
 
-                    if (!hasOpenBlockingQuestions(coordState)) {
+                    // 초안 모드의 확인 필요 사항(비차단 질문)은 답만 기록한다. 실행을 다시 돌리지 않고
+                    // PM이 'AI 재분석'을 누를 때 영향 산정에 반영된다(범위 판단은 다시 하지 않는다)
+                    boolean draftQuestion = !targetQuestion.path("blocking").asBoolean(true);
+                    if (!draftQuestion && !hasOpenBlockingQuestions(coordState)) {
                         run.setRunStatus(RunStatus.RUNNING);
                         run.clearPendingReview(now);
                         coordState.put("segment_steps", 0);
                         coordState.put("segment_llm_calls", 0);
                     }
 
-                    if (!unknown) {
+                    if (!unknown && !draftQuestion) {
                         String stage = targetQuestion.path("stage").asText("agent2");
                         if ("agent1".equals(stage)) {
                             run.markAgentStale(AgentType.AGENT1);
@@ -562,6 +577,65 @@ public class RunCoordinationService {
                 }, StateChangeReceipt.class);
     }
 
+    /**
+     * PM의 'AI 재분석': 1차 결과(항목·범위 판단)는 그대로 두고, 그 뒤 PM이 바꾼 내용(답변·판단 등)을 반영해
+     * 영향 산정·문서 초안부터 다시 만든다. 확정(COMPLETED)된 분석과 실행 중인 분석은 재분석하지 않는다.
+     */
+    @Transactional
+    public StateChangeReceipt reanalyze(UUID actorMemberId, UUID runId, long expectedStateRevision, String operationId) {
+        return reanalyze(actorMemberId, runId, expectedStateRevision, operationId, Map.of());
+    }
+
+    /**
+     * pmJudgments: 검토 버전 요청 항목 ID → PM이 확정한 범위 판단(in_scope·out_of_scope·unclear).
+     * 총괄 항목 ID로 바꿔 조율 상태(pm_judgments)에 넣으면, 영향 산정이 AI 범위 판단보다 이 판단을 우선한다.
+     */
+    @Transactional
+    public StateChangeReceipt reanalyze(UUID actorMemberId, UUID runId, long expectedStateRevision, String operationId,
+                                        Map<UUID, String> pmJudgments) {
+        return write(actorMemberId, runId, operationId, REANALYZE, digest(REANALYZE, java.util.Map.of(
+                        "expectedStateRevision", expectedStateRevision, "operationId", operationId)),
+                expectedStateRevision, (run, coord) -> {
+                    Map<String, ExecutionLeaseView> leases = parseLeases(coord.getExecutionLeases());
+                    OffsetDateTime now = now();
+                    boolean executing = leases.values().stream().anyMatch(lease -> lease.expiresAt().isAfter(now));
+                    if (run.getStatus() == RunStatus.COMPLETED) {
+                        throw invalid("최종 승인된 분석은 재분석할 수 없습니다.");
+                    }
+                    if (executing) {
+                        throw invalid("AI 분석이 진행 중입니다. 끝난 뒤 다시 시도해 주세요.");
+                    }
+                    if (run.agent(AgentType.AGENT3).getCurrentResultId() == null) {
+                        throw invalid("아직 1차 분석 결과가 없습니다.");
+                    }
+                    ObjectNode coordState = (ObjectNode) parse(coord.getCoordinationState());
+                    // 재분석은 1차 초안이 있어야 가능하다. AI는 이 표시가 있으면 새 질문 없이 다시 산정만 한다
+                    coordState.put("draft_ready", true);
+                    ObjectNode judgments = coordState.putObject("pm_judgments");
+                    if (!pmJudgments.isEmpty() && changeRequestFacade != null) {
+                        CurrentReviewItems current = changeRequestFacade.getCurrentReviewItems(run.getChangeRequestId());
+                        Map<String, String> runToReview = runItemToReviewItemIds(run,
+                                current == null ? null : current.reviewVersionId());
+                        runToReview.forEach((runItemId, requestItemId) -> {
+                            String label = pmJudgments.get(UUID.fromString(requestItemId));
+                            if (label != null) {
+                                judgments.put(runItemId, label);
+                            }
+                        });
+                    }
+                    run.markAgentStale(AgentType.AGENT3);
+                    run.setRunStatus(RunStatus.RUNNING);
+                    run.clearPendingReview(now);
+                    run.touchRevision(now);
+                    coordState.putNull("hold_reason");
+                    coordState.put("segment_steps", 0);
+                    coordState.put("segment_llm_calls", 0);
+                    coord.update(serialize(coordState), coord.getExecutionLeases(), null, now);
+                    return new StateChangeReceipt(runId, operationId, run.getStateRevision(),
+                            run.getStatus(), null, null, false);
+                }, StateChangeReceipt.class);
+    }
+
     // --- Helper Methods ---
 
     private void validateLease(AnalysisRun run, AgentType type, String token, ExecutionLeaseView lease, OffsetDateTime now) {
@@ -630,7 +704,8 @@ public class RunCoordinationService {
                 && !"NOT_REQUIRED".equals(status)) {
             CurrentReviewItems current = changeRequestFacade.getCurrentReviewItems(run.getChangeRequestId());
             if (current != null && current.reviewVersionId() != null) {
-                estimateFacade.assertMatchesAgent3(current.reviewVersionId(), a3Payload, actorMemberId);
+                estimateFacade.assertMatchesAgent3(current.reviewVersionId(),
+                        withReviewItemIds(run, current.reviewVersionId(), a3Payload), actorMemberId);
             }
         }
 
@@ -841,13 +916,123 @@ public class RunCoordinationService {
         return OffsetDateTime.now(clock);
     }
 
+    /**
+     * 총괄 오케스트레이션의 Agent 1 항목을 현재 검토 버전(초안)의 요청 항목으로 등록한다.
+     * '요청 분석 및 근거' 경로와 같은 변환·저장을 써서, 이후 견적 동기화·항목 판단·최종 승인이 같은 항목을 본다.
+     * 검토 버전이 없거나 이미 확정된 경우에는 건너뛴다.
+     */
+    private void trySyncRequestItems(AnalysisRun run, JsonNode agent1Output, UUID actorMemberId) {
+        if (changeRequestFacade == null || agent1Output == null) {
+            return;
+        }
+        CurrentReviewItems cr = changeRequestFacade.getCurrentReviewItems(run.getChangeRequestId());
+        if (cr == null || cr.reviewVersionId() == null) {
+            return;
+        }
+        var draft = changeRequestFacade.findDraftReview(cr.reviewVersionId()).orElse(null);
+        if (draft == null) {
+            return;
+        }
+        Agent1Response response;
+        try {
+            response = objectMapper.treeToValue(agent1Output, Agent1Response.class);
+        } catch (JsonProcessingException | IllegalArgumentException e) {
+            return;
+        }
+        var source = changeRequestFacade.getLatestSourceContext(run.getChangeRequestId());
+        var items = AiAnalysisFacade.toRequestItems(response, source);
+        if (items.isEmpty()) {
+            return;
+        }
+        changeRequestFacade.saveRequestItems(cr.projectId(), run.getChangeRequestId(), cr.reviewVersionId(),
+                actorMemberId, new SaveRequestItemsRequest(draft.itemRevision(), "총괄 Agent 1 요청 구조화 반영", items));
+    }
+
     private void trySyncEstimateLines(AnalysisRun run, JsonNode agent3Output, UUID actorMemberId) {
         if (changeRequestFacade == null || estimateFacade == null) {
             return;
         }
         CurrentReviewItems cr = changeRequestFacade.getCurrentReviewItems(run.getChangeRequestId());
         if (cr != null && cr.reviewVersionId() != null) {
-            estimateFacade.syncEstimateLines(cr.reviewVersionId(), agent3Output, actorMemberId);
+            estimateFacade.syncEstimateLines(cr.reviewVersionId(), withReviewItemIds(run, cr.reviewVersionId(), agent3Output),
+                    actorMemberId);
+        }
+    }
+
+    /**
+     * Agent 3 결과의 item_ids(총괄 항목 ID)를 검토 버전 요청 항목 ID로 바꾼다.
+     * 총괄 항목은 Agent 1 결과로 검토 버전에 등록되므로, 항목 유형·내용이 같은 요청 항목과 짝짓는다
+     * (저장 순서는 조회 순서와 다를 수 있어 순서로 맞추지 않는다). 짝이 없는 ID는 그대로 둔다.
+     */
+    JsonNode withReviewItemIds(AnalysisRun run, UUID reviewVersionId, JsonNode agent3Output) {
+        if (agent3Output == null) {
+            return agent3Output;
+        }
+        Map<String, String> ids = runItemToReviewItemIds(run, reviewVersionId);
+        if (ids.isEmpty()) {
+            return agent3Output;
+        }
+        JsonNode copy = agent3Output.deepCopy();
+        replaceItemIds(copy, ids);
+        return copy;
+    }
+
+    /**
+     * 총괄 항목 ID → 검토 버전 요청 항목 ID. 총괄 Agent 1 항목은 검토 버전에 등록되므로 항목 유형·내용이 같은 요청 항목과
+     * 짝짓는다(저장 순서는 조회 순서와 다를 수 있어 순서로 맞추지 않는다). 짝이 없으면 빠진다.
+     */
+    Map<String, String> runItemToReviewItemIds(AnalysisRun run, UUID reviewVersionId) {
+        String a1ResultId = run.agent(AgentType.AGENT1).getCurrentResultId();
+        if (a1ResultId == null || reviewVersionId == null) {
+            return Map.of();
+        }
+        Agent1Response a1;
+        try {
+            a1 = objectMapper.treeToValue(parse(results.findByRunIdAndResultId(run.getRunId(), a1ResultId)
+                    .map(RunResult::getResultPayload).orElse("{}")), Agent1Response.class);
+        } catch (JsonProcessingException | IllegalArgumentException e) {
+            return Map.of();
+        }
+        if (a1.items() == null || a1.items().isEmpty()) {
+            return Map.of();
+        }
+        List<com.weave.changerequest.dto.ReviewItemsResponse.Item> remaining =
+                new ArrayList<>(changeRequestFacade.getReviewItems(reviewVersionId).items());
+        Map<String, String> ids = new HashMap<>();
+        for (Agent1Response.ItemDto item : a1.items()) {
+            if (item.itemId() == null || item.text() == null || item.text().isBlank()) {
+                continue;
+            }
+            String type = item.itemType() == null || item.itemType().isBlank() ? "function" : item.itemType().trim().toLowerCase();
+            String content = item.text().trim();
+            for (var it = remaining.iterator(); it.hasNext(); ) {
+                var candidate = it.next();
+                if (content.equals(candidate.content()) && type.equalsIgnoreCase(candidate.itemType())) {
+                    ids.put(item.itemId(), candidate.requestItemId().toString());
+                    it.remove();
+                    break;
+                }
+            }
+        }
+        return ids;
+    }
+
+    private static void replaceItemIds(JsonNode node, Map<String, String> ids) {
+        if (node instanceof ObjectNode object) {
+            object.fields().forEachRemaining(entry -> {
+                if ("item_ids".equals(entry.getKey()) && entry.getValue() instanceof ArrayNode array) {
+                    for (int i = 0; i < array.size(); i++) {
+                        String mapped = ids.get(array.get(i).asText());
+                        if (mapped != null) {
+                            array.set(i, array.textNode(mapped));
+                        }
+                    }
+                } else {
+                    replaceItemIds(entry.getValue(), ids);
+                }
+            });
+        } else if (node instanceof ArrayNode array) {
+            array.forEach(child -> replaceItemIds(child, ids));
         }
     }
 
@@ -904,7 +1089,8 @@ public class RunCoordinationService {
 
         if (hasEstimateLines && summary != null) {
             estimateFacade.assertCalculationApprovable(cr.reviewVersionId());
-            estimateFacade.assertMatchesAgent3(cr.reviewVersionId(), a3Node, actorMemberId);
+            estimateFacade.assertMatchesAgent3(cr.reviewVersionId(), withReviewItemIds(run, cr.reviewVersionId(), a3Node),
+                    actorMemberId);
         } else {
             // DB에 라인이 없으면 Agent 3 페이로드에서 금액 합산
             boolean anyEstimable = false;
@@ -930,6 +1116,12 @@ public class RunCoordinationService {
                 throw invalid("영향 산정이 완료되지 않아(미산정) 협의안을 생성할 수 없습니다.");
             }
         }
+
+        // 최종 검토 승인은 내부 승인 요청과 같은 확정 행위다. 협의안은 동결된 검토 버전에서만 만들 수 있으므로
+        // 여기서 동결한다(이미 동결돼 있으면 그대로). 같은 트랜잭션이라 협의안 생성이 실패하면 동결도 취소된다.
+        var reviewItems = changeRequestFacade.getReviewItems(cr.reviewVersionId());
+        changeRequestFacade.freezeReviewVersion(run.getProjectId(), run.getChangeRequestId(), cr.reviewVersionId(),
+                reviewItems.itemRevision(), reviewItems.questionRevision(), actorMemberId);
 
         ProposalResponse proposal = agreementFacade.createProposalVersion(
                 new ProposalCreateRequest(cr.reviewVersionId(), proposalText, totalProposedAmount, "KRW",
@@ -1001,6 +1193,7 @@ public class RunCoordinationService {
                 ObjectNode row = rows.addObject();
                 row.put("task", line.task()); row.put("role", line.jobRoleCode()); row.put("md", line.estimatedMd()); row.put("billable", !Boolean.FALSE.equals(line.billable()));
                 row.put("assumption", line.assumptions() == null ? "" : line.assumptions());
+                if (line.roleRateId() != null) row.put("role_rate_id", line.roleRateId().toString());
                 if (line.effortRule() != null) row.set("effort_rule", objectMapper.valueToTree(line.effortRule()));
                 if (line.sharedWorkKey() != null) row.put("shared_work_key", line.sharedWorkKey());
                 var linked = row.putArray("item_ids"); line.itemIds().forEach(id -> linked.add(id.toString()));

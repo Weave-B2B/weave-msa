@@ -127,6 +127,44 @@ class EstimatePersistenceIntegrationTest {
         ));
     }
 
+
+    @Test
+    void preservesSelectedGradeOnMdEditAndPersistsAnExplicitGradeChange() {
+        UUID seniorId = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        RateCardSnapshot graded = new RateCardSnapshot(rateCard.rateCardVersionId(), BigDecimal.valueOf(8), List.of(
+                new RoleRate(roleRateBeId, jobRoleBeId, "BE", "백엔드", BigDecimal.valueOf(400000),
+                        BigDecimal.valueOf(600000), com.weave.estimate.dto.RateGrade.JUNIOR),
+                new RoleRate(seniorId, jobRoleBeId, "BE", "백엔드", BigDecimal.valueOf(600000),
+                        BigDecimal.valueOf(950000), com.weave.estimate.dto.RateGrade.SENIOR)));
+        given(estimateProjectGateway.findCurrentRateCard(projectId)).willReturn(Optional.of(graded));
+        given(estimateProjectGateway.findRateCardByRoleRateId(roleRateBeId)).willReturn(Optional.of(graded));
+        given(changeRequestFacade.getReviewItems(reviewVersionId)).willReturn(new ReviewItemsResponse(
+                reviewVersionId, requestId, projectId, UUID.randomUUID(), List.of(),
+                List.of(new ReviewItemsResponse.Item(requestItemId, UUID.randomUUID(), "작업", "CHANGE", null, null, null, "CUSTOMER"))));
+        given(changeRequestFacade.getRequestItemContext(requestItemId)).willReturn(new RequestItemContext(
+                requestItemId, requestId, projectId, reviewVersionId, UUID.randomUUID(), null, UUID.randomUUID(), null));
+        ObjectNode output = mapper.createObjectNode();
+        ObjectNode estimate = output.putArray("estimates").addObject().put("status", "draft");
+        ObjectNode rawLine = estimate.putArray("lines").addObject().put("task", "작업").put("role", "BE")
+                .put("md", 1).put("grade", "JUNIOR").put("role_rate_id", roleRateBeId.toString());
+        rawLine.putArray("item_ids").add(requestItemId.toString());
+        var synced = estimateService.syncEstimateLinesFromAgent3(reviewVersionId, output, actorId).getFirst();
+        assertThat(synced.roleRateId()).isEqualTo(roleRateBeId);
+        UUID lineId = synced.estimateLineId();
+        var mdEdit = estimateService.updateEstimateLine(lineId, new EstimateLineUpdateRequest(
+                "작업", jobRoleBeId, null, new BigDecimal("1.5"), "", "공수 수정"), actorId);
+        assertThat(mdEdit.roleRateId()).isEqualTo(roleRateBeId);
+        assertThat(mdEdit.sellingRateSnapshot()).isEqualByComparingTo("600000");
+        var gradeEdit = estimateService.updateEstimateLine(lineId, new EstimateLineUpdateRequest(
+                "작업", jobRoleBeId, seniorId, new BigDecimal("1.5"), "", "등급 수정"), actorId);
+        assertThat(gradeEdit.roleRateId()).isEqualTo(seniorId);
+        assertThat(gradeEdit.sellingRateSnapshot()).isEqualByComparingTo("950000");
+        estimateLineRepository.flush();
+        entityManager.clear();
+        assertThat(estimateLineRepository.findById(lineId).orElseThrow().getRoleRateId()).isEqualTo(seniorId);
+    }
+
     @Test
     @DisplayName("실제 PostgreSQL DB에 산정 라인 동기화 -> PM 수정 -> 승인 확정 -> 잠금 검증 전체 라이프사이클 테스트")
     void fullEstimateLifecycle_persistedInPostgreSQL() {

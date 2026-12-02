@@ -99,6 +99,13 @@ public class OrchestrationController {
         return ResponseEntity.ok(orchestrationBridgeService.review(projectId, changeRequestId, member.companyMemberId(), request));
     }
 
+    /** PM의 'AI 재분석': 1차 결과에 PM이 바꾼 내용을 반영해 영향 산정·문서 초안부터 다시 만든다 */
+    @PostMapping("/reanalyze")
+    public ResponseEntity<OrchestrationView> reanalyze(@PathVariable UUID projectId,
+            @PathVariable UUID changeRequestId, CurrentMember member) {
+        return ResponseEntity.ok(orchestrationBridgeService.reanalyze(projectId, changeRequestId, member.companyMemberId()));
+    }
+
     /** 멈춘 것처럼 보이는 실행을 다시 이어 실행한다 (사람이 할 일이 남은 상태면 아무것도 하지 않는다) */
     @PostMapping("/continue")
     public ResponseEntity<OrchestrationView> continueRun(@PathVariable UUID projectId,

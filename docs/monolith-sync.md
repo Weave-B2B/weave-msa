@@ -7,12 +7,12 @@
 
 | 모듈 | 모놀리스 경로 | 마지막으로 반영한 모놀리스 커밋 | 반영한 날 | 상태 |
 | --- | --- | --- | --- | --- |
-| `billing-service` | `src/{main,test}/java/com/weave/billing` | `bd057d2` | 2026-12-01 | #31 범위 변경 없음 |
-| `shared-lib` | `src/{main,test}/java/com/weave/global` (`global/storage`, `JwtCurrentMemberProvider`, `LocalCurrentMemberProvider` 제외) | `bd057d2` | 2026-12-01 | #31 범위 변경 없음 |
-| `change-service/mail` | `src/{main,test}/java/com/weave/mail` | `bd057d2` | 2026-12-01 | #31 범위 변경 없음 |
-| `change-service` | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common/ai` | `bd057d2` | 2026-12-01 | #31 AI 분석 권한·재시도, 비동기 오케스트레이션, 기준선·clarifier 반영 |
-| `identity-service` | `src/{main,test}/java/com/weave/common` (`common/ai` 제외), `global/auth`의 현재 사용자 구현 | `bd057d2` | 2026-12-01 | #31 AI 분석 조회 권한과 404 은닉 조건 반영 |
-| `project-service` | `project`, `global/storage` | `bd057d2` | 2026-12-01 | #31 문서 검토 소유 프로젝트 내부 API 추가 |
+| `billing-service` | `src/{main,test}/java/com/weave/billing` | `a9d6efe` | 2026-12-01 | #35 범위 변경 없음 |
+| `shared-lib` | `src/{main,test}/java/com/weave/global` (`global/storage`, `JwtCurrentMemberProvider`, `LocalCurrentMemberProvider` 제외) | `a9d6efe` | 2026-12-01 | #35 범위 변경 없음 |
+| `change-service/mail` | `src/{main,test}/java/com/weave/mail` | `a9d6efe` | 2026-12-01 | #35 범위 변경 없음 |
+| `change-service` | `changerequest`, `scope`, `estimate`, `agreement`, `run`, `common/ai` | `a9d6efe` | 2026-12-01 | #35 반영: 견적 등급·자동 시작·목록·범위·조율 |
+| `identity-service` | `src/{main,test}/java/com/weave/common` (`common/ai` 제외), `global/auth`의 현재 사용자 구현 | `a9d6efe` | 2026-12-01 | #35 권한 창구 기존 계약 사용, 코드 변경 없음 |
+| `project-service` | `project`, `global/storage` | `a9d6efe` | 2026-12-01 | #35 등급·기준선·문서 소프트 삭제·V5/V6 반영 |
 
 `042d968` = `042d968b54e772ab5e2ba672004342c4cca1317b` (복사 시점의 모놀리스 `dev`)
 `2b19794` = 모놀리스 `dev`에 #113(`feat/#59-workbook-rate-card-and-run-sync`)이 머지된 커밋. 바뀐 곳은 `project`, `run`, `estimate`, 마이그레이션 `V7`(`run_input` 변경, 단가표 가져오기 이력 테이블), 로컬 설정으로, 모두 루트(아직 안 나눈 코드)에 해당한다. 변경 처리는 #3에서 해당 변경을 Gateway 계약에 맞춰 반영했다. 프로젝트·문서는 Java 코드와 엑셀 템플릿 이관이 남아 있어 기준을 유지한다. 공유 루트의 새 V7은 원본 그대로 추가했으며 기존 마이그레이션은 수정하지 않았다.

@@ -25,7 +25,8 @@ public record RateCardResponse(
     /** roleRates는 PM, UX, FE, BE, QA 순서 */
     public static RateCardResponse of(RateCardVersion v, List<RoleRate> roleRates) {
         List<RoleRateResponse> rates = roleRates.stream()
-                .sorted(Comparator.comparing((RoleRate r) -> r.getJobRole().getJobRoleCode()))
+                .sorted(Comparator.comparing((RoleRate r) -> r.getJobRole().getJobRoleCode())
+                        .thenComparing(RoleRate::getGrade))
                 .map(RoleRateResponse::from)
                 .toList();
         return new RateCardResponse(v.getRateCardVersionId(), v.getRateCardVersionNo(), v.getRateEffectiveDate(),
@@ -38,12 +39,16 @@ public record RateCardResponse(
             JobRoleCode jobRoleCode,
             String jobRoleName,
             BigDecimal internalRate,
-            BigDecimal sellingRate
+            BigDecimal sellingRate,
+            RateGrade grade
     ) {
+        public RoleRateResponse(UUID rateId, UUID roleId, JobRoleCode code, String name, BigDecimal internal, BigDecimal selling) {
+            this(rateId, roleId, code, name, internal, selling, RateGrade.UNSPECIFIED);
+        }
         static RoleRateResponse from(RoleRate r) {
             return new RoleRateResponse(r.getRoleRateId(), r.getJobRole().getJobRoleId(),
                     r.getJobRole().getJobRoleCode(), r.getJobRole().getJobRoleName(),
-                    plain(r.getInternalRate()), plain(r.getSellingRate()));
+                    plain(r.getInternalRate()), plain(r.getSellingRate()), r.getGrade());
         }
     }
 

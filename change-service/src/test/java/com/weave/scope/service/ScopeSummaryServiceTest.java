@@ -10,6 +10,7 @@ import com.weave.common.ai.facade.AiAnalysisFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.scope.analysis.ScopeAnalysisResultReader;
+import com.weave.scope.dto.AiScopeLabel;
 import com.weave.scope.dto.ScopeStatus;
 import com.weave.scope.dto.ScopeSummary;
 import com.weave.scope.dto.ScopeSummaryQuery;
@@ -236,6 +237,10 @@ class ScopeSummaryServiceTest {
         assertThat(b.reviewVersionId()).isEqualTo(versionB);
         assertThat(b.totalItems()).isEqualTo(3);
         assertThat(b.pm()).isEqualTo(new ScopeSummaryResponse.PmSummary(2, 0, 1, 1, 1));
+        assertThat(b.items()).containsExactly(
+                new ScopeSummary.ItemStatus(itemsB.get(0), ScopeStatus.OUT_OF_SCOPE, null),
+                new ScopeSummary.ItemStatus(itemsB.get(1), ScopeStatus.UNCLEAR, null),
+                new ScopeSummary.ItemStatus(itemsB.get(2), null, null));
         verify(pmJudgmentRepository, times(1)).findLatestByRequestItemIds(anyCollection());
     }
 
@@ -277,6 +282,7 @@ class ScopeSummaryServiceTest {
 
         assertThat(summaries.get(crA).analysisStatus()).isEqualTo("COMPLETED");
         assertThat(summaries.get(crA).ai()).isEqualTo(new ScopeSummaryResponse.AiSummary(analysisA, NOW, 0, 0, 1, 0, 0, 0));
+        assertThat(summaries.get(crA).items()).containsExactly(new ScopeSummary.ItemStatus(itemA, null, AiScopeLabel.UNCLEAR));
         assertThat(summaries.get(crB).analysisStatus()).isEqualTo("QUEUED");
         assertThat(summaries.get(crB).ai()).isNull();
         assertThat(summaries.get(crC).analysisStatus()).isNull();
@@ -292,7 +298,7 @@ class ScopeSummaryServiceTest {
         Map<UUID, ScopeSummary> summaries = scopeSummaryService.summarizeAll(List.of(new ScopeSummaryQuery(cr, null, List.of())));
 
         assertThat(summaries.get(cr)).isEqualTo(new ScopeSummary(cr, null, 0,
-                new ScopeSummaryResponse.PmSummary(0, 0, 0, 0, 0), null, null));
+                new ScopeSummaryResponse.PmSummary(0, 0, 0, 0, 0), null, null, List.of()));
         verify(pmJudgmentRepository, never()).findLatestByRequestItemIds(anyCollection());
         verifyNoInteractions(aiAnalysisFacade);
     }

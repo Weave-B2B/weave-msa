@@ -324,4 +324,54 @@ class BaselineServiceTest {
         assertTrue(!event.getValue().fromAgreement());
     }
 
+    private DocumentVersion failed(Document document) {
+        DocumentVersion v = version(document, 1, DocumentApprovalStatus.DRAFT);
+        v.markProcessingFailed(com.weave.project.entity.enums.ProcessingFailedStage.EXTRACT, "EXTRACT_FAILED", "추출 실패", false, "v1");
+        return v;
+    }
+
+    private void inProject(DocumentVersion... versions) {
+        when(documentVersionRepository.findAllInProject(anyList(), any(Project.class))).thenAnswer(invocation -> {
+            List<UUID> ids = invocation.getArgument(0);
+            return java.util.Arrays.stream(versions).filter(v -> ids.contains(v.getDocumentVersionId())).toList();
+        });
+    }
+
+    @Test
+    void 추출에_실패한_문서는_새_기준선에_넣을_수_없다() {
+        when(baselineRepository.findFirstByProjectAndBaselineStatus(project, BaselineStatus.ACTIVE)).thenReturn(Optional.empty());
+        DocumentVersion contract = version(document("계약서", DocumentType.CONTRACT), 1, DocumentApprovalStatus.APPROVED);
+        DocumentVersion broken = failed(document("기능명세서", DocumentType.FUNCTIONAL_SPEC));
+        inProject(contract, broken);
+        BusinessException e = assertThrows(BusinessException.class, () -> service.create(project.getProjectId(), pm,
+                new BaselineCreateRequest(List.of(new BaselineDocumentInput(contract.getDocumentVersionId(), JudgmentRole.BASELINE),
+                        new BaselineDocumentInput(broken.getDocumentVersionId(), JudgmentRole.BASELINE)), null, null, null, null, true)));
+        assertEquals(ProjectErrorCode.BASELINE_DOCUMENT_EXTRACTION_FAILED, e.getErrorCode());
+    }
+
+    @Test
+    void 추출에_실패한_문서는_현재_기준선에_추가할_수_없다() {
+        Baseline current = baseline(1);
+        when(baselineRepository.findFirstByProjectAndBaselineStatus(project, BaselineStatus.ACTIVE)).thenReturn(Optional.of(current));
+        DocumentVersion broken = failed(document("기능명세서", DocumentType.FUNCTIONAL_SPEC));
+        inProject(broken);
+        BusinessException e = assertThrows(BusinessException.class, () -> service.addDocuments(project.getProjectId(), current.getBaselineId(), pm,
+                List.of(new BaselineDocumentInput(broken.getDocumentVersionId(), JudgmentRole.REFERENCE)), null, null, true));
+        assertEquals(ProjectErrorCode.BASELINE_DOCUMENT_EXTRACTION_FAILED, e.getErrorCode());
+    }
+
+    @Test
+    void 이미_기준선에_있던_실패_문서는_새_기준선으로_옮길_수_있다() {
+        Baseline current = baseline(1);
+        when(baselineRepository.findFirstByProjectAndBaselineStatus(project, BaselineStatus.ACTIVE)).thenReturn(Optional.of(current));
+        when(baselineRepository.findMaxVersionNo(project)).thenReturn(1);
+        DocumentVersion broken = failed(document("기능명세서", DocumentType.FUNCTIONAL_SPEC));
+        DocumentVersion contract = version(document("계약서", DocumentType.CONTRACT), 1, DocumentApprovalStatus.APPROVED);
+        when(baselineDocumentRepository.findWithVersionByBaseline(current)).thenReturn(List.of(BaselineDocument.create(current, broken)));
+        inProject(broken, contract);
+        BaselineCreateResponse created = service.create(project.getProjectId(), pm, new BaselineCreateRequest(
+                List.of(new BaselineDocumentInput(broken.getDocumentVersionId(), JudgmentRole.BASELINE),
+                        new BaselineDocumentInput(contract.getDocumentVersionId(), JudgmentRole.BASELINE)), null, null, null, null));
+        assertEquals(2, created.baselineVersionNo());
+    }
 }

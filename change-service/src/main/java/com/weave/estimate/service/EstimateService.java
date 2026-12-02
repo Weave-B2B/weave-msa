@@ -22,6 +22,7 @@ import com.weave.estimate.integration.EstimateProjectGateway.JobRoleView;
 import com.weave.estimate.integration.EstimateProjectGateway.RateCardSnapshot;
 import com.weave.estimate.integration.EstimateProjectGateway.RoleRate;
 import com.weave.estimate.integration.EstimateProjectGateway;
+import com.weave.estimate.dto.RateGrade;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -86,7 +87,8 @@ public class EstimateService {
             var review = changeRequestFacade.getReviewContext(reviewVersionId);
             var card = resolveRateCard(review.projectId(), output);
             var rows = synced.lines().stream().map(line -> new com.weave.estimate.dto.CalculationDtos.LineInput(
-                    line.estimateLineId().toString(), line.jobRoleCode(), line.estimatedMd(), null, null)).toList();
+                    line.estimateLineId().toString(), line.jobRoleCode(), line.estimatedMd(), null, null,
+                    line.billable(), rateIdText(line.roleRateId()))).toList();
             var calculation = calculationService.calculate(new com.weave.estimate.dto.CalculationDtos.CalculationRequest(
                     card.rateCardVersionId().toString(), review.projectId().toString(), rows, null, null));
             if (calculation.pricing() == null) throw staleEstimate();
@@ -141,7 +143,9 @@ public class EstimateService {
                     if (task.isBlank()) continue;
 
                     String roleStr = lineNode.path("role").asText("").toUpperCase();
-                    RoleRate roleRate = roleRateByCode.get(roleStr);
+                    RoleRate roleRate = EstimateRateSelection.select(
+                            rateCard.roleRates().stream().filter(r -> roleStr.equals(r.jobRoleCode().toUpperCase())).toList(),
+                            agentRateId(lineNode), agentGrade(lineNode), roleStr);
                     if (roleRate == null) {
                         throw new BusinessException(EstimateErrorCode.ROLE_RATE_NOT_FOUND,
                                 "직무 단가를 찾을 수 없습니다: " + roleStr);
@@ -339,6 +343,7 @@ public class EstimateService {
         } catch (BusinessException e) {
             if (e.getErrorCode() == GlobalErrorCode.INVALID_INPUT
                     || e.getErrorCode() == EstimateErrorCode.RATE_CARD_NOT_FOUND
+                    || e.getErrorCode() == EstimateErrorCode.ROLE_RATE_NOT_FOUND
                     || e.getErrorCode() == EstimateErrorCode.REVIEW_SNAPSHOT_STALE) return false;
             throw e;
         }
@@ -362,16 +367,24 @@ public class EstimateService {
                                          List<EstimateLineResponse> rows) {
         if (calculation == null || calculation.pricing() == null) return false;
         var input = CALC_JSON.valueToTree(calculation.snapshot()).path("inputs").path("request");
+        boolean includesRateIds = java.util.stream.StreamSupport.stream(input.path("lines").spliterator(), false)
+                .anyMatch(line -> line.hasNonNull("role_rate_id"));
         var expected = new ArrayList<String>();
         for (var line:input.path("lines")) {
-            var rate=input.path("rate_card").path("rates").path(line.path("role").asText());
+            String role = line.path("role").asText();
+            String rateId = line.path("role_rate_id").asText(null);
+            var rate = input.path("rate_card").path("rates").path(rateId == null ? role : rateId);
             BigDecimal sell=line.hasNonNull("sell_rate") ? line.path("sell_rate").decimalValue() : rate.path("price").decimalValue();
             if (line.hasNonNull("billable") && !line.path("billable").asBoolean()) sell = BigDecimal.ZERO;
             BigDecimal cost=line.hasNonNull("cost_rate") ? line.path("cost_rate").decimalValue() : rate.path("cost").decimalValue();
-            expected.add(line.path("role").asText()+":"+line.path("md").decimalValue().stripTrailingZeros()+":"+sell.stripTrailingZeros()+":"+cost.stripTrailingZeros());
+            expected.add(role + ":" + line.path("md").decimalValue().stripTrailingZeros() + ":" + sell.stripTrailingZeros()
+                    + ":" + cost.stripTrailingZeros() + (includesRateIds ? ":" + rateId : ""));
         }
         expected.sort(String::compareTo);
-        var actual=rows.stream().map(l->l.jobRoleCode()+":"+l.estimatedMd().stripTrailingZeros()+":"+(Boolean.FALSE.equals(l.billable()) ? BigDecimal.ZERO : l.sellingRateSnapshot()).stripTrailingZeros()+":"+l.internalRateSnapshot().stripTrailingZeros()).sorted().toList();
+        var actual = rows.stream().map(line -> line.jobRoleCode() + ":" + line.estimatedMd().stripTrailingZeros()
+                + ":" + (Boolean.FALSE.equals(line.billable()) ? BigDecimal.ZERO : line.sellingRateSnapshot()).stripTrailingZeros()
+                + ":" + line.internalRateSnapshot().stripTrailingZeros()
+                + (includesRateIds ? ":" + line.roleRateId() : "")).sorted().toList();
         return expected.equals(actual);
     }
 
@@ -458,17 +471,16 @@ public class EstimateService {
                     "원래 산정에 사용한 단가표를 찾을 수 없습니다. 현재 단가표로 대체할 수 없습니다.");
         }
 
-        RoleRate targetRoleRate = rateCard.roleRates().stream()
-                .filter(rr -> rr.jobRoleId().equals(request.jobRoleId()))
-                .findFirst()
-                .orElseThrow(() -> new BusinessException(EstimateErrorCode.ROLE_RATE_NOT_FOUND));
-
-        if (request.roleRateId() != null && !request.roleRateId().equals(targetRoleRate.roleRateId())) {
-            throw new BusinessException(EstimateErrorCode.ROLE_RATE_NOT_FOUND,
-                    "roleRateId는 최초 단가표에서 선택한 직군의 단가와 일치해야 합니다.");
+        UUID selectedRateId = request.roleRateId();
+        if (selectedRateId == null && request.jobRoleId().equals(line.getJobRoleId())) {
+            selectedRateId = line.getRoleRateId();
         }
+        RoleRate targetRoleRate = EstimateRateSelection.select(
+                rateCard.roleRates().stream().filter(rr -> rr.jobRoleId().equals(request.jobRoleId())).toList(),
+                selectedRateId, null, request.jobRoleId().toString());
         boolean changed = (request.billable() != null && line.isBillable() != request.billable()) || !Objects.equals(line.getTask(), request.task())
                 || !Objects.equals(line.getJobRoleId(), targetRoleRate.jobRoleId())
+                || !Objects.equals(line.getRoleRateId(), targetRoleRate.roleRateId())
                 || line.getEstimatedMd().compareTo(request.estimatedMd()) != 0
                 || !Objects.equals(line.getAssumptions(), request.assumptions());
         if (request.billable() != null) line.setBillable(request.billable());
@@ -510,8 +522,9 @@ public class EstimateService {
         var card = summary.pricing()!=null && summary.pricing().hasNonNull("rate_card_id")
                 ? projectFacade.findRateCardById(review.projectId(), UUID.fromString(summary.pricing().path("rate_card_id").asText())).orElseThrow(() -> new BusinessException(EstimateErrorCode.RATE_CARD_NOT_FOUND))
                 : projectFacade.findCurrentRateCard(review.projectId()).orElseThrow(() -> new BusinessException(EstimateErrorCode.RATE_CARD_NOT_FOUND));
-        var rate = card.roleRates().stream().filter(r -> r.jobRoleId().equals(request.jobRoleId())).findFirst()
-                .orElseThrow(() -> new BusinessException(EstimateErrorCode.ROLE_RATE_NOT_FOUND));
+        var rate = EstimateRateSelection.select(
+                card.roleRates().stream().filter(r -> r.jobRoleId().equals(request.jobRoleId())).toList(),
+                request.roleRateId(), null, request.jobRoleId().toString());
         validateMd(request.estimatedMd());
         var line = EstimateLine.create(request.requestItemId(), rate.roleRateId(), rate.jobRoleId(), request.task(),
                 request.estimatedMd(), rate.internalRate(), rate.sellingRate(), request.assumptions(), "DRAFT", actor, OffsetDateTime.now(clock));
@@ -825,6 +838,26 @@ public class EstimateService {
                         "프로젝트에 유효한 현재 단가표가 존재하지 않습니다."));
     }
 
+    private static String rateIdText(UUID id) {
+        return id == null ? null : id.toString();
+    }
+
+    private static UUID agentRateId(JsonNode line) {
+        JsonNode id = line.hasNonNull("role_rate_id") ? line.path("role_rate_id") : line.path("roleRateId");
+        if (id.isMissingNode() || id.isNull()) return null;
+        try {
+            return UUID.fromString(id.asText());
+        } catch (IllegalArgumentException e) {
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "role_rate_id는 UUID여야 합니다.");
+        }
+    }
+
+    private static RateGrade agentGrade(JsonNode line) {
+        if (!line.hasNonNull("grade")) return null;
+        return RateGrade.fromLabel(line.path("grade").asText()).orElseThrow(
+                () -> new BusinessException(GlobalErrorCode.INVALID_INPUT, "지원하지 않는 산정 등급입니다."));
+    }
+
     private void validateMd(BigDecimal md) {
         if (md == null || md.compareTo(BigDecimal.ZERO) < 0) {
             throw new BusinessException(EstimateErrorCode.INVALID_EFFORT_MD);
@@ -925,7 +958,8 @@ public class EstimateService {
                 line.getConfirmedBy(),
                 List.copyOf(line.getLinkedItemIds()),
                 line.getEffortRule(),
-                line.isBillable()
+                line.isBillable(),
+                line.getRoleRateId()
         );
     }
 

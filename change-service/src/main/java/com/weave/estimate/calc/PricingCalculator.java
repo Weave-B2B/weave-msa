@@ -211,13 +211,13 @@ public final class PricingCalculator {
     private static BigDecimal sellRate(LineInput line, Map<String, RateInput> rates) {
         if (Boolean.FALSE.equals(line.billable())) return BigDecimal.ZERO;
         if (line.sellRate() != null) return line.sellRate();
-        RateInput rate = rates.get(line.role());
+        RateInput rate = rates.get(line.roleRateId() == null ? line.role() : line.roleRateId());
         return rate == null ? null : rate.price();
     }
 
     private static BigDecimal costRate(LineInput line, Map<String, RateInput> rates) {
         if (line.costRate() != null) return line.costRate();
-        RateInput rate = rates.get(line.role());
+        RateInput rate = rates.get(line.roleRateId() == null ? line.role() : line.roleRateId());
         return rate == null ? null : rate.cost();
     }
 

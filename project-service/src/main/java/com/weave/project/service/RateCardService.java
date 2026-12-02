@@ -60,9 +60,10 @@ public class RateCardService {
 
     /** 이미 잠긴 프로젝트에 공식 단가표 버전을 생성한다(직접 등록·엑셀 확인 등록 공용). */
     RateCardVersion createForLockedProject(Project project, CurrentMember member, RateCardCreateRequest request) {
-        List<UUID> jobRoleIds = request.roleRates().stream().map(RateCardCreateRequest.RoleRateRequest::jobRoleId).toList();
-        if (new HashSet<>(jobRoleIds).size() != jobRoleIds.size()) {
-            throw new BusinessException(ProjectErrorCode.RATE_CARD_ROLE_DUPLICATED);
+        List<UUID> jobRoleIds = request.roleRates().stream().map(RateCardCreateRequest.RoleRateRequest::jobRoleId).distinct().toList();
+        if (request.roleRates().stream().map(rate -> List.of(rate.jobRoleId(), rate.grade())).distinct().count()
+                != request.roleRates().size()) {
+            throw new BusinessException(ProjectErrorCode.RATE_CARD_ROLE_DUPLICATED, "같은 직군과 등급의 단가가 중복되었습니다.");
         }
         if (!request.rateCurrency().equals(project.getProjectCurrency())) {
             throw new BusinessException(ProjectErrorCode.RATE_CARD_CURRENCY_MISMATCH);
@@ -84,7 +85,7 @@ public class RateCardService {
         RateCardVersion version = rateCardVersionRepository.save(RateCardVersion.create(project, versionNo,
                 request.hoursPerMd(), request.rateCurrency(), request.rateEffectiveDate(), member.companyMemberId()));
         roleRateRepository.saveAll(request.roleRates().stream()
-                .map(r -> RoleRate.create(version, jobRoles.get(r.jobRoleId()), r.internalRate(), r.sellingRate()))
+                .map(r -> RoleRate.create(version, jobRoles.get(r.jobRoleId()), r.internalRate(), r.sellingRate(), r.grade()))
                 .toList());
         return version;
     }

@@ -137,7 +137,7 @@ public class DecompositionResultHandler implements AiResultHandler {
     }
 
     /** AI 항목 → 저장 항목. 원문 위치는 원문 범위 안일 때만 넣는다 */
-    static List<SaveRequestItemsRequest.Item> toItems(Agent1Response response, ChangeRequestSourceContext source) {
+    public static List<SaveRequestItemsRequest.Item> toItems(Agent1Response response, ChangeRequestSourceContext source) {
         List<SaveRequestItemsRequest.Item> items = new ArrayList<>();
         if (response.items() == null) {
             return items;

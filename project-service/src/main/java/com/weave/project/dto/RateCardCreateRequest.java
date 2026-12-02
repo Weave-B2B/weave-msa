@@ -23,7 +23,15 @@ public record RateCardCreateRequest(
     public record RoleRateRequest(
             @NotNull UUID jobRoleId,
             @NotNull @DecimalMin("0") BigDecimal internalRate,
-            @NotNull @DecimalMin("0") BigDecimal sellingRate
+            @NotNull @DecimalMin("0") BigDecimal sellingRate,
+            RateGrade grade
     ) {
+        public RoleRateRequest {
+            if (grade == null) grade = RateGrade.UNSPECIFIED;
+        }
+
+        public RoleRateRequest(UUID jobRoleId, BigDecimal internalRate, BigDecimal sellingRate) {
+            this(jobRoleId, internalRate, sellingRate, RateGrade.UNSPECIFIED);
+        }
     }
 }

@@ -1,5 +1,7 @@
 package com.weave.changerequest.dto;
 
+import com.weave.scope.dto.AiScopeLabel;
+import com.weave.scope.dto.ScopeStatus;
 import com.weave.scope.dto.ScopeSummary;
 
 import java.time.OffsetDateTime;
@@ -36,8 +38,13 @@ public record ChangeRequestListResponse(
             // 첫 원문의 Agent 1 요약. 분석 전이면 null
             String summary,
             // 원문 출처 목록(수집 순, 최대 3건). 수신함 카드 하단 행
-            List<SourceResponse> sources
+            List<SourceResponse> sources,
+            // 현재 검토 버전의 요청 항목(항목 순서)과 최근 담당자 판단·AI 라벨. 수신함 카드 R-1~ 행
+            List<RequestItemResponse> items
     ) {
+    }
+
+    public record RequestItemResponse(UUID requestItemId, String content, ScopeStatus pmStatus, AiScopeLabel aiLabel) {
     }
 
     public record SourceResponse(String channel, OffsetDateTime receivedAt) {

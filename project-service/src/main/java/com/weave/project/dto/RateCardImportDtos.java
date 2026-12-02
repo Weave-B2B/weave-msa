@@ -41,7 +41,8 @@ public final class RateCardImportDtos {
             BigDecimal importedInternalRate,
             BigDecimal importedSellingRate,
             boolean changed,
-            String note
+            String note,
+            RateGrade grade
     ) {
     }
 

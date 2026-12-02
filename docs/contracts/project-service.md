@@ -63,3 +63,4 @@ change-service는 project 반영이 성공한 뒤에만 ai_analysis를 완료 �
 파일 조회 요청은 `{"ids":["00000000-0000-0000-0000-000000000001"]}`이고 응답 필드는 `fileObjectId,fileName,fileSize,contentType`이다. ChunkView는 `documentChunkId,chunkText,pageNumber,paragraphRef,startOffset,endOffset,documentVersionId,documentVersionNo,documentId,documentTitle,documentType,baselineIds`를 포함한다. 단가표는 `rateCardVersionId,rateCardVersionNo,rateEffectiveDate,hoursPerMd,rateCurrency,roleRates,createdAt,createdBy`와 `roleRates[].{roleRateId,jobRoleId,jobRoleCode,jobRoleName,internalRate,sellingRate}`를 포함한다.
 
 `/internal/v1/projects/{id}/rate-card`, `/internal/v1/projects/{id}/impact-workbook`, `/internal/v1/rate-cards/{id}`, `/internal/v1/baselines/**`, `/internal/v1/document-versions/**`는 기존 AI 전용 경로이며 이 계약과 겹치지 않는다. `/internal/v1/projects/{projectId}/company`는 `/membership`과 중복되어 삭제했다.
+단가표 내부 응답의 `roleRates` 항목에는 `grade`가 추가된다. 값은 `UNSPECIFIED`, `JUNIOR`, `MID`, `SENIOR` 중 하나다.

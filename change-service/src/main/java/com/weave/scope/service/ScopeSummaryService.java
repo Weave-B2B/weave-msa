@@ -60,7 +60,7 @@ public class ScopeSummaryService {
                 reviewVersionId,
                 requestItemIds.size(),
                 countPm(requestItemIds, latestStatus),
-                countAi(latest, requestItemIds, latestStatus)
+                countAi(latest, readLabels(latest), requestItemIds, latestStatus)
         );
     }
 
@@ -94,13 +94,17 @@ public class ScopeSummaryService {
         Map<UUID, ScopeSummary> summaries = new LinkedHashMap<>();
         for (ScopeSummaryQuery query : queries) {
             LatestAnalysisView latest = query.reviewVersionId() == null ? null : latestAnalyses.get(query.reviewVersionId());
+            Map<UUID, AiScopeLabel> labels = readLabels(latest);
             summaries.put(query.changeRequestId(), new ScopeSummary(
                     query.changeRequestId(),
                     query.reviewVersionId(),
                     query.requestItemIds().size(),
                     countPm(query.requestItemIds(), latestStatus),
-                    countAi(latest, query.requestItemIds(), latestStatus),
-                    latest == null ? null : latest.latestStatus()
+                    countAi(latest, labels, query.requestItemIds(), latestStatus),
+                    latest == null ? null : latest.latestStatus(),
+                    query.requestItemIds().stream()
+                            .map(itemId -> new ScopeSummary.ItemStatus(itemId, latestStatus.get(itemId), labels.get(itemId)))
+                            .toList()
             ));
         }
         return summaries;
@@ -153,14 +157,12 @@ public class ScopeSummaryService {
      * 집계 대상은 지금 검토 버전의 항목만 (분석 후 추가된 항목은 notAnalyzed)
      * mismatched는 PM 판단과 AI 라벨이 둘 다 있는 항목 중 다른 것. APPROVED_CHANGE는 IN_SCOPE로 비교한다
      */
-    private ScopeSummaryResponse.AiSummary countAi(LatestAnalysisView latest, List<UUID> requestItemIds,
-                                                   Map<UUID, ScopeStatus> latestStatus) {
+    private ScopeSummaryResponse.AiSummary countAi(LatestAnalysisView latest, Map<UUID, AiScopeLabel> labels,
+                                                   List<UUID> requestItemIds, Map<UUID, ScopeStatus> latestStatus) {
         AiAnalysisView completed = latest == null ? null : latest.latestCompleted();
         if (completed == null) {
             return null;
         }
-        Map<UUID, AiScopeLabel> labels = resultReader.read(completed.result()).assessments().stream()
-                .collect(Collectors.toMap(ScopeAnalysisResult.Assessment::requestItemId, ScopeAnalysisResult.Assessment::label));
 
         Map<AiScopeLabel, Integer> countByLabel = new EnumMap<>(AiScopeLabel.class);
         int notAnalyzed = 0;
@@ -187,6 +189,16 @@ public class ScopeSummaryService {
                 notAnalyzed,
                 mismatched
         );
+    }
+
+    // 가장 최근 완료 분석의 항목별 AI 라벨. 완료된 분석이 없으면 빈 Map
+    private Map<UUID, AiScopeLabel> readLabels(LatestAnalysisView latest) {
+        AiAnalysisView completed = latest == null ? null : latest.latestCompleted();
+        if (completed == null) {
+            return Map.of();
+        }
+        return resultReader.read(completed.result()).assessments().stream()
+                .collect(Collectors.toMap(ScopeAnalysisResult.Assessment::requestItemId, ScopeAnalysisResult.Assessment::label));
     }
 
     private int count(Map<ScopeStatus, Long> countByStatus, ScopeStatus status) {

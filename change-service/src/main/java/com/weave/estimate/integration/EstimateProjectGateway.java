@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.Collection;
 import java.util.Map;
+import com.weave.estimate.dto.RateGrade;
 
 /** 견적 계산에 필요한 단가 정보만 전달하는 변경 처리 소유 계약. */
 public interface EstimateProjectGateway {
@@ -25,9 +26,13 @@ public interface EstimateProjectGateway {
     record RateCardSnapshot(UUID rateCardVersionId, BigDecimal hoursPerMd, List<RoleRate> roleRates) {}
 
     record RoleRate(UUID roleRateId, UUID jobRoleId, String jobRoleCode, String jobRoleName,
-                    BigDecimal internalRate, BigDecimal sellingRate) {
+                    BigDecimal internalRate, BigDecimal sellingRate, RateGrade grade) {
+        public RoleRate(UUID roleRateId, UUID jobRoleId, String jobRoleCode, String jobRoleName,
+                        BigDecimal internalRate, BigDecimal sellingRate) {
+            this(roleRateId, jobRoleId, jobRoleCode, jobRoleName, internalRate, sellingRate, RateGrade.UNSPECIFIED);
+        }
         public RoleRate(String jobRoleCode, BigDecimal internalRate, BigDecimal sellingRate) {
-            this(null, null, jobRoleCode, null, internalRate, sellingRate);
+            this(null, null, jobRoleCode, null, internalRate, sellingRate, RateGrade.UNSPECIFIED);
         }
     }
 

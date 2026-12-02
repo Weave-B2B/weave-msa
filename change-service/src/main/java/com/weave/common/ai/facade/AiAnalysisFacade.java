@@ -23,6 +23,17 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class AiAnalysisFacade {
 
+    /**
+     * Agent 1 결과 → 검토 버전 요청 항목. '요청 분석 및 근거' 경로(DecompositionResultHandler)와 같은 변환을
+     * 총괄 오케스트레이션의 Agent 1 결과에도 쓴다.
+     */
+    public static List<com.weave.changerequest.dto.SaveRequestItemsRequest.Item> toRequestItems(
+            com.weave.common.ai.dto.agent1.Agent1Response response,
+            com.weave.changerequest.dto.ChangeRequestSourceContext source) {
+        return com.weave.common.ai.service.DecompositionResultHandler.toItems(response, source);
+    }
+
+
     private final AiAnalysisService aiAnalysisService;
 
     public AiJobView requestProposalDraft(UUID reviewVersionId, UUID requestedBy, String inputHash) {

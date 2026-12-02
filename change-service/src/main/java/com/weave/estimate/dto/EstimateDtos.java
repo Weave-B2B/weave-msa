@@ -35,8 +35,16 @@ public final class EstimateDtos {
             UUID confirmedBy,
             List<UUID> itemIds,
             EstimateEffortRule effortRule,
-            Boolean billable
+            Boolean billable,
+            UUID roleRateId
     ) {
+        public EstimateLineResponse(UUID id, UUID item, UUID role, String code, String task, BigDecimal md,
+                BigDecimal costRate, BigDecimal sellRate, BigDecimal cost, BigDecimal price, String assumptions,
+                String shared, String status, String reason, OffsetDateTime created, UUID actor, OffsetDateTime confirmed,
+                UUID confirmedBy, List<UUID> items, EstimateEffortRule rule, Boolean billable) {
+            this(id,item,role,code,task,md,costRate,sellRate,cost,price,assumptions,shared,status,reason,created,actor,confirmed,confirmedBy,items,rule,billable,null);
+        }
+
         public EstimateLineResponse(UUID id, UUID item, UUID role, String code, String task, BigDecimal md,
                 BigDecimal costRate, BigDecimal sellRate, BigDecimal cost, BigDecimal price, String assumptions,
                 String shared, String status, String reason, OffsetDateTime created, UUID actor, OffsetDateTime confirmed,
@@ -129,7 +137,12 @@ public final class EstimateDtos {
 
     public record LineAddRequest(@NotNull UUID requestItemId, String expectedInputHash,
             @NotBlank String task, @NotNull UUID jobRoleId, @NotNull @DecimalMin("0.0") BigDecimal estimatedMd,
-            Boolean billable, String assumptions, @NotBlank String reason) {}
+            Boolean billable, String assumptions, @NotBlank String reason, UUID roleRateId) {
+        public LineAddRequest(UUID requestItemId, String expectedInputHash, String task, UUID jobRoleId,
+                BigDecimal estimatedMd, Boolean billable, String assumptions, String reason) {
+            this(requestItemId, expectedInputHash, task, jobRoleId, estimatedMd, billable, assumptions, reason, null);
+        }
+    }
     public record ReviewRequest(@NotNull UUID reviewerMemberId, @NotBlank String expectedContentHash, @NotBlank String memo) {}
 
     public record AppliedRateCard(UUID versionId, Integer versionNo) {}

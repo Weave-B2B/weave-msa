@@ -24,14 +24,17 @@ public class ChangeRequestController {
 
     private final ChangeRequestService changeRequestService;
     private final String initialProgressStatus;
+    private final org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     public ChangeRequestController(
             ChangeRequestService changeRequestService,
             @Value("${weave.changerequest.initial-progress-status:RECEIVED}")
-            String initialProgressStatus
+            String initialProgressStatus,
+            org.springframework.context.ApplicationEventPublisher eventPublisher
     ) {
         this.changeRequestService = changeRequestService;
         this.initialProgressStatus = initialProgressStatus;
+        this.eventPublisher = eventPublisher;
     }
 
     @PostMapping("/projects/{projectId}/change-requests")
@@ -61,6 +64,9 @@ public class ChangeRequestController {
                 "/api/v1/projects/" + projectId
                         + "/change-requests/" + response.changeRequestId()
         );
+        // 등록이 끝난 뒤 AI 초안을 자동으로 만든다(별도 스레드). 메일 수집 요청은 Agent 1 분해 후 따로 시작한다
+        eventPublisher.publishEvent(new com.weave.changerequest.dto.ChangeRequestCreatedEvent(
+                projectId, response.changeRequestId(), actorMemberId));
 
         return ResponseEntity.created(location).body(response);
     }
