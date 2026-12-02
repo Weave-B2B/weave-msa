@@ -1,5 +1,7 @@
 package com.weave.common.ai.service;
 
+import com.weave.changerequest.dto.SourceAnalysisReference;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -62,8 +64,17 @@ public class DecompositionResultHandler implements AiResultHandler {
         }
         ReviewContext review = changeRequestFacade.getReviewContext(reviewVersionId);
         DraftReviewContext draft = changeRequestFacade.requireDraftReview(reviewVersionId);
-        ChangeRequestSourceContext source = changeRequestFacade.getLatestSourceContext(review.changeRequestId());
-        UUID requestedBy = aiAnalysisFacade.getObject().getAnalysis(aiAnalysisId).requestedBy();
+        var analysis = aiAnalysisFacade.getObject().getAnalysis(aiAnalysisId);
+        var snapshot = analysis.inputSnapshot();
+        if (snapshot == null || !snapshot.isObject()) {
+            throw new BusinessException(GlobalErrorCode.CONFLICT, "분석 시작 원문이 없습니다. 다시 분석해 주세요.");
+        }
+        var reference = snapshot.hasNonNull("source_ref")
+                ? objectMapper.convertValue(snapshot.get("source_ref"), SourceAnalysisReference.class)
+                : changeRequestFacade.pinAnalysisSource(review.changeRequestId(),
+                        snapshot.path("message_text").asText(null), snapshot.path("received_at").asText(null));
+        ChangeRequestSourceContext source = changeRequestFacade.getAnalysisSource(review.changeRequestId(), reference);
+        UUID requestedBy = analysis.requestedBy();
 
         List<SaveRequestItemsRequest.Item> items = toItems(response, source);
         if (mailIntakeFacade.isExternalReply(review.changeRequestId())) {
@@ -82,7 +93,7 @@ public class DecompositionResultHandler implements AiResultHandler {
             changeRequestFacade.saveRequestItems(review.projectId(), review.changeRequestId(), reviewVersionId,
                     requestedBy, new SaveRequestItemsRequest(draft.itemRevision(), "AI Agent 1 요청 구조화 자동 반영", items));
         }
-        changeRequestFacade.updateSourceAnalysis(source.requestSourceId(), response.summary(), response.title());
+        changeRequestFacade.updateSourceAnalysis(review.changeRequestId(), reference, response.summary(), response.title());
         int functionCount = (int) changeRequestFacade.getReviewItems(reviewVersionId).items().stream()
                 .filter(i -> DEFAULT_ITEM_TYPE.equalsIgnoreCase(i.itemType()))
                 .count();

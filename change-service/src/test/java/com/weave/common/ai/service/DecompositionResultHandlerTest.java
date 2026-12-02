@@ -41,10 +41,13 @@ class DecompositionResultHandlerTest {
     private ApplicationEventPublisher eventPublisher;
     private DecompositionResultHandler handler;
 
+
     private final UUID projectId = UUID.randomUUID();
     private final UUID changeRequestId = UUID.randomUUID();
     private final UUID reviewVersionId = UUID.randomUUID();
     private final UUID requestSourceId = UUID.randomUUID();
+    private final com.weave.changerequest.dto.SourceAnalysisReference sourceRef =
+            new com.weave.changerequest.dto.SourceAnalysisReference(requestSourceId, "a".repeat(64));
     private final UUID requestedBy = UUID.randomUUID();
     private final UUID aiAnalysisId = UUID.randomUUID();
 
@@ -63,10 +66,11 @@ class DecompositionResultHandlerTest {
         when(changeRequestFacade.getReviewContext(reviewVersionId)).thenReturn(
                 new ReviewContext(reviewVersionId, projectId, UUID.randomUUID(), null, changeRequestId, 1, false));
         when(changeRequestFacade.requireDraftReview(reviewVersionId)).thenReturn(new DraftReviewContext(reviewVersionId, 3L));
-        when(changeRequestFacade.getLatestSourceContext(changeRequestId)).thenReturn(new ChangeRequestSourceContext(
+        when(changeRequestFacade.getAnalysisSource(changeRequestId, sourceRef)).thenReturn(new ChangeRequestSourceContext(
                 changeRequestId, projectId, "검색 기능 개선", requestSourceId, "상품 리뷰 기능을 추가해주세요.", now));
         when(aiAnalysisFacade.getAnalysis(aiAnalysisId)).thenReturn(new AiAnalysisView(aiAnalysisId, reviewVersionId,
-                "DECOMPOSITION", "QUEUED", null, null, null, false, requestedBy, now, null));
+                "DECOMPOSITION", "QUEUED", objectMapper.createObjectNode().set("source_ref", objectMapper.valueToTree(sourceRef)),
+                null, null, false, requestedBy, now, null));
         when(changeRequestFacade.getReviewItems(reviewVersionId)).thenReturn(new ReviewItemsResponse(
                 reviewVersionId, changeRequestId, projectId, null, List.of(), List.of(
                         new ReviewItemsResponse.Item(UUID.randomUUID(), UUID.randomUUID(), "상품 리뷰 기능 추가",
@@ -77,7 +81,7 @@ class DecompositionResultHandlerTest {
 
     private JsonNode output(String status) throws Exception {
         return objectMapper.readTree("""
-                {"status":"%s","new_field_from_agent":"무시돼야 함","summary":"상품 리뷰 기능 추가 요청.","items":[
+                {"status":"%s","new_field_from_agent":"무시돼야 함","summary":"상품 리뷰 기능 추가 요청.","title":"상품 리뷰 기능 추가","items":[
                   {"item_id":"i1","item_type":"function","intent":"change_request","text":" 상품 리뷰 기능 추가 ",
                    "spans":[{"start":0,"end":10,"text":"상품 리뷰 기능"}],"change_kind":"feature_add","extra":1},
                   {"item_id":"i2","item_type":"question","text":"리뷰 사진도 필요한가요?","spans":[{"start":0,"end":999}]},
@@ -172,10 +176,20 @@ class DecompositionResultHandlerTest {
     }
 
     @Test
-    @DisplayName("Agent 1 요약을 분석한 원문(최신 원문)에 저장한다")
-    void savesSummaryOnLatestSource() throws Exception {
+    @DisplayName("Agent 1 요약·제목을 시작 시 고정한 원문에 저장한다")
+    void savesSummaryAndTitleOnLatestSource() throws Exception {
         handler.onCompleted(aiAnalysisId, reviewVersionId, output("READY"));
 
-        verify(changeRequestFacade).updateSourceAnalysis(requestSourceId, "상품 리뷰 기능 추가 요청.", null);
+        verify(changeRequestFacade).updateSourceAnalysis(changeRequestId, sourceRef, "상품 리뷰 기능 추가 요청.", "상품 리뷰 기능 추가");
     }
+    @Test
+    @DisplayName("새 회신이 와도 완료 시 최신 원문을 다시 선택하지 않는다")
+    void doesNotResolveLatestSourceAfterAnalysis() throws Exception {
+        handler.onCompleted(aiAnalysisId, reviewVersionId, output("READY"));
+        verify(changeRequestFacade, never()).getLatestSourceContext(any());
+        verify(changeRequestFacade).getAnalysisSource(changeRequestId, sourceRef);
+        verify(changeRequestFacade).updateSourceAnalysis(changeRequestId, sourceRef,
+                "상품 리뷰 기능 추가 요청.", "상품 리뷰 기능 추가");
+    }
+
 }

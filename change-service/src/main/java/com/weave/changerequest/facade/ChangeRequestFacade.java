@@ -1,5 +1,7 @@
 package com.weave.changerequest.facade;
 
+import com.weave.changerequest.dto.SourceAnalysisReference;
+
 import com.weave.changerequest.dto.ChangeRequestCount;
 import com.weave.changerequest.dto.ChangeRequestSourceContext;
 import com.weave.changerequest.dto.CurrentReviewItems;
@@ -454,6 +456,45 @@ public class ChangeRequestFacade {
     ) {
         return requestItemServiceProvider.getObject()
                 .save(projectId, changeRequestId, reviewVersionId, actorMemberId, request);
+    }
+
+    /** Resolve the immutable source represented by the captured model input, not the latest reply. */
+    public SourceAnalysisReference pinAnalysisSource(
+            UUID changeRequestId, String originalText, String receivedAt) {
+        var matches = requestSourceRepository.findAllByChangeRequestId(changeRequestId).stream()
+                .filter(source -> java.util.Objects.equals(source.getRequestOriginalText(), originalText))
+                .filter(source -> receivedAt == null || receivedAt.isBlank()
+                        || source.getReceivedAt().toInstant().equals(java.time.OffsetDateTime.parse(receivedAt).toInstant()))
+                .toList();
+        if (matches.size() != 1) {
+            throw new BusinessException(GlobalErrorCode.CONFLICT, "분석 원문을 하나로 확인할 수 없습니다. 원문을 확인하고 다시 분석해 주세요.");
+        }
+        var source = matches.get(0);
+        return new SourceAnalysisReference(source.getRequestSourceId(), source.getSourceContentHash());
+    }
+
+    /** Validate ownership/hash before either result path touches the business source. */
+    public ChangeRequestSourceContext getAnalysisSource(UUID changeRequestId,
+            SourceAnalysisReference reference) {
+        if (reference == null || reference.requestSourceId() == null || reference.contentHash() == null) {
+            throw new BusinessException(GlobalErrorCode.CONFLICT, "분석 원문 참조가 없습니다. 다시 분석해 주세요.");
+        }
+        var source = requestSourceRepository.findById(reference.requestSourceId())
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "분석 원문이 없습니다."));
+        if (!changeRequestId.equals(source.getChangeRequest().getChangeRequestId())
+                || !reference.contentHash().equals(source.getSourceContentHash())) {
+            throw new BusinessException(GlobalErrorCode.CONFLICT, "분석 원문과 저장 대상이 일치하지 않습니다.");
+        }
+        return new ChangeRequestSourceContext(changeRequestId, source.getChangeRequest().getProjectId(),
+                source.getChangeRequest().getChangeRequestTitle(), source.getRequestSourceId(),
+                source.getRequestOriginalText(), source.getReceivedAt());
+    }
+
+    @Transactional
+    public void updateSourceAnalysis(UUID changeRequestId,
+            SourceAnalysisReference reference, String summary, String title) {
+        getAnalysisSource(changeRequestId, reference);
+        updateSourceAnalysis(reference.requestSourceId(), summary, title);
     }
 
     /** 원문 요약·제목 갱신 (AI 결과 반영용, #111·#115). 원문 자체는 바꾸지 않는다 */

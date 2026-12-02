@@ -97,6 +97,11 @@ class RunCoordinationServicePersistenceTest {
     private final UUID actor = UUID.randomUUID();
     private final UUID projectId = UUID.randomUUID();
     private UUID runId;
+    @Autowired private com.weave.run.repository.RunInputRepository runInputs;
+    @Autowired private org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @Autowired private com.weave.changerequest.repository.RequestSourceRepository sourceRepository;
+    @Autowired private com.weave.changerequest.repository.ChangeRequestRepository changeRequests;
+    @Autowired private jakarta.persistence.EntityManager entityManager;
 
     @BeforeEach
     void setUp() {
@@ -353,5 +358,116 @@ class RunCoordinationServicePersistenceTest {
         CoordinatedRunView view = coordinationService.getCoordinatedRun(actor, runId);
         assertThat(view.coordination().path("llm_calls").asInt()).isEqualTo(1);
         assertThat(view.coordination().path("segment_llm_calls").asInt()).isEqualTo(1);
+    }
+
+    private com.weave.changerequest.dto.SourceAnalysisReference attachSourceInput() {
+        var cr = changeRequestFacade.getCurrentReviewItems(UUID.randomUUID());
+        var ref = new com.weave.changerequest.dto.SourceAnalysisReference(UUID.randomUUID(), "a".repeat(64));
+        when(changeRequestFacade.pinAnalysisSource(cr.changeRequestId(), "처음 원문", null)).thenReturn(ref);
+        runStateService.create(actor, new CreateRunRequest(projectId, cr.changeRequestId(),
+                mapper.createObjectNode().put("message_text", "처음 원문"), "RC-1"));
+        return ref;
+    }
+
+    @Test
+    @DisplayName("Supervisor 제목·요약을 고정 원문에 반영하고 중복 커밋은 재반영하지 않는다")
+    void syncsSourceAnalysisOnce() {
+        var ref = attachSourceInput();
+        var acq = coordinationService.acquireExecution(actor, runId,
+                new AcquireExecutionRequest(AgentType.AGENT1, 0L, "source-acquire", 600, false));
+        var payload = mapper.createObjectNode().put("summary", "요청 요약").put("title", "요청 제목");
+        var req = new FencedCommitRequest(AgentType.AGENT1, 1L, "source-commit", "source-result",
+                acq.executionToken(), ResultExecutionStatus.COMPLETED, List.of(), payload, RunStatus.RUNNING);
+        var receipt = coordinationService.commitExecution(actor, runId, req);
+        assertThat(receipt.replayed()).isFalse();
+        assertThat(coordinationService.commitExecution(actor, runId, req).replayed()).isTrue();
+        org.mockito.Mockito.verify(changeRequestFacade).updateSourceAnalysis(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(ref),
+                org.mockito.ArgumentMatchers.eq("요청 요약"), org.mockito.ArgumentMatchers.eq("요청 제목"));
+        assertThat(runStateService.sourceReference(actor, runId)).isEqualTo(ref);
+        assertThat(runStateService.getInputs(actor, runId).agent1Input().has("source_ref")).isFalse();
+    }
+
+    @Test
+    @DisplayName("원문 참조가 없는 이전 Run은 저장된 입력으로만 원문을 확인한다")
+    void legacyRunUsesCapturedInputOnly() {
+        var ref = attachSourceInput();
+        var repo = runInputs;
+        var input = repo.findFirstByRunIdAndKindOrderByInputRevisionDesc(runId, com.weave.run.entity.RunInput.REQUEST_INPUT).orElseThrow();
+        var raw = mapper.createObjectNode();
+        raw.set("agent1_input", mapper.createObjectNode().put("message_text", "처음 원문"));raw.put("rate_card_id", "RC-1");
+        org.springframework.test.util.ReflectionTestUtils.setField(input,"payload",raw.toString());
+        repo.saveAndFlush(input);
+        assertThat(runStateService.sourceReference(actor, runId)).isEqualTo(ref);
+        org.mockito.Mockito.verify(changeRequestFacade, org.mockito.Mockito.never()).getLatestSourceContext(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    @DisplayName("원문 저장 실패 시 결과·상태·멱등 기록이 실제 DB에서 함께 롤백된다")
+    void sourceSyncFailureRollsBackCommit() {
+        try {
+            var ref = attachSourceInput();
+            var acq = coordinationService.acquireExecution(actor, runId,
+                    new AcquireExecutionRequest(AgentType.AGENT1, 0L, "rollback-acquire", 600, false));
+            org.mockito.Mockito.doThrow(new IllegalStateException("원문 저장 실패")).when(changeRequestFacade)
+                    .updateSourceAnalysis(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.eq(ref),
+                            org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+            assertThatThrownBy(() -> coordinationService.commitExecution(actor, runId,
+                    new FencedCommitRequest(AgentType.AGENT1, 1L, "rollback-commit", "rollback-result",
+                            acq.executionToken(), ResultExecutionStatus.COMPLETED, List.of(),
+                            mapper.createObjectNode().put("title", "새 제목"), RunStatus.RUNNING)))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThat(runStateService.get(actor, runId).stateRevision()).isEqualTo(1L);
+            assertThat(runStateService.get(actor, runId).agents().get("agent1").status()).isEqualTo(AgentStatus.RUNNING);
+            assertThat(jdbc.queryForObject("select count(*) from run_result where run_id = ?", Integer.class, runId)).isZero();
+            assertThat(jdbc.queryForObject("select count(*) from run_operation where run_id = ? and operation_id = ?", Integer.class, runId, "rollback-commit")).isZero();
+        } finally {
+            for (String table : List.of("run_operation","run_result","run_input","run_review_resolution","run_coordination","analysis_run_agent","analysis_run")) {
+                jdbc.update("delete from " + table + " where run_id = ?", runId);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("실제 원문 DB와 Run을 연결해 새 회신 도착 후에도 첫 원문의 제목·요약만 갱신한다")
+    void businessSourceAndRunStayInSync() {
+        var now = java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC);
+        var cr = changeRequests.saveAndFlush(com.weave.changerequest.entity.ChangeRequest.create(
+                projectId, actor, "CR-" + UUID.randomUUID(), "원래 메일 제목", "NORMAL", "RECEIVED", now, actor));
+        var original = sourceRepository.saveAndFlush(com.weave.changerequest.entity.RequestSource.create(
+                cr, "처음 원문", "고객", null, "EMAIL", now, "a".repeat(64), now, actor));
+        var sourceId = original.getRequestSourceId();
+        var realFacade = org.mockito.Mockito.mock(ChangeRequestFacade.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+        org.springframework.test.util.ReflectionTestUtils.setField(realFacade,"requestSourceRepository",sourceRepository);
+        when(changeRequestFacade.getCurrentReviewItems(cr.getChangeRequestId())).thenReturn(
+                new CurrentReviewItems(cr.getChangeRequestId(), projectId, UUID.randomUUID(), List.of()));
+        when(changeRequestFacade.pinAnalysisSource(org.mockito.ArgumentMatchers.eq(cr.getChangeRequestId()),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(i -> realFacade.pinAnalysisSource(i.getArgument(0),i.getArgument(1),i.getArgument(2)));
+        org.mockito.Mockito.doAnswer(i -> {
+            realFacade.updateSourceAnalysis(i.getArgument(0),i.getArgument(1,com.weave.changerequest.dto.SourceAnalysisReference.class),i.getArgument(2),i.getArgument(3));
+            return null;
+        }).when(changeRequestFacade).updateSourceAnalysis(org.mockito.ArgumentMatchers.eq(cr.getChangeRequestId()),
+                org.mockito.ArgumentMatchers.any(com.weave.changerequest.dto.SourceAnalysisReference.class),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString());
+        var id = runStateService.create(actor, new CreateRunRequest(projectId,cr.getChangeRequestId(),
+                mapper.createObjectNode().put("message_text","처음 원문").put("received_at",now.toString()),"RC-1")).runId();
+        var ref = runStateService.sourceReference(actor,id);
+        assertThat(ref.requestSourceId()).isEqualTo(sourceId);
+        var reply = sourceRepository.saveAndFlush(com.weave.changerequest.entity.RequestSource.create(
+                cr,"나중 회신","고객",null,"EMAIL",now.plusMinutes(1),"b".repeat(64),now.plusMinutes(1),actor));
+        var replyId = reply.getRequestSourceId();
+        var acquired = coordinationService.acquireExecution(actor,id,
+                new AcquireExecutionRequest(AgentType.AGENT1,0L,"db-source-acquire",600,false));
+        coordinationService.commitExecution(actor,id,new FencedCommitRequest(AgentType.AGENT1,1L,
+                "db-source-commit","db-source-result",acquired.executionToken(),ResultExecutionStatus.COMPLETED,List.of(),
+                mapper.createObjectNode().put("title","구매자 리뷰 추가").put("summary","처음 원문의 리뷰 추가 요청입니다."),RunStatus.RUNNING));
+        entityManager.flush();entityManager.clear();
+        var stored = sourceRepository.findById(sourceId).orElseThrow();
+        assertThat(stored.getTitle()).isEqualTo("구매자 리뷰 추가");
+        assertThat(stored.getSummary()).isEqualTo("처음 원문의 리뷰 추가 요청입니다.");
+        assertThat(sourceRepository.findById(replyId).orElseThrow().getTitle()).isNull();
+        assertThat(sourceRepository.findListSources(List.of(cr.getChangeRequestId())).get(0).getTitle()).isEqualTo("구매자 리뷰 추가");
     }
 }

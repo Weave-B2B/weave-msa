@@ -56,7 +56,8 @@ public class Agent1DecompositionService {
             throw new BusinessException(GlobalErrorCode.CONFLICT, "진행 중인 항목 분해가 있습니다. 끝난 뒤 다시 요청해 주세요.");
         }
         return aiAnalysisFacade.requestDecomposition(reviewVersionId, actorMemberId,
-                new DecompositionInput(objectMapper.valueToTree(request)), true);
+                new DecompositionInput(objectMapper.valueToTree(request),
+                        changeRequestFacade.pinAnalysisSource(changeRequestId, request.messageText(), request.receivedAt())), true);
     }
 
     /** 검토 버전의 최근 항목 분해 상태. 분해한 적이 없으면 status = null */
@@ -84,7 +85,8 @@ public class Agent1DecompositionService {
     public ReviewDetailResponse decomposeAndSave(UUID projectId, UUID changeRequestId, UUID reviewVersionId, UUID actorMemberId) {
         Agent1Request request = prepare(projectId, changeRequestId, reviewVersionId, actorMemberId);
         var job = aiAnalysisFacade.requestDecomposition(reviewVersionId, actorMemberId,
-                new DecompositionInput(objectMapper.valueToTree(request)), false);
+                new DecompositionInput(objectMapper.valueToTree(request),
+                        changeRequestFacade.pinAnalysisSource(changeRequestId, request.messageText(), request.receivedAt())), false);
         Agent1Response response;
         try {
             response = agent1Client.itemize(request);

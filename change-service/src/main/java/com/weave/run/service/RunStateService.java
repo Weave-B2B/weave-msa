@@ -1,5 +1,7 @@
 package com.weave.run.service;
 
+import com.weave.changerequest.dto.SourceAnalysisReference;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -143,6 +145,9 @@ public class RunStateService {
                 ObjectNode payload = objectMapper.createObjectNode();
                 payload.set("agent1_input", request.agent1Input());
                 payload.put("rate_card_id", request.rateCardId());
+                payload.set("source_ref", objectMapper.valueToTree(changeRequestFacade.pinAnalysisSource(
+                        request.changeRequestId(), request.agent1Input().path("message_text").asText(null),
+                        request.agent1Input().path("received_at").asText(null))));
                 String json = serialize(payload);
                 requirePayloadSize(json);
                 inputs.save(RunInput.of(run.getRunId(), RunInput.REQUEST_INPUT, 1, json, actorMemberId, null, now()));
@@ -151,6 +156,24 @@ public class RunStateService {
             }
         }
         return toView(run);
+    }
+
+    /** Source metadata stays inside REQUEST_INPUT; AI RunInputs DTO is unchanged. */
+    @Transactional(readOnly = true)
+    public SourceAnalysisReference sourceReference(UUID actor, UUID runId) {
+        get(actor, runId);
+        var input = inputs.findFirstByRunIdAndKindOrderByInputRevisionDesc(runId, RunInput.REQUEST_INPUT)
+                .orElseThrow(() -> new RunStateException(RunErrorCode.INPUT_NOT_FOUND, "분석 시작 원문이 없습니다."));
+        var snapshot = parse(input.getPayload());
+        var reference = snapshot.path("source_ref");
+        if (!reference.isMissingNode() && !reference.isNull()) {
+            return objectMapper.convertValue(reference, SourceAnalysisReference.class);
+        }
+        // Legacy snapshots: resolve only against their original text/time, never the latest source.
+        var storedRun = runs.findSnapshot(runId).orElseThrow();
+        return changeRequestFacade.pinAnalysisSource(storedRun.getChangeRequestId(),
+                snapshot.path("agent1_input").path("message_text").asText(null),
+                snapshot.path("agent1_input").path("received_at").asText(null));
     }
 
     private void backfillMissingBaselineInput(AnalysisRun run, RunInput latestInput, JsonNode incomingAgent1Input,
