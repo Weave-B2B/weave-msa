@@ -27,6 +27,7 @@ import com.weave.project.repository.BaselineDocumentRepository;
 import com.weave.project.repository.BaselineRepository;
 import com.weave.project.repository.DocumentRepository;
 import com.weave.project.repository.DocumentVersionRepository;
+import com.weave.project.repository.ProjectRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -53,11 +54,12 @@ class BaselineServiceTest {
     private final BaselineDocumentRepository baselineDocumentRepository = mock(BaselineDocumentRepository.class);
     private final DocumentRepository documentRepository = mock(DocumentRepository.class);
     private final DocumentVersionRepository documentVersionRepository = mock(DocumentVersionRepository.class);
+    private final ProjectRepository projectRepository = mock(ProjectRepository.class);
     private final ProjectAccessChecker accessChecker = mock(ProjectAccessChecker.class);
     private final ProjectChangeRequestGateway changeRequestFacade = mock(ProjectChangeRequestGateway.class);
     private final ApplicationEventPublisher eventPublisher = mock(ApplicationEventPublisher.class);
     private final BaselineService service = new BaselineService(baselineRepository, baselineDocumentRepository,
-            documentRepository, documentVersionRepository, accessChecker, changeRequestFacade, eventPublisher);
+            documentRepository, documentVersionRepository, projectRepository, accessChecker, changeRequestFacade, eventPublisher);
     private final CurrentMember pm = new CurrentMember(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
             CompanyRole.PM);
     private Project project;
@@ -67,6 +69,7 @@ class BaselineServiceTest {
         project = Project.create(pm.companyId(), "모노마켓", "모노마켓 구축", ContractType.FIXED_PRICE, null, null,
                 "KRW", pm.companyMemberId());
         ReflectionTestUtils.setField(project, "projectId", UUID.randomUUID());
+        when(projectRepository.findById(project.getProjectId())).thenReturn(Optional.of(project));
         when(accessChecker.getProjectAsPmForUpdate(project.getProjectId(), pm)).thenReturn(project);
         when(accessChecker.getProjectForBaselineChange(org.mockito.ArgumentMatchers.eq(project.getProjectId()), any(CurrentMember.class),
                 org.mockito.ArgumentMatchers.anyBoolean())).thenReturn(project);
@@ -373,5 +376,24 @@ class BaselineServiceTest {
                 List.of(new BaselineDocumentInput(broken.getDocumentVersionId(), JudgmentRole.BASELINE),
                         new BaselineDocumentInput(contract.getDocumentVersionId(), JudgmentRole.BASELINE)), null, null, null, null));
         assertEquals(2, created.baselineVersionNo());
+    }
+    @Test
+    void internalBaselineLookupPreservesDocumentOrderAndRejectsOtherProject() {
+        Baseline baseline = baseline(1);
+        DocumentVersion functional = version(document("기능명세서", DocumentType.FUNCTIONAL_SPEC), 1, DocumentApprovalStatus.APPROVED);
+        DocumentVersion contract = version(document("계약서", DocumentType.CONTRACT), 1, DocumentApprovalStatus.APPROVED);
+        DocumentVersion quotation = version(document("견적서", DocumentType.QUOTATION), 1, DocumentApprovalStatus.APPROVED);
+        when(baselineRepository.findByBaselineIdAndProject(baseline.getBaselineId(), project)).thenReturn(Optional.of(baseline));
+        when(baselineDocumentRepository.findWithVersionByBaseline(baseline)).thenReturn(List.of(
+                BaselineDocument.create(baseline, quotation, JudgmentRole.REFERENCE),
+                BaselineDocument.create(baseline, functional, JudgmentRole.BASELINE),
+                BaselineDocument.create(baseline, contract, JudgmentRole.BASELINE)));
+        when(documentVersionRepository.findLatestVersionNos(project)).thenReturn(List.of());
+        assertEquals(List.of("계약서", "기능명세서", "견적서"),
+                service.getForInternal(project.getProjectId(), baseline.getBaselineId()).documents().stream()
+                        .map(BaselineDetailResponse.BaselineDocumentResponse::documentTitle).toList());
+        when(baselineRepository.findByBaselineIdAndProject(baseline.getBaselineId(), project)).thenReturn(Optional.empty());
+        assertEquals(ProjectErrorCode.BASELINE_NOT_FOUND, assertThrows(BusinessException.class,
+                () -> service.getForInternal(project.getProjectId(), baseline.getBaselineId())).getErrorCode());
     }
 }

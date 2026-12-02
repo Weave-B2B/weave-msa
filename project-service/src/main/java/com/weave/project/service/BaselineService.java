@@ -33,6 +33,7 @@ import com.weave.project.repository.BaselineDocumentRepository;
 import com.weave.project.repository.BaselineRepository;
 import com.weave.project.repository.DocumentRepository;
 import com.weave.project.repository.DocumentVersionRepository;
+import com.weave.project.repository.ProjectRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
@@ -78,6 +79,7 @@ public class BaselineService {
     private final BaselineDocumentRepository baselineDocumentRepository;
     private final DocumentRepository documentRepository;
     private final DocumentVersionRepository documentVersionRepository;
+    private final ProjectRepository projectRepository;
     private final ProjectAccessChecker accessChecker;
     private final ProjectChangeRequestGateway changeRequestFacade;
     private final ApplicationEventPublisher eventPublisher;
@@ -276,6 +278,13 @@ public class BaselineService {
     /** A-17 기준선 상세 (프로젝트 멤버) — SUPERSEDED·ENDED도 조회 */
     public BaselineDetailResponse get(UUID projectId, UUID baselineId, CurrentMember member) {
         Project project = accessChecker.getProjectAsMember(projectId, member);
+        return toDetail(project, getBaseline(project, baselineId));
+    }
+
+    /** 서비스 간 내부 조회. 호출 서비스에서 사용자 프로젝트 접근을 먼저 확인한다. */
+    public BaselineDetailResponse getForInternal(UUID projectId, UUID baselineId) {
+        Project project = projectRepository.findById(projectId)
+                .orElseThrow(() -> new BusinessException(ProjectErrorCode.NOT_FOUND));
         return toDetail(project, getBaseline(project, baselineId));
     }
 

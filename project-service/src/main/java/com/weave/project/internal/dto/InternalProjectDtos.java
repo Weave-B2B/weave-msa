@@ -47,4 +47,7 @@ public final class InternalProjectDtos {
     /** 기준선 요약 조회 창구용 응답. */
     public record BaselineSummary(UUID baselineId, LocalDate baselineEffectiveDate) {
     }
+
+    public record ContractReferences(String references) {
+    }
 }

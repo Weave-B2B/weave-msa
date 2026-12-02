@@ -140,6 +140,22 @@ public class DocumentVersion {
         return extractionStatus == ProcessingStatus.FAILED && Boolean.TRUE.equals(extractionRetryable);
     }
 
+    /** 색인 중단 오류 코드 — 사용자가 대기 중인 색인을 중단했다 */
+    public static final String STOPPED_ERROR_CODE = "STOPPED";
+
+    public boolean isProcessingPending() {
+        return extractionStatus == ProcessingStatus.PENDING;
+    }
+
+    /**
+     * 대기 중인 색인을 중단한다 — 요청 ID를 새로 바꿔 이미 보낸 요청의 결과는 무시되게 하고,
+     * 다시 색인할 수 있는 실패(STOPPED)로 둔다. 이미 큐에 들어간 작업 자체는 AI 쪽에서 그대로 처리될 수 있다
+     */
+    public void stopProcessing() {
+        this.extractionRequestId = UUID.randomUUID();
+        markProcessingFailed(null, STOPPED_ERROR_CODE, "사용자가 색인을 중단했습니다.", true, null);
+    }
+
     public void changeApprovalStatus(DocumentApprovalStatus approvalStatus) {
         this.documentApprovalStatus = approvalStatus;
     }

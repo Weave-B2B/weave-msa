@@ -7,6 +7,7 @@
 - `GET /api/v1/change-requests/{changeRequestId}/estimates/{reviewVersionId}/reviewers` — 승인 가능 구성원 목록을 반환한다.
 - 워크스페이스 변경 요청 목록은 원문 출처와 project의 labels/query 결과를 포함한다.
 - 견적 계산·재분석 최신성 검증은 기준선 버전과 적용 단가 버전을 비교한다.
+- `GET /api/v1/agreements/proposals/{proposalId}/pdf/{QUOTATION|AGREEMENT_DRAFT}`는 최신 협의안·검토 버전·견적을 검증한 PDF를 반환한다. `expectedContentHash`가 필요하며 다운로드는 `approvalId`와 내부 승인 상태까지 검증한다.
 
 change-service가 호출하는 상대 서비스 내부 API:
 
@@ -16,6 +17,7 @@ change-service가 호출하는 상대 서비스 내부 API:
 | `ChangeProjectGateway.getProjectLabels` | project | `POST /internal/v1/projects/labels/query` |
 | `ChangeProjectGateway.findBaselineVersionNo` | project | `GET /internal/v1/projects/{projectId}/baselines/{baselineId}/version` |
 | `ChangeProjectGateway.findAppliedRateVersions` | project | `POST /internal/v1/projects/rate-versions/query` |
+| `ChangeProjectGateway.getBaselineContractReferences` | project | `GET /internal/v1/projects/{projectId}/baselines/{baselineId}/contract-references` |
 
 모든 내부 호출은 `X-Internal-Token`을 사용하며 상대 서비스의 4xx 업무 오류와 연결 실패(503) 전달 규칙을 따른다.
 

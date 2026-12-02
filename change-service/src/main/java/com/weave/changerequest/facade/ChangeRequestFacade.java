@@ -62,7 +62,12 @@ public class ChangeRequestFacade {
     // 항목 저장 서비스도 같은 이유로 호출 시 조회한다.
     private final ObjectProvider<RequestItemService> requestItemServiceProvider;
     private final ObjectProvider<ReviewQueryService> reviewQueryServiceProvider;
+    private final ObjectProvider<com.weave.changerequest.service.ChangeRequestQueryService> changeRequestQueryServiceProvider;
     private final ObjectProvider<com.weave.changerequest.service.ReviewVersionService> reviewVersionServiceProvider;
+
+    public com.weave.changerequest.dto.ChangeRequestDetailResponse getDetailForMember(UUID projectId, UUID requestId, UUID actorId) {
+        return changeRequestQueryServiceProvider.getObject().getDetail(projectId, requestId, actorId);
+    }
 
     public Map<UUID, ChangeRequestCount> countChangeRequests(
             Collection<UUID> projectIds

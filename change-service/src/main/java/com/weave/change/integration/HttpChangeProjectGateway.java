@@ -91,6 +91,12 @@ public class HttpChangeProjectGateway implements ChangeProjectGateway {
     }
 
     @Override
+    public String getBaselineContractReferences(UUID projectId, UUID baselineId) {
+        return client.get("/internal/v1/projects/{projectId}/baselines/{baselineId}/contract-references",
+                ContractReferences.class, projectId, baselineId).references();
+    }
+
+    @Override
     public Optional<Integer> findBaselineVersionNo(UUID projectId, UUID baselineId) {
         return client.getOptional("/internal/v1/projects/{projectId}/baselines/{baselineId}/version",
                 Integer.class, projectId, baselineId);
@@ -117,6 +123,9 @@ public class HttpChangeProjectGateway implements ChangeProjectGateway {
     }
 
     private record Current(UUID baselineId) {
+    }
+
+    private record ContractReferences(String references) {
     }
 
     private record RateVersionQuery(UUID projectId, Collection<UUID> roleRateIds) {}

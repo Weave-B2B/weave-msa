@@ -13,6 +13,8 @@ import org.springframework.http.HttpStatus;
 @RequiredArgsConstructor
 public enum AgreementErrorCode implements ErrorCode {
 
+    PROPOSAL_PDF_STALE(HttpStatus.CONFLICT, "AGREEMENT_PROPOSAL_PDF_STALE", "최신 산정을 견적서에 반영한 뒤 다시 확인해 주세요.", false),
+    PROPOSAL_PDF_INCOMPLETE(HttpStatus.BAD_REQUEST, "AGREEMENT_PROPOSAL_PDF_INCOMPLETE", "청구 과업, 수신자 또는 견적 유효기간을 확인해 주세요.", false),
     PROPOSAL_NOT_FOUND(HttpStatus.BAD_REQUEST, "AGREEMENT_PROPOSAL_NOT_FOUND", "협의안을 찾을 수 없습니다.", false),
     PROPOSAL_ALREADY_DELIVERED(HttpStatus.BAD_REQUEST, "AGREEMENT_PROPOSAL_ALREADY_DELIVERED", "전달된 협의안은 수정할 수 없습니다.", false),
     PROPOSAL_DRAFT_EXISTS(HttpStatus.BAD_REQUEST, "AGREEMENT_PROPOSAL_DRAFT_EXISTS", "수정 가능한 최신 초안이 이미 존재합니다.", false),

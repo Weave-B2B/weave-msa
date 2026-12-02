@@ -111,6 +111,13 @@ public class DocumentController {
         return processingService.getStatus(projectId, documentId, documentVersionId, member);
     }
 
+    /** 색인 중단 — 추출 대기 중일 때만. 다시 색인할 수 있는 실패(STOPPED)가 된다 */
+    @PostMapping("/{documentId}/versions/{documentVersionId}/processing/stop")
+    public ProcessingStatusResponse stopProcessing(@PathVariable UUID projectId, @PathVariable UUID documentId,
+                                                   @PathVariable UUID documentVersionId, CurrentMember member) {
+        return processingService.stop(projectId, documentId, documentVersionId, member);
+    }
+
     /** A-21 색인 재시도 */
     @PostMapping("/{documentId}/versions/{documentVersionId}/processing/retry")
     @ResponseStatus(HttpStatus.ACCEPTED)

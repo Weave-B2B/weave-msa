@@ -124,6 +124,14 @@ public class ProjectFacade {
                 p -> new ProjectLabel(p.getProjectId(), p.getProjectName(), p.getCustomerName())));
     }
 
+    public String getBaselineContractReferences(UUID projectId, UUID baselineId) {
+        return baselineService.getForInternal(projectId, baselineId).documents().stream()
+                .filter(doc -> doc.documentType() == com.weave.project.entity.enums.DocumentType.CONTRACT
+                        && doc.judgmentRole() == com.weave.project.entity.enums.JudgmentRole.BASELINE)
+                .map(doc -> doc.documentTitle() + " (" + doc.documentCode() + " v" + doc.documentVersionNo() + ")")
+                .collect(Collectors.joining("\n"));
+    }
+
     public void lockProjectForUpdate(UUID projectId) {
         projectRepository.findByProjectIdForUpdate(projectId).orElseThrow(() -> new BusinessException(ProjectErrorCode.NOT_FOUND));
     }

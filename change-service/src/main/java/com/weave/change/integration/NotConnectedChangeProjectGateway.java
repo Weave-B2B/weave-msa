@@ -23,6 +23,7 @@ public class NotConnectedChangeProjectGateway implements ChangeProjectGateway {
     public void validateAgreementReferences(UUID id, UUID baseline, UUID version) { throw unavailable(); }
     public BaselineCreationResult createBaselineFromAgreement(AgreementBaselineCommand command) { throw unavailable(); }
     public Map<UUID, ProjectLabel> getProjectLabels(Collection<UUID> ids) { throw unavailable(); }
+    public String getBaselineContractReferences(UUID projectId, UUID baselineId) { throw unavailable(); }
     public Optional<Integer> findBaselineVersionNo(UUID projectId, UUID baselineId) { throw unavailable(); }
     public java.util.List<AppliedRateVersion> findAppliedRateVersions(UUID projectId, Collection<UUID> ids) { throw unavailable(); }
     public BaselineSummary getBaselineSummary(UUID baselineId) { throw unavailable(); }
