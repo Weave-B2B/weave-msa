@@ -1,5 +1,7 @@
 package com.weave.common.ai.service;
 
+import com.weave.changerequest.dto.SourceAnalysisReference;
+
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -55,10 +57,23 @@ public class AiAnalysisService {
      */
     @Transactional
     public AiJobView request(UUID reviewVersionId, UUID requestedBy, String analysisType, JsonNode input, boolean dispatch) {
+        return request(reviewVersionId, requestedBy, analysisType, input, dispatch, null);
+    }
+
+    @Transactional
+    public AiJobView request(UUID reviewVersionId, UUID requestedBy, String analysisType, JsonNode input,
+            boolean dispatch, SourceAnalysisReference sourceRef) {
         if (reviewVersionId == null || requestedBy == null || analysisType == null || analysisType.isBlank() || input == null) {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "분석 요청 정보가 올바르지 않습니다.");
         }
-        String snapshot = write(input);
+        JsonNode snapshotInput = input;
+        if (sourceRef != null) {
+            if (!input.isObject()) throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
+            var captured = ((com.fasterxml.jackson.databind.node.ObjectNode) input).deepCopy();
+            captured.set("source_ref", objectMapper.valueToTree(sourceRef));
+            snapshotInput = captured;
+        }
+        String snapshot = write(snapshotInput);
         AiAnalysis saved = aiAnalysisRepository.save(AiAnalysis.queued(reviewVersionId, analysisType.trim().toUpperCase(), snapshot,
                 sha256(snapshot), requestedBy, OffsetDateTime.now(clock)));
         if (dispatch) {

@@ -66,9 +66,16 @@ class Agent1DecompositionServiceTest {
     @Test
     @DisplayName("비동기 요청은 AI 서버로 보내도록(dispatch) 분석을 저장하고 바로 돌려준다")
     void requestDecomposition_dispatchesWithoutCallingAgent() {
+        var ref = new com.weave.changerequest.dto.SourceAnalysisReference(UUID.randomUUID(), "a".repeat(64));
+        when(changeRequestFacade.pinAnalysisSource(eq(changeRequestId), any(), any())).thenReturn(ref);
         AiJobView job = service.requestDecomposition(projectId, changeRequestId, reviewVersionId, actorMemberId);
 
         assertThat(job.aiAnalysisId()).isEqualTo(aiJobId);
+        org.mockito.ArgumentCaptor<com.weave.common.ai.dto.DecompositionInput> captured =
+                org.mockito.ArgumentCaptor.forClass(com.weave.common.ai.dto.DecompositionInput.class);
+        verify(aiAnalysisFacade).requestDecomposition(eq(reviewVersionId), eq(actorMemberId), captured.capture(), eq(true));
+        assertThat(captured.getValue().sourceRef()).isEqualTo(ref);
+        assertThat(captured.getValue().payload().has("source_ref")).isFalse();
         verify(aiAnalysisFacade).requestDecomposition(eq(reviewVersionId), eq(actorMemberId), any(), eq(true));
         verify(agent1Client, never()).itemize(any());
     }

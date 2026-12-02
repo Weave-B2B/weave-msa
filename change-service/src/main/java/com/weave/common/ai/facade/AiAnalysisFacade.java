@@ -45,7 +45,8 @@ public class AiAnalysisFacade {
      * false면 호출한 쪽이 AI를 직접 부른다 (기존 동기 API).
      */
     public AiJobView requestDecomposition(UUID reviewVersionId, UUID requestedBy, DecompositionInput input, boolean dispatchToAi) {
-        return aiAnalysisService.request(reviewVersionId, requestedBy, DECOMPOSITION, input == null ? null : input.payload(), dispatchToAi);
+        return aiAnalysisService.request(reviewVersionId, requestedBy, DECOMPOSITION, input == null ? null : input.payload(), dispatchToAi,
+                input == null ? null : input.sourceRef());
     }
 
     public static final String DECOMPOSITION = "DECOMPOSITION";

@@ -229,6 +229,23 @@ public class RunCoordinationService {
                         }
                     }
 
+                    if (request.agentType() == AgentType.AGENT1
+                            && request.executionStatus() == ResultExecutionStatus.COMPLETED
+                            && !"ERROR".equals(request.resultPayload().path("status").asText())) {
+                        var node = request.resultPayload();
+                        for (String field : List.of("summary", "title")) {
+                            if (node.hasNonNull(field) && !node.path(field).isTextual()) {
+                                throw invalid("Agent 1 " + field + " must be text");
+                            }
+                        }
+                        String summary = node.path("summary").asText("");
+                        String title = node.path("title").asText("");
+                        if (!summary.isBlank() || !title.isBlank()) {
+                            var source = runStateService.sourceReference(actorMemberId, runId);
+                            changeRequestFacade.updateSourceAnalysis(run.getChangeRequestId(), source, summary, title);
+                        }
+                    }
+
                     leases.remove(request.agentType().wire());
                     coord.update(coord.getCoordinationState(), serialize(leases), null, now);
 
