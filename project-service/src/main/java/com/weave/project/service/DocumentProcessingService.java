@@ -79,6 +79,18 @@ public class DocumentProcessingService {
         return new ProcessingRetryResponse(version.getDocumentVersionId(), version.getExtractionStatus(), requestId);
     }
 
+    /** 색인 중단 (이 프로젝트의 PM) — 대기(PENDING)일 때만. 중단하면 다시 색인할 수 있는 실패(STOPPED)가 된다 */
+    @Transactional
+    public ProcessingStatusResponse stop(UUID projectId, UUID documentId, UUID documentVersionId, CurrentMember member) {
+        Project project = accessChecker.getProjectAsPm(projectId, member);
+        DocumentVersion version = documentService.getVersionInProject(project, documentId, documentVersionId);
+        if (!version.isProcessingPending()) {
+            throw new BusinessException(ProjectErrorCode.PROCESSING_NOT_STOPPABLE);
+        }
+        version.stopProcessing();
+        return ProcessingStatusResponse.from(version);
+    }
+
     /**
      * 색인 결과 반영 (A-MQ-02). READY에 manifest가 있으면 청크를 document_chunk에 저장한다. requestId가 최신 요청과 다르면 상태를 바꾸지 않고 현재 상태를 돌려준다.
      * requestId를 비우면 최신 요청으로 본다.
