@@ -64,3 +64,5 @@ change-service는 project 반영이 성공한 뒤에만 ai_analysis를 완료 �
 
 `/internal/v1/projects/{id}/rate-card`, `/internal/v1/projects/{id}/impact-workbook`, `/internal/v1/rate-cards/{id}`, `/internal/v1/baselines/**`, `/internal/v1/document-versions/**`는 기존 AI 전용 경로이며 이 계약과 겹치지 않는다. `/internal/v1/projects/{projectId}/company`는 `/membership`과 중복되어 삭제했다.
 단가표 내부 응답의 `roleRates` 항목에는 `grade`가 추가된다. 값은 `UNSPECIFIED`, `JUNIOR`, `MID`, `SENIOR` 중 하나다.
+
+`GET /internal/v1/projects/{projectId}/baselines/{baselineId}/contract-references`는 기준선의 계약·BASELINE 역할 문서를 `제목 (문서코드 v버전)` 형식으로 줄바꿈 연결한 JSON 레코드 `{"references":"..."}`로 반환한다. 프로젝트에 속하지 않는 기준선은 `PROJECT_BASELINE_NOT_FOUND`다. 사용자 권한은 확인하지 않는다. 부르는 서비스가 먼저 사용자의 프로젝트 접근을 확인해야 한다(change의 PDF 생성은 협의안 조회에서 identity 프로젝트 접근 확인을 거친 뒤 부른다).

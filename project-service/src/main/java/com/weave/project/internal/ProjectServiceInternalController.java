@@ -170,6 +170,12 @@ public class ProjectServiceInternalController {
         return project.getProjectLabels(body.ids());
     }
 
+    @GetMapping("/{projectId}/baselines/{baselineId}/contract-references")
+    public InternalProjectDtos.ContractReferences baselineContractReferences(@PathVariable UUID projectId,
+            @PathVariable UUID baselineId) {
+        return new InternalProjectDtos.ContractReferences(project.getBaselineContractReferences(projectId, baselineId));
+    }
+
     @PostMapping("/rate-versions/query")
     public List<ProjectFacade.AppliedRateVersion> appliedRateVersions(@RequestBody InternalProjectDtos.RateVersions body) {
         return project.findAppliedRateVersions(body.projectId(), body.roleRateIds());

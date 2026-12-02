@@ -16,6 +16,8 @@ dependencies {
     implementation 'com.google.apis:google-api-services-gmail:v1-rev20240520-2.0.0'
     implementation project(':shared-lib')
     implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'org.thymeleaf:thymeleaf'
+    implementation 'io.github.openhtmltopdf:openhtmltopdf-pdfbox:1.2.1'
     implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
     implementation 'org.springframework.boot:spring-boot-starter-validation'
     implementation 'org.springframework.boot:spring-boot-starter-actuator'

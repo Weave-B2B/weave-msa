@@ -51,6 +51,9 @@ class HttpChangeProjectGatewayTest {
     @Test @DisplayName("현재 기준선 ID를 변환한다")
     void getsCurrentBaselineId() throws Exception { UUID baseline = UUID.randomUUID(); start(200, "{\"baselineId\":\"" + baseline + "\"}"); assertEquals(baseline, gateway(mock()).getCurrentBaselineId(UUID.randomUUID())); }
 
+    @Test @DisplayName("기준선 계약 문서 참조 JSON을 문자열로 변환한다")
+    void getsBaselineContractReferences() throws Exception { UUID project = UUID.randomUUID(); UUID baseline = UUID.randomUUID(); start(200, "{\"references\":\"계약서 (CTR-001 v1)\\n추가 계약서 (CTR-002 v2)\"}"); assertEquals("계약서 (CTR-001 v1)\n추가 계약서 (CTR-002 v2)", gateway(mock()).getBaselineContractReferences(project, baseline)); assertTrue(path().contains("/internal/v1/projects/" + project + "/baselines/" + baseline + "/contract-references")); }
+
     @Test @DisplayName("합의 근거 파일 검증 요청을 보낸다")
     void validatesAgreementEvidenceFiles() throws Exception { assertNoContent("agreement-evidence/validate", () -> gateway(mock()).validateAgreementEvidenceFiles(UUID.randomUUID(), List.of(UUID.randomUUID()))); }
 

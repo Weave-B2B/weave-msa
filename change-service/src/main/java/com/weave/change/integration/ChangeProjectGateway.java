@@ -19,6 +19,7 @@ public interface ChangeProjectGateway {
     void validateAgreementReferences(UUID projectId, UUID baselineId, UUID documentVersionId);
     BaselineCreationResult createBaselineFromAgreement(AgreementBaselineCommand command);
     Map<UUID, ProjectLabel> getProjectLabels(Collection<UUID> projectIds);
+    String getBaselineContractReferences(UUID projectId, UUID baselineId);
     Optional<Integer> findBaselineVersionNo(UUID projectId, UUID baselineId);
     java.util.List<AppliedRateVersion> findAppliedRateVersions(UUID projectId, Collection<UUID> roleRateIds);
     BaselineSummary getBaselineSummary(UUID baselineId);

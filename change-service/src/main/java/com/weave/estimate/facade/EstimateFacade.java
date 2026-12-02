@@ -90,6 +90,10 @@ public class EstimateFacade {
         estimateService.invalidateProposalApproval(proposalId);
     }
 
+    public InternalApprovalResponse getInternalApproval(UUID proposalVersionId, UUID actorMemberId) {
+        return estimateService.getInternalApproval(proposalVersionId, actorMemberId);
+    }
+
     public InternalApprovalView requireApproved(UUID internalApprovalId, UUID proposalVersionId, String expectedContentHash) {
         var approval = internalApprovalRepository.findById(internalApprovalId)
                 .orElseThrow(() -> new BusinessException(EstimateErrorCode.INTERNAL_APPROVAL_NOT_FOUND));

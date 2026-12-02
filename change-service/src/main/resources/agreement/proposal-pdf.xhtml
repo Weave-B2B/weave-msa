@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:th="http://www.thymeleaf.org" lang="ko">
+<head>
+    <title th:text="${doc.title()}">변경 견적서</title>
+    <style>
+        @page { size: A4; margin: 20mm 17mm 18mm; border-bottom: 0.5pt solid #9aabbb;
+            @bottom-right { content: counter(page); font-size: 8pt; color: #506279; } }
+        body { color: #22364a; font: 10pt "Nanum Gothic", sans-serif; line-height: 1.6; }
+        h1, h2, h3 { line-height: 1.4; color: #18334c; }
+        h1 { font-size: 21pt; margin: 16mm 0 2mm; text-align: center; word-wrap: break-word; }
+        h2 { font-size: 15pt; border-bottom: 1pt solid #294863; padding-bottom: 3mm; margin-top: 10mm; }
+        h3 { font-size: 11pt; margin-top: 6mm; page-break-after: avoid; }
+        .kicker { border-bottom: 0.5pt solid #acb9c5; color: #4b6077; font-size: 8pt; padding-bottom: 2mm; }
+        .subtitle { text-align: center; font-size: 9pt; margin: 0 0 9mm; }
+        .notice { background: #edf2f5; padding: 3mm; margin: 5mm 0; border: 0.5pt solid #a9b8c6; }
+        table { border-collapse: collapse; table-layout: fixed; width: 100%; margin: 0 0 5mm; -fs-table-paginate: paginate; }
+        th, td { border: 0.5pt solid #8a9bab; padding: 2mm; vertical-align: top; word-wrap: break-word; }
+        th { background: #e8edf1; text-align: left; font-weight: bold; }
+        .metadata th { width: 17%; }
+        .metadata td { width: 33%; }
+        .money { text-align: right; }
+        .multiline { white-space: pre-wrap; }
+        .next-page { page-break-before: always; }
+        tr { page-break-inside: avoid; }
+    </style>
+</head>
+<body>
+    <div class="kicker" th:text="${doc.project()}">프로젝트</div>
+    <h1 th:text="${doc.title()}">문서 제목</h1>
+    <div class="subtitle" th:text="${doc.number()}">문서번호</div>
+    <table class="metadata">
+        <tbody>
+            <tr><th>프로젝트</th><td th:text="${doc.project()}"></td><th>문서 구분</th><td th:text="${doc.agreement() ? '변경협의서 초안' : '견적서'}"></td></tr>
+            <tr><th>변경 요청</th><td th:text="${doc.requestNumber()}"></td><th>작성일</th><td th:text="${doc.createdAt()}"></td></tr>
+            <tr><th>고객사</th><td th:text="${doc.customer()}"></td><th>수신</th><td th:text="${doc.recipient()}"></td></tr>
+            <tr><th>유효 기간</th><td th:text="${doc.validUntil()}"></td><th>내부 확인</th><td th:text="${doc.internallyApproved() ? '완료' : '검토 초안'}"></td></tr>
+        </tbody>
+    </table>
+    <p class="notice" th:if="${doc.agreement()}">고객 협의용 초안입니다. 협의 결과에 따라 범위, 금액과 일정이 변경될 수 있습니다.</p>
+    <p class="notice" th:if="${!doc.agreement() and !doc.internallyApproved()}">검토 초안 · 내부 확인 전</p>
+    <h2 th:text="${doc.agreement() ? '변경 배경과 적용 범위' : '검토안 요약'}">검토안 요약</h2>
+    <table>
+        <tbody>
+            <tr><th style="width: 23%">원계약 참조</th><td class="multiline" th:text="${doc.contract()}"></td></tr>
+            <tr><th>공수 환산</th><td th:text="|1 MD = ${doc.hoursPerMd()}|"></td></tr>
+            <tr><th>납기 영향</th><td class="multiline" th:text="${doc.deliveryImpact()}"></td></tr>
+        </tbody>
+    </table>
+    <h3 th:if="${doc.agreement()}">변경 대상 작업</h3>
+    <ul th:if="${doc.agreement()}"><li th:each="line : ${doc.lines()}" th:text="${line.task()}"></li></ul>
+
+    <section class="next-page">
+        <h2 th:text="${doc.agreement() ? '변경 공수 및 제안 금액' : '과업별 공수와 검토 견적'}">과업별 공수와 검토 견적</h2>
+        <table>
+            <colgroup><col style="width: 45%" /><col style="width: 9%" /><col style="width: 9%" /><col style="width: 18%" /><col style="width: 19%" /></colgroup>
+            <thead><tr><th>작업</th><th>직군</th><th>MD</th><th>단가 / MD</th><th>공급가액</th></tr></thead>
+            <tbody>
+                <tr th:each="line : ${doc.lines()}">
+                    <td th:text="${line.task()}"></td><td th:text="${line.role()}"></td>
+                    <td class="money" th:text="${line.md()}"></td><td class="money" th:text="${line.sellingRate()}"></td>
+                    <td class="money" th:text="${line.amount()}"></td>
+                </tr>
+                <tr><th colspan="2">청구 대상 공수 합계</th><td class="money" th:text="${doc.totalMd()}"></td><td colspan="2"></td></tr>
+            </tbody>
+        </table>
+        <h3>금액 집계</h3>
+        <table>
+            <tbody>
+                <tr th:if="${doc.discount() != null or doc.contingency() != null or doc.surcharge() != null}"><th>조정 전 소계</th><td class="money" th:text="${doc.subtotal()}"></td></tr>
+                <tr th:if="${doc.discount() != null}"><th>계약 할인</th><td class="money" th:text="${doc.discount()}"></td></tr>
+                <tr th:if="${doc.contingency() != null}"><th>예비비</th><td class="money" th:text="${doc.contingency()}"></td></tr>
+                <tr th:if="${doc.surcharge() != null}"><th>추가 조정</th><td class="money" th:text="${doc.surcharge()}"></td></tr>
+                <tr><th>공급가액</th><td class="money" th:text="${doc.supply()}"></td></tr>
+                <tr><th>부가가치세</th><td class="money" th:text="${doc.tax()}"></td></tr>
+                <tr><th>부가세 포함 총액</th><td class="money" th:text="${doc.total()}"></td></tr>
+            </tbody>
+        </table>
+    </section>
+
+    <section class="next-page">
+        <h2 th:text="${doc.agreement() ? '검수·청구 조건 및 효력' : '일정 가정과 검토 조건'}">일정 가정과 검토 조건</h2>
+        <table>
+            <tbody>
+                <tr><th style="width: 27%">납기 영향</th><td class="multiline" th:text="${doc.deliveryImpact()}"></td></tr>
+                <tr><th>예상 완료일</th><td th:text="${doc.estimatedCompletion()}"></td></tr>
+                <tr th:if="${doc.agreement()}"><th>검수 기준 및 청구 조건</th><td>협의 후 확정</td></tr>
+                <tr th:if="${doc.agreement()}"><th>효력일 및 서명</th><td>미확정</td></tr>
+            </tbody>
+        </table>
+    </section>
+</body>
+</html>
+
