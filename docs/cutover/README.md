@@ -7,7 +7,7 @@
 | 항목 | 값 |
 | --- | --- |
 | 스크립트가 맞춰진 모놀리스 DB 구조 | Flyway `V18`까지 (MSA project 마이그레이션 `V5`·`V6`, 서비스별 반영 기준은 `docs/monolith-sync.md`) |
-| 마지막으로 리허설한 모놀리스 | `dev`의 `a9d6efe` (2026-12-01) |
+| 마지막으로 리허설한 모놀리스 | `dev`의 `2a38e6c` (2026-12-02) |
 | 옮기는 테이블 | 63개 (identity 8, project 14, change 29, billing 12). 모놀리스 `public`의 테이블 전체에서 `flyway_schema_history`만 뺀 목록과 같다 |
 
 모놀리스에 새 Flyway 파일(`V17` 이후)이 생기거나 테이블·칸이 바뀌면, 해당 서비스의 마이그레이션과 `01-migrate.sql`·`02-verify.sql`·`run-all.sh` 테이블 목록을 맞춘 뒤 위 표를 갱신하고 리허설을 다시 돌린다. 반영하지 않고 실행하면 `run-all.sh` 시작 전 점검(테이블 목록)이나 대조(한쪽에만 있는 칸)에서 멈춘다.
