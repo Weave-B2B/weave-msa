@@ -492,6 +492,11 @@ public class RunStateService {
             return readReceipt(op.getReceipt()).asReplay();
         }
 
+        // 휴지통 요청의 실행은 다시 시작하거나 결과를 받지 않는다 (삭제 시 실행을 멈춤)
+        if (changeRequestFacade.isDeleted(run.getChangeRequestId())) {
+            throw new RunStateException(RunErrorCode.CHANGE_REQUEST_DELETED,
+                    "휴지통에 있는 변경 요청입니다: " + run.getChangeRequestId());
+        }
         run.requireRevision(expectedRevision);
         StateChangeReceipt receipt = apply.apply(run);
         operations.save(RunOperation.of(runId, operationId, type, digest, serialize(receipt), now()));

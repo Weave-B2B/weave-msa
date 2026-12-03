@@ -4,7 +4,12 @@ import com.weave.run.dto.orchestration.OrchestrationDtos.TriggerRequest;
 import com.weave.run.entity.AgentStatus;
 import com.weave.run.repository.AnalysisRunRepository;
 import com.weave.run.service.OrchestrationBridgeService;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.Collection;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -31,6 +36,25 @@ public class OrchestrationFacade {
                         || agent.getStatus() == AgentStatus.RUNNING
                         || (agent.getStatus() == AgentStatus.FAILED
                             && agent.getCurrentResultId() != null)))
+                .orElse(false);
+    }
+
+    /** 변경 요청별 실행 상태 이름 (QUEUED·RUNNING·WAITING_INPUT·WAITING_PM_REVIEW·COMPLETED·FAILED). 실행이 없으면 빠진다 */
+    @Transactional(readOnly = true)
+    public Map<UUID, String> runStatuses(Collection<UUID> changeRequestIds) {
+        if (changeRequestIds.isEmpty()) {
+            return Map.of();
+        }
+        return analysisRunRepository.findStatuses(changeRequestIds).stream()
+                .collect(Collectors.toMap(AnalysisRunRepository.RunStatusView::getChangeRequestId,
+                        view -> view.getStatus().name(), (first, ignored) -> first));
+    }
+
+    /** 변경 요청 삭제: 대기·진행 중인 실행을 멈춘다. 호출자 트랜잭션 안에서 실행한다 */
+    @Transactional
+    public boolean stopActiveRun(UUID changeRequestId) {
+        return analysisRunRepository.findForUpdateByChangeRequestId(changeRequestId)
+                .map(run -> run.cancelIfActive(OffsetDateTime.now(ZoneOffset.UTC)))
                 .orElse(false);
     }
 
