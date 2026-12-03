@@ -155,7 +155,7 @@ public class RequestNoteService {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
         }
 
-        return changeRequestRepository.findById(changeRequestId)
+        return changeRequestRepository.findActiveById(changeRequestId)
                 .filter(entity -> projectId.equals(entity.getProjectId()))
                 .orElseThrow(() ->
                         new BusinessException(GlobalErrorCode.NOT_FOUND));

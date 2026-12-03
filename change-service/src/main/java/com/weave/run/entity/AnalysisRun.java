@@ -276,6 +276,28 @@ public class AnalysisRun {
         }
     }
 
+    /** 대기·진행 중인 실행인지 (사람 입력을 기다리는 상태는 제외) */
+    public boolean isActive() {
+        return status == RunStatus.QUEUED || status == RunStatus.RUNNING;
+    }
+
+    /**
+     * 변경 요청을 휴지통으로 옮길 때 대기·진행 중인 실행을 멈춘다. 실행 중 Agent와 Run을 FAILED로 둔다.
+     * 늦게 도착한 결과는 Agent가 실행 중이 아니어서 커밋이 거절된다.
+     *
+     * @return 멈췄으면 true
+     */
+    public boolean cancelIfActive(OffsetDateTime now) {
+        if (!isActive()) {
+            return false;
+        }
+        agents.stream().filter(agent -> agent.getStatus() == AgentStatus.RUNNING).forEach(AnalysisRunAgent::cancel);
+        status = RunStatus.FAILED;
+        clearPending();
+        touch(now);
+        return true;
+    }
+
     private void touch(OffsetDateTime now) {
         stateRevision += 1;
         updatedAt = now;

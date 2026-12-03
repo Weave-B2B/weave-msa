@@ -89,6 +89,11 @@ public class AnalysisRunAgent {
     }
 
     /** 실패한 시도도 revision을 소비하지만 기존 성공 결과 포인터는 유지한다. */
+    /** 변경 요청 삭제로 실행을 멈춘다. 결과 revision은 늘리지 않는다 */
+    void cancel() {
+        this.status = AgentStatus.FAILED;
+    }
+
     int failWith() {
         this.resultCount += 1;
         this.status = AgentStatus.FAILED;

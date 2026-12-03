@@ -5,6 +5,7 @@ import com.weave.changerequest.dto.ChangeRequestListResponse;
 import com.weave.changerequest.dto.WorkspaceChangeRequestListQuery;
 import com.weave.changerequest.dto.WorkspaceChangeRequestListResponse;
 import com.weave.changerequest.entity.ChangeRequest;
+import com.weave.changerequest.repository.ChangeRequestFavoriteRepository;
 import com.weave.changerequest.repository.ChangeRequestRepository;
 import com.weave.changerequest.repository.ChangeRequestSpecifications;
 import com.weave.changerequest.repository.RequestItemRepository;
@@ -12,6 +13,7 @@ import com.weave.changerequest.repository.RequestSourceRepository;
 import com.weave.scope.dto.ScopeSummary;
 import com.weave.scope.dto.ScopeSummaryQuery;
 import com.weave.scope.facade.ScopeFacade;
+import com.weave.run.facade.OrchestrationFacade;
 import com.weave.change.integration.ChangeIdentityGateway;
 import com.weave.change.integration.ChangeIdentityGateway.ChangeRequestAction;
 import com.weave.global.exception.BusinessException;
@@ -50,6 +52,8 @@ public class ChangeRequestListService {
     private final RequestItemRepository requestItemRepository;
     private final RequestSourceRepository requestSourceRepository;
     private final ScopeFacade scopeFacade;
+    private final OrchestrationFacade orchestrationFacade;
+    private final ChangeRequestFavoriteRepository favoriteRepository;
 
     /** 목록 항목에 싣는 원문 출처 최대 개수 (수신함 카드 하단 행) */
     private static final int MAX_LIST_SOURCES = 3;
@@ -112,7 +116,7 @@ public class ChangeRequestListService {
                 pageable
         );
 
-        var items = toItems(result.getContent());
+        var items = toItems(result.getContent(), actorMemberId);
 
         return new ChangeRequestListResponse(
                 items,
@@ -160,7 +164,7 @@ public class ChangeRequestListService {
                         Sort.by(new Sort.Order(direction, "createdAt"), new Sort.Order(direction, "changeRequestId"))));
 
         var labels = projectFacade.getProjectLabels(result.getContent().stream().map(ChangeRequest::getProjectId).distinct().toList());
-        var items = toItems(result.getContent()).stream().map(item -> {
+        var items = toItems(result.getContent(), actorMemberId).stream().map(item -> {
             var label = labels.get(item.projectId());
             return new WorkspaceChangeRequestListResponse.ItemResponse(item,
                     label == null ? null : label.projectName(), label == null ? null : label.customerName());
@@ -171,7 +175,7 @@ public class ChangeRequestListService {
     }
 
     /** 변경 요청 → 목록 항목 (범위 요약·첫 원문 출처를 일괄 조회해 붙인다) */
-    private List<ChangeRequestListResponse.ItemResponse> toItems(List<ChangeRequest> content) {
+    private List<ChangeRequestListResponse.ItemResponse> toItems(List<ChangeRequest> content, UUID actorMemberId) {
         if (content.isEmpty()) {
             return List.of();
         }
@@ -214,6 +218,10 @@ public class ChangeRequestListService {
 
         Map<UUID, List<RequestSourceRepository.ListSource>> sources = sourcesByRequest(content.stream()
                 .map(cr -> cr.getChangeRequestId()).toList());
+        Map<UUID, String> runStatuses = orchestrationFacade.runStatuses(content.stream()
+                .map(ChangeRequest::getChangeRequestId).toList());
+        Set<UUID> favorites = new java.util.HashSet<>(favoriteRepository.findFavoriteIds(actorMemberId,
+                content.stream().map(ChangeRequest::getChangeRequestId).toList()));
 
         return content.stream()
                 .map(changeRequest -> {
@@ -240,7 +248,9 @@ public class ChangeRequestListService {
                                 rows.stream().limit(MAX_LIST_SOURCES)
                                         .map(row -> new ChangeRequestListResponse.SourceResponse(row.getChannel(), row.getReceivedAt()))
                                         .toList(),
-                                toRequestItems(changeRequest, itemsByReview, summaries.get(changeRequest.getChangeRequestId()))
+                                toRequestItems(changeRequest, itemsByReview, summaries.get(changeRequest.getChangeRequestId())),
+                                runStatuses.get(changeRequest.getChangeRequestId()),
+                                favorites.contains(changeRequest.getChangeRequestId())
                         );
                 })
                 .toList();

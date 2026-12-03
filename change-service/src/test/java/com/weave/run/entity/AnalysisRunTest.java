@@ -268,4 +268,31 @@ class AnalysisRunTest {
         assertThat(run.getStatus()).isEqualTo(RunStatus.COMPLETED);
         assertThat(run.hasPendingReview()).isFalse();
     }
+
+    @Test
+    @DisplayName("변경 요청 삭제: 진행 중 Run을 멈추면 실행 중 Agent·Run이 FAILED가 되고 늦은 결과 커밋은 거절된다")
+    void cancelIfActive_stopsRunningAgentAndRejectsLateResult() {
+        AnalysisRun run = newRun();
+        run.startAgent(AgentType.AGENT1, now);
+        long revision = run.getStateRevision();
+
+        assertThat(run.cancelIfActive(now)).isTrue();
+
+        assertThat(run.getStatus()).isEqualTo(RunStatus.FAILED);
+        assertThat(run.agent(AgentType.AGENT1).getStatus()).isEqualTo(AgentStatus.FAILED);
+        assertThat(run.getStateRevision()).isEqualTo(revision + 1);
+        assertThat(codeOf(() -> run.applyCommit(AgentType.AGENT1, "late", ResultExecutionStatus.COMPLETED,
+                List.of(), RunStatus.RUNNING, now))).isEqualTo(RunErrorCode.INVALID_STATE_TRANSITION);
+    }
+
+    @Test
+    @DisplayName("변경 요청 삭제: 사람 입력을 기다리는 Run은 멈추지 않는다")
+    void cancelIfActive_keepsWaitingRun() {
+        AnalysisRun run = newRun();
+        run.startAgent(AgentType.AGENT1, now);
+        run.applyCommit(AgentType.AGENT1, "r1", ResultExecutionStatus.COMPLETED, List.of(), RunStatus.WAITING_INPUT, now);
+
+        assertThat(run.cancelIfActive(now)).isFalse();
+        assertThat(run.getStatus()).isEqualTo(RunStatus.WAITING_INPUT);
+    }
 }

@@ -68,6 +68,13 @@ public class ChangeRequest {
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
 
+    // 휴지통으로 옮긴 시각·회사 구성원. 둘 다 null이면 휴지통에 없다
+    @Column(name = "deleted_at")
+    private OffsetDateTime deletedAt;
+
+    @Column(name = "deleted_by")
+    private UUID deletedBy;
+
     /**
      * 신규 변경 요청을 생성한다.
      *
@@ -132,6 +139,22 @@ public class ChangeRequest {
             throw new IllegalArgumentException("검토 버전의 소속이 올바르지 않습니다.");
         }
         this.reviewVersion = reviewVersion;
+    }
+
+    public boolean isDeleted() {
+        return deletedAt != null;
+    }
+
+    /** 휴지통으로 옮긴다 */
+    public void delete(UUID memberId, OffsetDateTime at) {
+        this.deletedAt = at;
+        this.deletedBy = memberId;
+    }
+
+    /** 휴지통에서 복원한다 */
+    public void restore() {
+        this.deletedAt = null;
+        this.deletedBy = null;
     }
 
     public void markNeedsReanalysis() {

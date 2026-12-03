@@ -57,7 +57,7 @@ public class ChangeRequestQueryService {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
         }
 
-        var changeRequest = changeRequestRepository.findById(changeRequestId)
+        var changeRequest = changeRequestRepository.findActiveById(changeRequestId)
                 .filter(entity -> projectId.equals(entity.getProjectId()))
                 .orElseThrow(() ->
                         new BusinessException(GlobalErrorCode.NOT_FOUND));

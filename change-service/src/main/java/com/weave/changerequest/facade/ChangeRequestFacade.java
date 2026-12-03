@@ -195,7 +195,7 @@ public class ChangeRequestFacade {
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     public void ensureCurrentReviewVersion(UUID projectId, UUID changeRequestId, UUID actorMemberId) {
         requireId(changeRequestId);
-        var changeRequest = changeRequestRepository.findById(changeRequestId)
+        var changeRequest = changeRequestRepository.findActiveById(changeRequestId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "변경 요청을 찾을 수 없습니다."));
         if (changeRequest.getReviewVersion() != null) {
             return;
@@ -211,10 +211,14 @@ public class ChangeRequestFacade {
         }
     }
 
+    public boolean isDeleted(UUID changeRequestId) {
+        return changeRequestRepository.findById(changeRequestId).map(com.weave.changerequest.entity.ChangeRequest::isDeleted).orElse(false);
+    }
+
     public CurrentReviewItems getCurrentReviewItems(UUID changeRequestId) {
         requireId(changeRequestId);
 
-        var changeRequest = changeRequestRepository.findById(changeRequestId)
+        var changeRequest = changeRequestRepository.findActiveById(changeRequestId)
                 .orElseThrow(() -> new BusinessException(
                         GlobalErrorCode.NOT_FOUND,
                         "변경 요청을 찾을 수 없습니다."
@@ -256,7 +260,7 @@ public class ChangeRequestFacade {
     public boolean isCurrentEstimateReview(UUID changeRequestId, UUID reviewVersionId) {
         requireId(changeRequestId);
         requireId(reviewVersionId);
-        var request = changeRequestRepository.findById(changeRequestId)
+        var request = changeRequestRepository.findActiveById(changeRequestId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "변경 요청을 찾을 수 없습니다."));
         return !Boolean.TRUE.equals(request.getNeedsReanalysis())
                 && !"NEEDS_REANALYSIS".equals(request.getProgressStatus())
@@ -284,7 +288,7 @@ public class ChangeRequestFacade {
         var locked = lockCurrentReviewForAnalysis(reviewVersionId);
         if (locked == null || locked.itemRevision() != itemRevision || locked.questionRevision() != questionRevision
                 || !Objects.equals(latestSourceId, getLatestSourceContext(locked.changeRequestId()).requestSourceId())) return false;
-        var request = changeRequestRepository.findById(locked.changeRequestId()).orElseThrow();
+        var request = changeRequestRepository.findActiveById(locked.changeRequestId()).orElseThrow();
         request.clearNeedsReanalysis();
         return true;
     }
@@ -401,7 +405,7 @@ public class ChangeRequestFacade {
     public ChangeRequestSourceContext getLatestSourceContext(UUID changeRequestId) {
         requireId(changeRequestId);
 
-        var changeRequest = changeRequestRepository.findById(changeRequestId)
+        var changeRequest = changeRequestRepository.findActiveById(changeRequestId)
                 .orElseThrow(() -> new BusinessException(
                         GlobalErrorCode.NOT_FOUND,
                         "변경 요청을 찾을 수 없습니다."
@@ -517,7 +521,7 @@ public class ChangeRequestFacade {
     public List<ReviewVersionView> getReviewVersions(UUID changeRequestId) {
         requireId(changeRequestId);
 
-        changeRequestRepository.findById(changeRequestId)
+        changeRequestRepository.findActiveById(changeRequestId)
                 .orElseThrow(() -> new BusinessException(
                         GlobalErrorCode.NOT_FOUND,
                         "변경 요청을 찾을 수 없습니다."

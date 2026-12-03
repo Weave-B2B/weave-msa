@@ -40,6 +40,7 @@ public interface ItemEvidenceRepository extends JpaRepository<ItemEvidence, UUID
               LEFT JOIN ai_analysis aa ON aa.ai_analysis_id = ie.ai_analysis_id
              WHERE ie.document_chunk_id IN (:chunkIds)
                AND cr.project_id = :projectId
+               AND cr.deleted_at IS NULL
                AND ie.evidence_origin = 'AI' AND ie.excluded_at IS NULL AND ri.retired_at IS NULL
              ORDER BY cr.cr_number, ri.request_item_id, ie.document_chunk_id
             """, nativeQuery = true)

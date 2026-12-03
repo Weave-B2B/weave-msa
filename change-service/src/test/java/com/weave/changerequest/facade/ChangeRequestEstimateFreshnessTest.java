@@ -25,7 +25,7 @@ class ChangeRequestEstimateFreshnessTest {
         var reviewId = UUID.randomUUID();
         var request = mock(ChangeRequest.class);
         var review = mock(ReviewVersion.class);
-        when(repository.findById(requestId)).thenReturn(Optional.of(request));
+        when(repository.findActiveById(requestId)).thenReturn(Optional.of(request));
         when(request.getReviewVersion()).thenReturn(review);
         when(review.getReviewVersionId()).thenReturn(reviewId);
         assertThat(facade.isCurrentEstimateReview(requestId, reviewId)).isTrue();

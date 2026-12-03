@@ -100,7 +100,7 @@ public class ExternalMailIntakeFacade {
     @Transactional
     public ExternalMailIntakeResult register(UUID projectId, UUID actorMemberId, ExternalMailSource mail) {
         Optional<ChangeRequest> threadCr = Optional.ofNullable(mail.threadId())
-                .flatMap(requestSourceRepository::findFirstByExternalThreadIdOrderByCreatedAtAsc)
+                .flatMap(requestSourceRepository::findFirstByExternalThreadIdAndChangeRequestDeletedAtIsNullOrderByCreatedAtAsc)
                 .map(RequestSource::getChangeRequest)
                 .filter(cr -> projectId.equals(cr.getProjectId()));
         return threadCr.isPresent()
@@ -306,7 +306,7 @@ public class ExternalMailIntakeFacade {
     }
 
     private ChangeRequest require(UUID changeRequestId) {
-        return changeRequestRepository.findById(changeRequestId)
+        return changeRequestRepository.findActiveById(changeRequestId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "변경 요청을 찾을 수 없습니다."));
     }
 

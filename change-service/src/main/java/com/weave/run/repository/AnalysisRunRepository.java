@@ -2,6 +2,8 @@ package com.weave.run.repository;
 
 import com.weave.run.entity.AnalysisRun;
 import jakarta.persistence.LockModeType;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -23,4 +25,19 @@ public interface AnalysisRunRepository extends JpaRepository<AnalysisRun, UUID> 
     Optional<AnalysisRun> findForUpdate(@Param("runId") UUID runId);
 
     Optional<AnalysisRun> findByChangeRequestId(UUID changeRequestId);
+
+    /** 변경 요청 삭제 시 실행을 멈추기 위해 잠근다 */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @EntityGraph(attributePaths = "agents")
+    @Query("select r from AnalysisRun r where r.changeRequestId = :changeRequestId")
+    Optional<AnalysisRun> findForUpdateByChangeRequestId(@Param("changeRequestId") UUID changeRequestId);
+
+    /** 변경 요청별 실행 상태 (목록 표시용) */
+    @Query("select r.changeRequestId as changeRequestId, r.status as status from AnalysisRun r where r.changeRequestId in :changeRequestIds")
+    List<RunStatusView> findStatuses(@Param("changeRequestIds") Collection<UUID> changeRequestIds);
+
+    interface RunStatusView {
+        UUID getChangeRequestId();
+        com.weave.run.entity.RunStatus getStatus();
+    }
 }
