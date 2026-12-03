@@ -27,6 +27,8 @@ app:
   security.jwt:
     secret-base64: ${APP_JWT_SECRET_BASE64:}
     jwk-set-uri: ${APP_JWT_JWK_SET_URI:}
+  # 다른 서비스와 같은 키. 없으면 기본값(localhost)만 허용돼 배포 화면의 쓰기 요청(Origin 포함)이 403이 된다
+  cors.allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000}
   internal:
     service-token: ${INTERNAL_SERVICE_TOKEN:}
     max-payload-bytes: 1048576
