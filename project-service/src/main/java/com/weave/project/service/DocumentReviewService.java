@@ -282,11 +282,18 @@ public class DocumentReviewService {
     }
 
     private List<Target> targets(DocumentReview r) {
+        List<Target> stored;
         try {
-            return objectMapper.readValue(r.getTargets(), new TypeReference<>() { });
+            stored = objectMapper.readValue(r.getTargets(), new TypeReference<>() { });
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("저장된 검토 대상이 올바르지 않습니다.", e);
         }
+        // 문서 이름은 검토 뒤에 바뀔 수 있어(새 버전 파일 이름 따라가기) 지금 이름으로 보여 준다. 버전·쪽수는 검토 당시 값 그대로
+        Map<UUID, String> titles = documentVersionRepository.findAllById(stored.stream().map(Target::documentVersionId).toList()).stream()
+                .collect(Collectors.toMap(DocumentVersion::getDocumentVersionId, v -> v.getDocument().getDocumentTitle(), (x, y) -> x));
+        return stored.stream().map(t -> !titles.containsKey(t.documentVersionId()) ? t
+                : new Target(t.documentVersionId(), t.documentId(), titles.get(t.documentVersionId()), t.documentType(), t.documentSubtype(),
+                        t.documentVersionNo(), t.extractionStatus(), t.pageCount())).toList();
     }
 
     private String write(JsonNode value) {
