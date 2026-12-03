@@ -422,6 +422,18 @@ class BaselineServiceTest {
 
         org.mockito.Mockito.verify(baselineRepository).delete(old);
     }
+
+    @Test
+    void 화면이_본_현재_기준선이_그_사이_바뀌었으면_새_기준선을_거절한다() {
+        Baseline current = baseline(5);
+        when(baselineRepository.findFirstByProjectAndBaselineStatus(project, com.weave.project.entity.enums.BaselineStatus.ACTIVE))
+                .thenReturn(Optional.of(current));
+        var req = new BaselineCreateRequest(List.of(), List.of(UUID.randomUUID()), null, null, null, null, UUID.randomUUID());
+
+        com.weave.global.exception.BusinessException e = org.junit.jupiter.api.Assertions.assertThrows(
+                com.weave.global.exception.BusinessException.class, () -> service.create(project.getProjectId(), pm, req));
+        assertEquals(com.weave.project.exception.ProjectErrorCode.BASELINE_OUTDATED, e.getErrorCode());
+    }
     @Test
     void internalBaselineLookupPreservesDocumentOrderAndRejectsOtherProject() {
         Baseline baseline = baseline(1);

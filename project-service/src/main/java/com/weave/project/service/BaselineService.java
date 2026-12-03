@@ -92,6 +92,13 @@ public class BaselineService {
         Project project = request.confirms()
                 ? accessChecker.getProjectForBaselineChange(projectId, member, true)
                 : accessChecker.getProjectAsPmForUpdate(projectId, member);
+        // 두 탭·두 사람이 동시에 바꿀 때 앞선 변경을 덮지 않게: 화면이 본 현재 기준선과 지금 현재 기준선이 다르면 거절 (프로젝트 잠금 안에서 확인)
+        if (request.expectedCurrentBaselineId() != null) {
+            UUID now = findActive(project).map(Baseline::getBaselineId).orElse(null);
+            if (!request.expectedCurrentBaselineId().equals(now)) {
+                throw new BusinessException(ProjectErrorCode.BASELINE_OUTDATED);
+            }
+        }
         Set<UUID> carried = findActive(project).map(current -> baselineDocumentRepository.findWithVersionByBaseline(current).stream()
                 .map(bd -> bd.getDocumentVersion().getDocumentVersionId()).collect(Collectors.toSet())).orElse(Set.of());
         rejectFailedExtraction(project, request.resolvedDocuments(), carried);
