@@ -220,4 +220,15 @@ class DocumentReviewServiceTest {
         assertThatThrownBy(call).isInstanceOf(BusinessException.class)
                 .satisfies(e -> assertThat(((BusinessException) e).getErrorCode()).isEqualTo(code));
     }
+
+    @Test
+    void 휴지통으로_옮긴_문서는_검토할_수_없다() {
+        Document d = document("옛 SOW", DocumentType.SOW);
+        DocumentVersion v = version(d, 1, true);
+        d.delete(pm.companyMemberId());
+        inProject(v);
+
+        assertCode(() -> service.request(project.getProjectId(), pm, new CreateRequest(List.of(v.getDocumentVersionId()), null, false)),
+                ProjectErrorCode.DOCUMENT_REVIEW_TARGET_INVALID);
+    }
 }

@@ -87,7 +87,8 @@ public class DocumentReviewService {
         }
         Map<UUID, DocumentVersion> found = documentVersionRepository.findAllInProject(ids, project).stream()
                 .collect(Collectors.toMap(DocumentVersion::getDocumentVersionId, Function.identity()));
-        if (found.size() != ids.size()) {
+        if (found.size() != ids.size() || found.values().stream().anyMatch(v -> v.getDocument().isDeleted())) {
+            // 삭제(휴지통)한 문서는 검토할 수 없다
             throw new BusinessException(ProjectErrorCode.DOCUMENT_REVIEW_TARGET_INVALID);
         }
         List<DocumentVersion> versions = ids.stream().map(found::get).toList();
