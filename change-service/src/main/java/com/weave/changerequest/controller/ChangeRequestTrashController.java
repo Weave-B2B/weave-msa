@@ -34,7 +34,7 @@ public class ChangeRequestTrashController {
         trashService.restore(projectId, changeRequestId, requireActor(actor));
     }
 
-    /** 완전 삭제 — 휴지통에 있는 요청만. 제안·합의에 쓰인 요청은 거절 */
+    /** 완전 삭제 (PM·회사 관리자) — 휴지통에 있는 요청만. 제안·합의에 쓰인 요청은 거절 */
     @DeleteMapping("/{changeRequestId}/permanent")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void purge(@PathVariable UUID projectId, @PathVariable UUID changeRequestId,

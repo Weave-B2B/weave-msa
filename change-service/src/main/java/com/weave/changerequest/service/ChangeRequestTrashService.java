@@ -28,7 +28,8 @@ import java.util.stream.Collectors;
 
 /**
  * 변경 요청 휴지통 — 문서함 휴지통과 같은 동작.
- * 삭제(휴지통으로 이동)·복원·완전 삭제는 프로젝트 PM(UPDATE 권한), 목록은 프로젝트 멤버(READ).
+ * 삭제(휴지통으로 이동)·복원은 요청을 등록할 수 있는 프로젝트 멤버(CREATE), 완전 삭제는 프로젝트 PM·회사 관리자(UPDATE),
+ * 목록은 프로젝트 멤버(READ).
  * 휴지통 요청은 목록·상세·집계·분석에서 빠진다. 요청 번호는 다시 쓰지 않는다.
  */
 @Service
@@ -47,7 +48,7 @@ public class ChangeRequestTrashService {
     @Transactional
     public void delete(UUID projectId, UUID changeRequestId, UUID actorMemberId) {
         requireIds(projectId, changeRequestId, actorMemberId);
-        commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.UPDATE);
+        commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.CREATE);
         var changeRequest = changeRequestRepository.findForReviewCreation(projectId, changeRequestId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
         var now = now();
@@ -84,11 +85,11 @@ public class ChangeRequestTrashService {
         }).toList();
     }
 
-    /** 휴지통에서 복원 */
+    /** 휴지통에서 복원 (프로젝트 멤버) */
     @Transactional
     public void restore(UUID projectId, UUID changeRequestId, UUID actorMemberId) {
         requireIds(projectId, changeRequestId, actorMemberId);
-        commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.UPDATE);
+        commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.CREATE);
         var changeRequest = changeRequestRepository.findTrashedForUpdate(projectId, changeRequestId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
         changeRequest.restore();
@@ -97,7 +98,7 @@ public class ChangeRequestTrashService {
     }
 
     /**
-     * 완전 삭제 — 휴지통에 있는 요청만. 원문·항목·질문·메모·검토 버전·AI 분석·판단·견적 작업 기록을 지운다.
+     * 완전 삭제 (프로젝트 PM·회사 관리자) — 휴지통에 있는 요청만. 원문·항목·질문·메모·검토 버전·AI 분석·판단·견적 작업 기록을 지운다.
      * 제안·합의에 쓰인 요청은 그 기록의 근거라 지우지 않는다.
      * 첨부 파일(project 소유 파일 기록)과 AI 벡터 DB는 다른 서비스 소유라 남는다.
      */
