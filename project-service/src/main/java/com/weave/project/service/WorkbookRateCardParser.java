@@ -111,6 +111,15 @@ public final class WorkbookRateCardParser {
     }
 
     public static ParseResult parse(byte[] xlsxBytes) {
+        return parse(xlsxBytes, false);
+    }
+
+    /** Project special terms can contain only the role/grade rows being overridden. */
+    public static ParseResult parseProjectOverride(byte[] xlsxBytes) {
+        return parse(xlsxBytes, true);
+    }
+
+    private static ParseResult parse(byte[] xlsxBytes, boolean partial) {
         if (xlsxBytes == null || xlsxBytes.length == 0) {
             return errorResult("FILE", "EMPTY_FILE", "엑셀 파일 내용이 비어 있습니다.");
         }
@@ -191,7 +200,7 @@ public final class WorkbookRateCardParser {
                     ? readSheetCells(entries.get(sheetPaths.get(SHEET_STAFFING)), sharedStrings)
                     : Map.of();
 
-            return extractRateCard(rateCells, staffingCells);
+            return extractRateCard(rateCells, staffingCells, partial);
         } catch (ParseSecurityException e) {
             return errorResult("FILE", e.code, e.getMessage());
         } catch (Exception e) {
@@ -199,7 +208,7 @@ public final class WorkbookRateCardParser {
         }
     }
 
-    private static ParseResult extractRateCard(Map<String, CellValue> rateCells, Map<String, CellValue> staffingCells) {
+    private static ParseResult extractRateCard(Map<String, CellValue> rateCells, Map<String, CellValue> staffingCells, boolean partial) {
         if (isBlankRateSheet(rateCells)) {
             return new ParseResult(SheetStatus.BLANK, null, null, null, null,
                     List.of(), List.of(), List.of(), null);
@@ -253,6 +262,10 @@ public final class WorkbookRateCardParser {
             // 공식 단가 행은 연속된다. 빈 구분 행 또는 하단 설명부터는 참고 정보다.
             if (row > 13 && blank(costCell) && blank(priceCell)
                     && !codeStr.matches("[A-Z]{2}") && (codeCell == null || !codeCell.hasFormula())) break;
+            if (partial && blank(codeCell) && blank(nameCell) && blank(costCell) && blank(priceCell)
+                    && blank(noteCell) && (gradeColumn == null || blank(rateCells.get(gradeColumn + row)))) {
+                continue;
+            }
             if (codeCell != null && codeCell.hasFormula()) {
                 errors.add(new CellIssue(codeCellRef, "FORMULA_NOT_ALLOWED", "직군 코드에는 수식을 사용할 수 없습니다."));
                 continue;
@@ -308,10 +321,14 @@ public final class WorkbookRateCardParser {
 
         Set<JobRoleCode> missing = EnumSet.allOf(JobRoleCode.class);
         missing.removeAll(foundRoles);
-        if (!missing.isEmpty()) {
+        if (!partial && !missing.isEmpty()) {
             String joined = String.join(", ", missing.stream().map(Enum::name).toList());
             errors.add(new CellIssue(SHEET_RATE_CARD + "!A9", "ROLE_CODE_MISSING",
                     "필수 직군 단가가 누락되었습니다: " + joined));
+        }
+
+        if (partial && byRoleGrade.isEmpty()) {
+            errors.add(new CellIssue(SHEET_RATE_CARD + "!A9", "ROLE_CODE_MISSING", "특약 단가를 한 행 이상 입력해 주세요."));
         }
 
         List<ParsedRoleRate> ordered = byRoleGrade.values().stream()
@@ -465,6 +482,10 @@ public final class WorkbookRateCardParser {
         if (!CURRENCY_PATTERN.matcher(raw).matches()) {
             errors.add(new CellIssue(cellRef, "INVALID_CURRENCY",
                     "통화는 대문자 3자리 코드여야 합니다(예: KRW): " + raw));
+            return null;
+        }
+        if (!"KRW".equals(raw)) {
+            errors.add(new CellIssue(cellRef, "UNSUPPORTED_CURRENCY", "현재 산정은 KRW 통화만 지원합니다."));
             return null;
         }
         return raw;

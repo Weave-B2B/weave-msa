@@ -54,7 +54,7 @@ class EstimateCalculationServiceTest {
     }
 
     @Test
-    void approvalRejectsPricingFromAnOldRateCard() {
+    void oldCalculationRemainsRestorableAfterRateCardChanges() {
         when(projectFacade.findRateCardById(projectId, rateCardId)).thenReturn(Optional.of(card()));
         var service = service("CONFIRMED", false);
         var calculation = service.calculate(new CalculationRequest(rateCardId.toString(), projectId.toString(),
@@ -69,8 +69,23 @@ class EstimateCalculationServiceTest {
         when(projectFacade.findCurrentRateCard(projectId)).thenReturn(Optional.of(new RateCardSnapshot(
                 UUID.randomUUID(), current.hoursPerMd(), current.roleRates())));
 
-        assertThatThrownBy(() -> service.assertCurrent(pricing))
-                .isInstanceOf(BusinessException.class).hasMessageContaining("유효 단가표가 변경");
+        service.assertCurrent(pricing);
+        assertThat(service.restore(pricing, projectId).pricing().rateCardId()).isEqualTo(rateCardId.toString());
+    }
+
+    @Test
+    void rejectsForeignOrMissingCurrencyBeforeNewCalculation() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var missing = mapper.readValue("{\"rateCardVersionId\":\"" + rateCardId + "\",\"hoursPerMd\":8,\"roleRates\":[]}", RateCardSnapshot.class);
+        assertThat(missing.rateCurrency()).isNull();
+        var krw = mapper.readValue("{\"rateCardVersionId\":\"" + rateCardId + "\",\"hoursPerMd\":8,\"roleRates\":[],\"rateCurrency\":\"KRW\"}", RateCardSnapshot.class);
+        assertThat(krw.rateCurrency()).isEqualTo("KRW");
+        var request = new CalculationRequest(rateCardId.toString(), projectId.toString(),
+                List.of(new LineInput("L1", "BE", BigDecimal.ONE, null, null)), null, null);
+        when(projectFacade.findRateCardById(projectId, rateCardId)).thenReturn(Optional.of(missing));
+        assertThatThrownBy(() -> service("CONFIRMED", false).calculate(request)).isInstanceOf(BusinessException.class).hasMessageContaining("KRW");
+        when(projectFacade.findRateCardById(projectId, rateCardId)).thenReturn(Optional.of(new RateCardSnapshot(rateCardId, BigDecimal.valueOf(8), List.of(), "USD")));
+        assertThatThrownBy(() -> service("CONFIRMED", false).calculate(request)).isInstanceOf(BusinessException.class).hasMessageContaining("KRW");
     }
 
     @Test

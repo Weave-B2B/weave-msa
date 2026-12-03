@@ -14,13 +14,15 @@ public record MailConnectionView(
         OffsetDateTime lastSyncedAt,
         OffsetDateTime createdAt,
         // refresh token 만료 예정 시각. 유효 일수 설정이 없으면(정식 게시 앱) null
-        OffsetDateTime tokenExpiresAt
+        OffsetDateTime tokenExpiresAt,
+        boolean canCompose
 ) {
     public static MailConnectionView from(MailConnection c, OffsetDateTime now, Integer tokenTtlDays) {
         boolean watching = c.isActive() && c.getWatchExpiresAt() != null && c.getWatchExpiresAt().isAfter(now);
         OffsetDateTime tokenExpiresAt = tokenTtlDays == null || c.getTokenIssuedAt() == null
                 ? null : c.getTokenIssuedAt().plusDays(tokenTtlDays);
         return new MailConnectionView(c.getMailConnectionId(), c.getEmailAddress(), c.getConnectionStatus().name(),
-                watching, c.getWatchExpiresAt(), c.getLastSyncedAt(), c.getCreatedAt(), tokenExpiresAt);
+                watching, c.getWatchExpiresAt(), c.getLastSyncedAt(), c.getCreatedAt(), tokenExpiresAt,
+                c.canCompose() && (tokenExpiresAt == null || tokenExpiresAt.isAfter(now)));
     }
 }

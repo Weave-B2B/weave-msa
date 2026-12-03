@@ -29,6 +29,21 @@ class OAuthStateCodecTest {
     }
 
     @Test
+    void 추가_동의_state는_연결_ID까지_서명한다() {
+        UUID member = UUID.randomUUID();
+        UUID connection = UUID.randomUUID();
+        String state = codecAt(T0).issueCompose(member, connection);
+        var verified = codecAt(T0.plusSeconds(60)).verifyRequest(state);
+
+        assertThat(verified.memberId()).isEqualTo(member);
+        assertThat(verified.composeConnectionId()).isEqualTo(connection);
+        assertThat(verified.composeUpgrade()).isTrue();
+        assertThat(codecAt(T0).verifyRequest(codecAt(T0).issue(member)).composeUpgrade()).isFalse();
+        String other = codecAt(T0).issueCompose(member, UUID.randomUUID());
+        assertInvalid(() -> codecAt(T0).verifyRequest(other.substring(0, other.indexOf('.')) + state.substring(state.indexOf('.'))));
+    }
+
+    @Test
     void 만료된_state는_거절한다() {
         String state = codecAt(T0).issue(UUID.randomUUID());
 

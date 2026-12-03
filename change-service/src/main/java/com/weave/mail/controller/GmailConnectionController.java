@@ -38,6 +38,12 @@ public class GmailConnectionController {
         return ResponseEntity.ok(connectionService.authorizeUrl(member.companyMemberId()));
     }
 
+    /** 초안 작성 기능에 필요한 권한만 별도로 요청한다. */
+    @GetMapping("/compose/authorize-url")
+    public ResponseEntity<AuthorizeUrlResponse> authorizeComposeUrl(CurrentMember member) {
+        return ResponseEntity.ok(connectionService.authorizeComposeUrl(member.companyMemberId()));
+    }
+
     /** Google OAuth 콜백 → 처리 후 프론트 화면으로 돌려보낸다 */
     @GetMapping("/callback")
     public ResponseEntity<?> callback(@RequestParam(value = "code", required = false) String code,

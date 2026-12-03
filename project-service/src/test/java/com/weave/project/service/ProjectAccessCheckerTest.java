@@ -79,4 +79,17 @@ class ProjectAccessCheckerTest {
         doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN)).when(commonFacade).assertProjectAccess(outsider.companyMemberId(), projectId);
         assertThrows(BusinessException.class, () -> checker.getProjectForBaselineChange(projectId, outsider, false));
     }
+    @Test
+    void rateChangesAllowOnlyAdminOrTheProjectsPm() {
+        CurrentMember admin = member(CompanyRole.ADMIN);
+        assertSame(project, checker.getProjectForRateChange(projectId, admin));
+        CurrentMember pm = member(CompanyRole.MEMBER);
+        when(commonFacade.getProjectRole(projectId, pm.companyMemberId())).thenReturn(Optional.of(ProjectRole.PM));
+        assertSame(project, checker.getProjectForRateChange(projectId, pm));
+        CurrentMember outsider = member(CompanyRole.PM);
+        when(commonFacade.getProjectRole(projectId, outsider.companyMemberId())).thenReturn(Optional.empty());
+        assertEquals(GlobalErrorCode.FORBIDDEN, assertThrows(BusinessException.class,
+                () -> checker.getProjectForRateChange(projectId, outsider)).getErrorCode());
+    }
+
 }

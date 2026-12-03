@@ -74,7 +74,8 @@ public class RateCardImportService {
     private final S3Properties s3Properties;
 
     public PreviewResponse preview(UUID projectId, CurrentMember member, PreviewRequest request) {
-        Project project = accessChecker.getProjectAsMember(projectId, member);
+        Project project = member.hasAnyRole(CompanyRole.ADMIN)
+                ? accessChecker.getProject(projectId, member) : accessChecker.getProjectAsMember(projectId, member);
         VerifiedWorkbook workbook = loadVerifiedWorkbook(project, request.documentVersionId());
         Evaluation eval = evaluate(project, member.companyId(), workbook.parseResult());
 
@@ -86,10 +87,10 @@ public class RateCardImportService {
         boolean unchanged = matchingVersion != null;
         boolean scheduled = eval.parse().rateEffectiveDate() != null
                 && eval.parse().rateEffectiveDate().isAfter(BusinessTime.today());
-        boolean canRegister = member.hasAnyRole(CompanyRole.ADMIN);
+        boolean canRegister = accessChecker.canManageProjectRates(project, member);
         String permissionNotice = canRegister
                 ? null
-                : "단가표 공식 등록은 회사 관리자(ADMIN) 권한이 필요합니다. 일정 자료 승인은 별도로 진행할 수 있으며 단가 등록은 관리자에게 확인을 요청해 주세요.";
+                : "단가표 공식 등록은 회사 관리자 또는 해당 프로젝트 PM 권한이 필요합니다.";
 
         String status = resolvePreviewStatus(eval, unchanged, scheduled);
         boolean registerable = eval.errors().isEmpty()
@@ -127,8 +128,7 @@ public class RateCardImportService {
 
     @Transactional
     public ConfirmResponse confirm(UUID projectId, CurrentMember member, ConfirmRequest request) {
-        accessChecker.requireCompanyRole(member, CompanyRole.ADMIN);
-        Project project = accessChecker.getProjectForUpdate(projectId, member);
+        Project project = accessChecker.getProjectForRateChange(projectId, member);
 
         String operationId = request.operationId().trim();
         Optional<RateCardImportHistory> existingOp =
@@ -195,19 +195,17 @@ public class RateCardImportService {
                     "0원으로 입력된 단가가 있습니다. confirmZeroRates=true로 명시적 확인 후 등록해 주세요.");
         }
 
-        boolean gradesBackfilled = backfillLegacyGrades(project, currentVersion, workbook, eval.parse());
-        Optional<RateCardVersion> existingSame = gradesBackfilled
-                ? Optional.of(currentVersion) : findMatchingVersion(project, eval.normalizedHash());
+        Optional<RateCardVersion> existingSame = findMatchingVersion(project, eval.normalizedHash());
         RateCardVersion targetVersion;
         String importStatus;
         if (existingSame.isPresent()) {
             targetVersion = existingSame.get();
-            importStatus = gradesBackfilled
-                    ? RateCardImportHistory.STATUS_REGISTERED : RateCardImportHistory.STATUS_UNCHANGED;
+            importStatus = RateCardImportHistory.STATUS_UNCHANGED;
         } else {
+            Map<JobRoleCode, JobRole> resolvedJobRoles = ensureCompanyJobRoles(member.companyId(), eval);
             List<RateCardCreateRequest.RoleRateRequest> roleRateRequests = eval.parse().roleRates().stream()
                     .map(r -> new RateCardCreateRequest.RoleRateRequest(
-                            eval.jobRolesByCode().get(r.jobRoleCode()).getJobRoleId(),
+                            resolvedJobRoles.get(r.jobRoleCode()).getJobRoleId(),
                             r.internalRate(),
                             r.sellingRate(), r.grade()))
                     .toList();
@@ -296,7 +294,7 @@ public class RateCardImportService {
                     "저장된 엑셀 파일 해시(SHA-256)가 등록 메타데이터와 다릅니다.");
         }
 
-        ParseResult parsed = WorkbookRateCardParser.parse(bytes);
+        ParseResult parsed = WorkbookRateCardParser.parseProjectOverride(bytes);
         return new VerifiedWorkbook(document, version, file, actualSha256, parsed);
     }
 
@@ -313,19 +311,43 @@ public class RateCardImportService {
                         "단가표 통화(" + parse.rateCurrency() + ")가 프로젝트 통화("
                                 + project.getProjectCurrency() + ")와 다릅니다."));
             }
-            for (ParsedRoleRate r : parse.roleRates()) {
-                if (!jobRolesByCode.containsKey(r.jobRoleCode())) {
-                    errors.add(new CellIssue("단가표!A" + r.rowNumber(), "COMPANY_JOB_ROLE_MISSING",
-                            "회사에 등록되지 않은 직군 코드입니다: " + r.jobRoleCode().name()
-                                    + " (먼저 회사 직무를 등록해 주세요.)"));
-                }
-            }
+        }
+
+        if (parse.status() == SheetStatus.READY) {
+            String issue = rateCardService.overrideCompatibilityIssue(project, parse);
+            if (issue != null) errors.add(new CellIssue("단가표", "STANDARD_INCOMPATIBLE", issue));
         }
 
         String normalizedHash = errors.isEmpty() && parse.status() == SheetStatus.READY
                 ? parse.normalizedInputHash()
                 : null;
         return new Evaluation(parse, List.copyOf(errors), jobRolesByCode, normalizedHash);
+    }
+
+    /**
+     * 확정 등록 시 회사에 아직 없는 직군 코드는 엑셀의 직군 코드·이름으로 자동 생성한다.
+     * 같은 직군 코드가 여러 등급 행으로 반복될 수 있으므로 생성 즉시 맵에 반영해 중복 저장을 막는다.
+     */
+    private Map<JobRoleCode, JobRole> ensureCompanyJobRoles(UUID companyId, Evaluation eval) {
+        Map<JobRoleCode, JobRole> resolved = new EnumMap<>(JobRoleCode.class);
+        jobRoleRepository.ensureCompanyLock(companyId);
+        jobRoleRepository.lockCompany(companyId);
+        for (JobRole existing : jobRoleRepository.findByCompanyId(companyId)) {
+            resolved.put(existing.getJobRoleCode(), existing);
+        }
+        for (ParsedRoleRate r : eval.parse().roleRates()) {
+            if (resolved.containsKey(r.jobRoleCode())) {
+                continue;
+            }
+            String rawName = r.displayName() == null ? "" : r.displayName().trim();
+            String roleName = rawName.isEmpty() ? r.jobRoleCode().name() : rawName;
+            if (roleName.length() > 100) {
+                roleName = roleName.substring(0, 100);
+            }
+            JobRole created = jobRoleRepository.save(JobRole.create(companyId, r.jobRoleCode(), roleName));
+            resolved.put(r.jobRoleCode(), created);
+        }
+        return resolved;
     }
 
     private Optional<RateCardVersion> findCurrent(Project project) {
@@ -344,52 +366,6 @@ public class RateCardImportService {
             }
         }
         return Optional.empty();
-    }
-
-    /**
-     * 기존 공식 등록에 사용한 바로 그 파일이고 단가와 산정 단위가 모두 같을 때만
-     * 등급 메타데이터를 보완한다. 버전과 단가 행 ID를 보존해 기존 견적의 참조를 유지한다.
-     */
-    private boolean backfillLegacyGrades(
-            Project project, RateCardVersion current, VerifiedWorkbook workbook, ParseResult parsed
-    ) {
-        if (current == null
-                || parsed.roleRates().size() != JobRoleCode.values().length
-                || parsed.roleRates().stream().allMatch(rate -> rate.grade() == RateGrade.UNSPECIFIED)
-                || !current.getRateEffectiveDate().equals(parsed.rateEffectiveDate())
-                || !current.getRateCurrency().equals(parsed.rateCurrency())
-                || !sameDecimal(current.getHoursPerMd(), parsed.hoursPerMd())) {
-            return false;
-        }
-        boolean sameSource = importHistoryRepository
-                .findByProjectIdAndDocumentVersionIdOrderByCreatedAtDesc(
-                        project.getProjectId(), workbook.version().getDocumentVersionId())
-                .stream()
-                .anyMatch(history -> history.getCompanyId().equals(project.getCompanyId())
-                        && history.getRateCardVersionId().equals(current.getRateCardVersionId())
-                        && history.getSourceSha256().equalsIgnoreCase(workbook.sha256()));
-        if (!sameSource) {
-            return false;
-        }
-
-        List<RoleRate> existing = roleRateRepository.findWithJobRoleByRateCardVersion(current);
-        if (existing.size() != parsed.roleRates().size()) {
-            return false;
-        }
-        Map<JobRoleCode, ParsedRoleRate> byRole = parsed.roleRates().stream()
-                .collect(Collectors.toMap(ParsedRoleRate::jobRoleCode, rate -> rate));
-        for (RoleRate rate : existing) {
-            ParsedRoleRate imported = byRole.get(rate.getJobRole().getJobRoleCode());
-            if (imported == null || rate.getGrade() != RateGrade.UNSPECIFIED
-                    || !sameDecimal(rate.getInternalRate(), imported.internalRate())
-                    || !sameDecimal(rate.getSellingRate(), imported.sellingRate())) {
-                return false;
-            }
-        }
-        for (RoleRate rate : existing) {
-            rate.backfillGrade(byRole.get(rate.getJobRole().getJobRoleCode()).grade());
-        }
-        return true;
     }
 
     private RateCardResponse toResponse(RateCardVersion version) {
