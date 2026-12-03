@@ -39,8 +39,9 @@ public final class DocumentReviewDtos {
                                  JsonNode coverage, JsonNode unchecked, List<FindingResponse> findings) {
     }
 
+    /** targets: 검토 대상 (화면이 버전 비교/다중 검토를 구별하고 문서 이름을 보여 줄 때 쓴다) */
     public record ReviewSummary(UUID documentReviewId, String status, boolean needsReReview, int targetCount,
-                                int findingCount, OffsetDateTime requestedAt, OffsetDateTime completedAt) {
+                                int findingCount, OffsetDateTime requestedAt, OffsetDateTime completedAt, List<Target> targets) {
     }
 
     public record FindingResponse(UUID findingId, int findingNo, String type, String source, String change, String title,

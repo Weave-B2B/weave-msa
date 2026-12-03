@@ -146,9 +146,12 @@ public class DocumentReviewService {
     public List<ReviewSummary> list(UUID projectId, CurrentMember member) {
         accessChecker.getProjectForDocumentReview(projectId, member, false);
         return reviewRepository.findTop20ByProjectIdOrderByRequestedAtDesc(projectId).stream()
-                .map(r -> new ReviewSummary(r.getDocumentReviewId(), r.getReviewStatus().name(), needsReReview(r),
-                        targets(r).size(), findingRepository.findByDocumentReviewIdOrderByFindingNoAsc(r.getDocumentReviewId()).size(),
-                        r.getRequestedAt(), r.getCompletedAt()))
+                .map(r -> {
+                    List<Target> targets = targets(r);
+                    return new ReviewSummary(r.getDocumentReviewId(), r.getReviewStatus().name(), needsReReview(r),
+                            targets.size(), findingRepository.findByDocumentReviewIdOrderByFindingNoAsc(r.getDocumentReviewId()).size(),
+                            r.getRequestedAt(), r.getCompletedAt(), targets);
+                })
                 .toList();
     }
 
