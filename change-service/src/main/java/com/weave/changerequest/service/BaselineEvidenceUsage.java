@@ -1,6 +1,6 @@
 package com.weave.changerequest.service;
 
-import com.weave.agreement.repository.ChangeAgreementRepository;
+import com.weave.agreement.facade.AgreementFacade;
 import com.weave.changerequest.repository.ReviewVersionRepository;
 import java.util.Collection;
 import java.util.HashSet;
@@ -13,11 +13,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Transactional(readOnly = true)
 public class BaselineEvidenceUsage {
-    private final ChangeAgreementRepository agreementRepository;
+    private final AgreementFacade agreementFacade;
     private final ReviewVersionRepository reviewVersionRepository;
 
-    public BaselineEvidenceUsage(ChangeAgreementRepository agreementRepository, ReviewVersionRepository reviewVersionRepository) {
-        this.agreementRepository = agreementRepository;
+    public BaselineEvidenceUsage(AgreementFacade agreementFacade, ReviewVersionRepository reviewVersionRepository) {
+        this.agreementFacade = agreementFacade;
         this.reviewVersionRepository = reviewVersionRepository;
     }
 
@@ -25,7 +25,7 @@ public class BaselineEvidenceUsage {
         if (baselineIds == null || baselineIds.isEmpty()) {
             return Set.of();
         }
-        Set<UUID> used = new HashSet<>(agreementRepository.findUsedBaselineIds(baselineIds));
+        Set<UUID> used = new HashSet<>(agreementFacade.baselineIdsUsedByAgreements(baselineIds));
         used.addAll(reviewVersionRepository.findUsedBaselineIds(baselineIds));
         return used;
     }
