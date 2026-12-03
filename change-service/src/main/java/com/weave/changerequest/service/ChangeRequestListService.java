@@ -12,6 +12,7 @@ import com.weave.changerequest.repository.RequestSourceRepository;
 import com.weave.scope.dto.ScopeSummary;
 import com.weave.scope.dto.ScopeSummaryQuery;
 import com.weave.scope.facade.ScopeFacade;
+import com.weave.run.facade.OrchestrationFacade;
 import com.weave.change.integration.ChangeIdentityGateway;
 import com.weave.change.integration.ChangeIdentityGateway.ChangeRequestAction;
 import com.weave.global.exception.BusinessException;
@@ -50,6 +51,7 @@ public class ChangeRequestListService {
     private final RequestItemRepository requestItemRepository;
     private final RequestSourceRepository requestSourceRepository;
     private final ScopeFacade scopeFacade;
+    private final OrchestrationFacade orchestrationFacade;
 
     /** 목록 항목에 싣는 원문 출처 최대 개수 (수신함 카드 하단 행) */
     private static final int MAX_LIST_SOURCES = 3;
@@ -214,6 +216,8 @@ public class ChangeRequestListService {
 
         Map<UUID, List<RequestSourceRepository.ListSource>> sources = sourcesByRequest(content.stream()
                 .map(cr -> cr.getChangeRequestId()).toList());
+        Map<UUID, String> runStatuses = orchestrationFacade.runStatuses(content.stream()
+                .map(ChangeRequest::getChangeRequestId).toList());
 
         return content.stream()
                 .map(changeRequest -> {
@@ -240,7 +244,8 @@ public class ChangeRequestListService {
                                 rows.stream().limit(MAX_LIST_SOURCES)
                                         .map(row -> new ChangeRequestListResponse.SourceResponse(row.getChannel(), row.getReceivedAt()))
                                         .toList(),
-                                toRequestItems(changeRequest, itemsByReview, summaries.get(changeRequest.getChangeRequestId()))
+                                toRequestItems(changeRequest, itemsByReview, summaries.get(changeRequest.getChangeRequestId())),
+                                runStatuses.get(changeRequest.getChangeRequestId())
                         );
                 })
                 .toList();

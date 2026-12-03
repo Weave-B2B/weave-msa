@@ -40,7 +40,9 @@ public record ChangeRequestListResponse(
             // 원문 출처 목록(수집 순, 최대 3건). 수신함 카드 하단 행
             List<SourceResponse> sources,
             // 현재 검토 버전의 요청 항목(항목 순서)과 최근 담당자 판단·AI 라벨. 수신함 카드 R-1~ 행
-            List<RequestItemResponse> items
+            List<RequestItemResponse> items,
+            // AI 분석 실행 상태 (QUEUED·RUNNING이면 진행 중). 실행이 없으면 null
+            String analysisRunStatus
     ) {
     }
 
