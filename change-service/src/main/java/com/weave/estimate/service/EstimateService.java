@@ -327,7 +327,7 @@ public class EstimateService {
         calculationService.assertCurrent(pricingNode(saved));
     }
 
-    /** 저장된 공식 계산과 일치하며 현재 정책·단가표로도 유효한 미리보기인지 확인한다. */
+    /** 저장된 공식 계산과 일치하며 현재 계산 정책에 유효한 미리보기인지 확인한다. */
     public boolean isCalculationCurrent(UUID reviewVersionId, JsonNode pricing) {
         if (calculationService == null || calculationSnapshots == null || pricing == null
                 || !pricing.hasNonNull("input_hash")) return false;

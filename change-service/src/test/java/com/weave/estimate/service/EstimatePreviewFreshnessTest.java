@@ -88,11 +88,11 @@ class EstimatePreviewFreshnessTest {
     }
 
     @Test
-    @DisplayName("유효 단가표가 바뀌면 이전 표의 계산 해시로 미리볼 수 없다")
-    void rejectsChangedCurrentRateCard() {
+    @DisplayName("새 단가표가 적용되어도 저장된 이전 견적을 미리볼 수 있다")
+    void preservesPreviewAfterCurrentRateCardChanges() {
         var current = new EstimateProjectGateway.RateCardSnapshot(UUID.randomUUID(), card.hoursPerMd(), card.roleRates());
         when(projects.findCurrentRateCard(projectId)).thenReturn(Optional.of(current));
-        assertThat(estimates.isCalculationCurrent(reviewId, pricing)).isFalse();
+        assertThat(estimates.isCalculationCurrent(reviewId, pricing)).isTrue();
     }
 
     @Test

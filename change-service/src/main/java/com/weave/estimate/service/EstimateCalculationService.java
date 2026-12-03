@@ -238,27 +238,14 @@ public class EstimateCalculationService {
         }
     }
 
-    /** 미리보기는 잠정 견적을 허용하되, 정책·단가표가 바뀐 스냅샷은 거절한다. */
+    /** 미리보기는 잠정 견적을 허용하되, 계산 정책이 바뀐 스냅샷은 거절한다. */
     public void assertSnapshotCurrent(JsonNode pricing) {
         if (pricing == null || !pricing.isObject()
                 || !CalculationFingerprint.hash(policy()).equals(pricing.path("policy_hash").asText())) {
             throw invalid("계산 정책이 변경되었습니다. 재계산 후 문서를 다시 생성해주세요.");
         }
-        String projectIdText = pricing.path("inputs").path("project_id").asText("");
-        String usedRateCardId = pricing.path("rate_card_id").asText("");
-        if (!projectIdText.isBlank() && !usedRateCardId.isBlank()) {
-            try {
-                UUID projectId = UUID.fromString(projectIdText);
-                UUID usedId = UUID.fromString(usedRateCardId);
-                projectFacade.findCurrentRateCard(projectId).ifPresent(current -> {
-                    if (!current.rateCardVersionId().equals(usedId)) {
-                        throw invalid("프로젝트의 유효 단가표가 변경되었습니다. 새 단가표로 재산정 후 문서를 다시 생성해주세요.");
-                    }
-                });
-            } catch (IllegalArgumentException ignored) {
-                // 합성/로컬 비-UUID 스냅샷은 정책 검증만 유지
-            }
-        }
+        // 단가표 변경은 다음 산정에 적용한다. 저장된 산정의 입력과 단가표는
+        // restore에서 원래 카드 UUID 및 입력 해시로 검증한다.
     }
 
     private CalculationResponse run(RateCardInput card, List<LineInput> lines, AdjustmentsInput adjustments,

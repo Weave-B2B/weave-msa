@@ -1,5 +1,9 @@
 spring:
   application.name: project-service
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 11MB
   config.import: optional:classpath:application-secret.yml
   profiles.active: ${SPRING_PROFILES_ACTIVE:local}
   datasource:

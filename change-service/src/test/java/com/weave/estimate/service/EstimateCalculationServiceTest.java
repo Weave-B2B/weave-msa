@@ -54,7 +54,7 @@ class EstimateCalculationServiceTest {
     }
 
     @Test
-    void approvalRejectsPricingFromAnOldRateCard() {
+    void oldCalculationRemainsRestorableAfterRateCardChanges() {
         when(projectFacade.findRateCardById(projectId, rateCardId)).thenReturn(Optional.of(card()));
         var service = service("CONFIRMED", false);
         var calculation = service.calculate(new CalculationRequest(rateCardId.toString(), projectId.toString(),
@@ -69,8 +69,8 @@ class EstimateCalculationServiceTest {
         when(projectFacade.findCurrentRateCard(projectId)).thenReturn(Optional.of(new RateCardSnapshot(
                 UUID.randomUUID(), current.hoursPerMd(), current.roleRates())));
 
-        assertThatThrownBy(() -> service.assertCurrent(pricing))
-                .isInstanceOf(BusinessException.class).hasMessageContaining("유효 단가표가 변경");
+        service.assertCurrent(pricing);
+        assertThat(service.restore(pricing, projectId).pricing().rateCardId()).isEqualTo(rateCardId.toString());
     }
 
     @Test

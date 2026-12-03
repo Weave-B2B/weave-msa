@@ -5,6 +5,8 @@
 
 ## 기록
 
+- 단가표 직군 자동 생성: 모놀리스 PR #152의 `RateCardImportService` 및 관련 테스트를 `project-service`에 선택 이식했다. 이 이식만으로 프로젝트 모듈 전체 동기화 기준을 올리지는 않는다.
+
 | 모듈 | 모놀리스 경로 | 마지막으로 반영한 모놀리스 커밋 | 반영한 날 | 상태 |
 | --- | --- | --- | --- | --- |
 | `billing-service` | `src/{main,test}/java/com/weave/billing` | `a748204` | 2026-12-02 | #42 범위 변경 없음 |

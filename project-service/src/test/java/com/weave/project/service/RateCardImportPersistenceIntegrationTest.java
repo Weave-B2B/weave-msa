@@ -77,6 +77,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 @Import({
         ProjectAccessChecker.class,
         RateCardService.class,
+        CompanyRateCardService.class,
+        EffectiveRateCardSnapshotService.class,
         RateCardImportService.class,
         RateCardService.class,
         ProjectFacade.class,
@@ -207,7 +209,7 @@ class RateCardImportPersistenceIntegrationTest {
     }
 
     @Test
-    void backfillsGradesOnlyForTheOriginallyRegisteredSourceWithoutChangingRateIds() throws IOException {
+    void createsNewVersionForGradesWithoutChangingHistoricalRateIds() throws IOException {
         byte[] workbook = replaceInEntry(exampleBytes(), "xl/worksheets/sheet6.xml", "<x:c r=\"E12\" s=\"111\" />",
                 "<x:c r=\"E12\" t=\"str\"><x:v>전원 초급 · 백엔드</x:v></x:c>");
         var document = storeWorkbook(workbook, "previously-registered.xlsx", 1);
@@ -231,10 +233,12 @@ class RateCardImportPersistenceIntegrationTest {
         var confirmation = importService.confirm(project.getProjectId(), admin,
                 new ConfirmRequest(document.getDocumentVersionId(), preview.sourceSha256(),
                         preview.normalizedInputHash(), legacy.rateCardVersionId(), "refresh-grades", false));
-        assertThat(confirmation.rateCardVersionId()).isEqualTo(legacy.rateCardVersionId());
+        assertThat(confirmation.rateCardVersionId()).isNotEqualTo(legacy.rateCardVersionId());
+        var historic = projectFacade.findRateCardById(project.getProjectId(), legacy.rateCardVersionId()).orElseThrow();
+        assertThat(historic.roleRates()).isEqualTo(before.roleRates());
         var after = projectFacade.findCurrentRateCard(project.getProjectId()).orElseThrow();
         assertThat(after.roleRates()).extracting(rate -> rate.roleRateId())
-                .containsExactlyElementsOf(before.roleRates().stream().map(rate -> rate.roleRateId()).toList());
+                .doesNotContainAnyElementsOf(before.roleRates().stream().map(rate -> rate.roleRateId()).toList());
         assertThat(after.roleRates()).extracting(rate -> List.of(rate.internalRate(), rate.sellingRate()))
                 .containsExactlyElementsOf(before.roleRates().stream()
                         .map(rate -> List.of(rate.internalRate(), rate.sellingRate())).toList());

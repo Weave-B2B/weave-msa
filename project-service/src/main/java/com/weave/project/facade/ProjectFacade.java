@@ -40,6 +40,8 @@ import com.weave.project.repository.RoleRateRepository;
 import com.weave.project.repository.ProjectMarginBasisRepository;
 import com.weave.project.service.BaselineService;
 import com.weave.project.service.FileObjectService;
+import com.weave.project.service.EffectiveRateCardSnapshotService;
+import org.springframework.beans.factory.annotation.Autowired;
 import java.util.Collection;
 import java.math.BigDecimal;
 import java.util.HashMap;
@@ -68,11 +70,17 @@ import org.springframework.transaction.annotation.Transactional;
 public class ProjectFacade {
 
     public RateCardResponse findRateCard(UUID rateCardId) {
+        var snapshot = snapshots.find(rateCardId);
+        if (snapshot.isPresent()) return snapshot.get();
+        if (snapshots.isProjectOverride(rateCardId)) throw new BusinessException(ProjectErrorCode.RATE_CARD_NOT_FOUND, "프로젝트 특약은 합성된 단가표로 조회해야 합니다.");
         return rateCardVersionRepository.findById(rateCardId)
                 .map(v -> RateCardResponse.of(v, roleRateRepository.findWithJobRoleByRateCardVersion(v)))
                 .orElseThrow(() -> new BusinessException(ProjectErrorCode.RATE_CARD_NOT_FOUND,
                         "단가표를 찾을 수 없습니다: " + rateCardId));
     }
+
+    @Autowired
+    private EffectiveRateCardSnapshotService snapshots;
 
     private final ProjectRepository projectRepository;
     private final FileObjectRepository fileObjectRepository;
@@ -155,8 +163,10 @@ public class ProjectFacade {
     public record AppliedRateVersion(UUID roleRateId, UUID versionId, Integer versionNo) {}
     public List<AppliedRateVersion> findAppliedRateVersions(UUID projectId, Collection<UUID> roleRateIds) {
         if (roleRateIds == null || roleRateIds.isEmpty()) return List.of();
-        return roleRateRepository.findAppliedRates(roleRateIds, projectId).stream().map(r -> new AppliedRateVersion(
-                r.getRoleRateId(), r.getRateCardVersion().getRateCardVersionId(), r.getRateCardVersion().getRateCardVersionNo())).toList();
+        var result = new java.util.ArrayList<>(snapshots.findApplied(projectId, roleRateIds));
+        result.addAll(roleRateRepository.findAppliedRates(roleRateIds, projectId).stream().map(r -> new AppliedRateVersion(
+                r.getRoleRateId(), r.getRateCardVersion().getRateCardVersionId(), r.getRateCardVersion().getRateCardVersionNo())).toList());
+        return result;
     }
 
     public void requireProject(UUID projectId) {
@@ -411,6 +421,8 @@ public class ProjectFacade {
 
     /** 특정 RoleRate ID가 속한 단가표 버전 조회 (스냅샷 보존용) */
     public Optional<RateCardResponse> findRateCardByRoleRateId(UUID roleRateId) {
+        var snapshot = snapshots.findByRow(roleRateId);
+        if (snapshot.isPresent()) return snapshot;
         return roleRateRepository.findById(roleRateId)
                 .map(rr -> {
                     RateCardVersion version = rr.getRateCardVersion();
@@ -422,6 +434,9 @@ public class ProjectFacade {
     /** 프로젝트의 특정 단가표 버전 조회 */
     public Optional<RateCardResponse> findRateCardById(UUID projectId, UUID rateCardVersionId) {
         Project project = getProject(projectId);
+        var snapshot = snapshots.findForProject(projectId, rateCardVersionId);
+        if (snapshot.isPresent()) return snapshot;
+        if (snapshots.isProjectOverride(rateCardVersionId)) return Optional.empty();
         return rateCardVersionRepository.findByRateCardVersionIdAndProject(rateCardVersionId, project)
                 .map(version -> {
                     List<RoleRate> roleRates = roleRateRepository.findWithJobRoleByRateCardVersion(version);
@@ -440,14 +455,14 @@ public class ProjectFacade {
     }
 
     /** 프로젝트의 현재 적용 단가표 (오늘 기준 유효 버전) */
+    @Transactional
     public Optional<RateCardResponse> findCurrentRateCard(UUID projectId) {
         Project project = getProject(projectId);
-        return rateCardVersionRepository
+        RateCardResponse override = rateCardVersionRepository
                 .findFirstByProjectAndRateEffectiveDateLessThanEqualOrderByRateCardVersionNoDesc(project, BusinessTime.today())
-                .map(version -> {
-                    List<RoleRate> roleRates = roleRateRepository.findWithJobRoleByRateCardVersion(version);
-                    return RateCardResponse.of(version, roleRates);
-                });
+                .map(version -> RateCardResponse.of(version, roleRateRepository.findWithJobRoleByRateCardVersion(version)))
+                .orElse(null);
+        return snapshots.current(project, override);
     }
 
     /** 프로젝트의 회사에 등록된 직무 목록 */
