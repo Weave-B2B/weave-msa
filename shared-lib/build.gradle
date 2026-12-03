@@ -22,5 +22,7 @@ dependencies {
     // GlobalExceptionHandlerTest가 요청 값 검증(@Valid) 오류 응답을 확인할 때 씀
     testImplementation 'org.springframework.boot:spring-boot-starter-validation'
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    // HibernatePropertiesCustomizer와 JPA 없는 앱 조건만 검증하는 테스트 전용 의존성
+    testImplementation 'org.hibernate.orm:hibernate-core'
     testImplementation 'org.springframework.security:spring-security-test'
 }
