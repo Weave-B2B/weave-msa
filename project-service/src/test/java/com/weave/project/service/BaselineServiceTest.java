@@ -391,9 +391,31 @@ class BaselineServiceTest {
 
         Baseline used = baseline(1);
         used.supersede();
-        when(baselineRepository.isUsedAsEvidence(used.getBaselineId())).thenReturn(true);
+        when(changeRequestFacade.baselinesUsedAsEvidence(java.util.List.of(used.getBaselineId()))).thenReturn(java.util.Set.of(used.getBaselineId()));
         deleteFails(used);
         org.junit.jupiter.api.Assertions.assertFalse(used.isDeleted());
+    }
+
+    @Test
+    void 변경_처리_서비스에_묻지_못하면_과거_기준선도_삭제하지_않는다() {
+        Baseline old = baseline(1);
+        old.supersede();
+        when(baselineRepository.findMaxVersionNo(project)).thenReturn(3);
+        when(changeRequestFacade.baselinesUsedAsEvidence(java.util.List.of(old.getBaselineId())))
+                .thenThrow(new com.weave.global.exception.BusinessException(com.weave.project.exception.ProjectErrorCode.EXTERNAL_NOT_CONNECTED));
+        org.junit.jupiter.api.Assertions.assertThrows(com.weave.global.exception.BusinessException.class,
+                () -> service.delete(project.getProjectId(), old.getBaselineId(), pm));
+        org.junit.jupiter.api.Assertions.assertFalse(old.isDeleted());
+    }
+
+    @Test
+    void 합의로_만든_기준선은_변경_처리_서비스에_묻지_않고_막는다() {
+        Baseline agreed = baseline(1);
+        org.springframework.test.util.ReflectionTestUtils.setField(agreed, "changeAgreementId", java.util.UUID.randomUUID());
+        agreed.supersede();
+        when(baselineRepository.findMaxVersionNo(project)).thenReturn(3);
+        deleteFails(agreed);
+        org.mockito.Mockito.verify(changeRequestFacade, org.mockito.Mockito.never()).baselinesUsedAsEvidence(org.mockito.ArgumentMatchers.any());
     }
 
     @Test

@@ -70,6 +70,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class BaselineService {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(BaselineService.class);
 
     /** 문서 유형 우선순위(CHANGE_ORDER → … → OTHER), 같은 유형은 제목순 */
     private static final Comparator<Document> DOCUMENT_ORDER =
@@ -276,8 +277,9 @@ public class BaselineService {
         Map<UUID, Long> counts = baselines.isEmpty() ? Map.of()
                 : baselineDocumentRepository.countByBaselines(baselines.getContent()).stream()
                 .collect(Collectors.toMap(row -> (UUID) row[0], row -> (Long) row[1]));
+        Set<UUID> used = usedAsEvidenceForDisplay(baselines.getContent());
         List<BaselineSummaryResponse> content = baselines.getContent().stream()
-                .map(b -> BaselineSummaryResponse.of(b, counts.getOrDefault(b.getBaselineId(), 0L), deleteBlockedReason(project, b)))
+                .map(b -> BaselineSummaryResponse.of(b, counts.getOrDefault(b.getBaselineId(), 0L), deleteBlockedReason(project, b, used)))
                 .toList();
         return PageResponse.of(baselines, content);
     }
@@ -289,8 +291,9 @@ public class BaselineService {
         Map<UUID, Long> counts = trashed.isEmpty() ? Map.of()
                 : baselineDocumentRepository.countByBaselines(trashed).stream()
                 .collect(Collectors.toMap(row -> (UUID) row[0], row -> (Long) row[1]));
+        Set<UUID> used = usedAsEvidenceForDisplay(trashed);
         return trashed.stream().map(b -> BaselineSummaryResponse.of(b, counts.getOrDefault(b.getBaselineId(), 0L),
-                baselineRepository.isUsedAsEvidence(b.getBaselineId()) ? "판단·합의에 쓰인 기준선이에요." : null)).toList();
+                b.getChangeAgreementId() != null || used.contains(b.getBaselineId()) ? "판단·합의에 쓰인 기준선이에요." : null)).toList();
     }
 
     /**
@@ -304,7 +307,7 @@ public class BaselineService {
         if (baseline.isDeleted()) {
             return;
         }
-        String blocked = deleteBlockedReason(project, baseline);
+        String blocked = deleteBlockedReason(project, baseline, usedAsEvidence(baseline));
         if (blocked != null) {
             throw new BusinessException(ProjectErrorCode.BASELINE_DELETE_BLOCKED, blocked);
         }
@@ -330,22 +333,42 @@ public class BaselineService {
         if (!baseline.isDeleted()) {
             throw new BusinessException(ProjectErrorCode.BASELINE_NOT_FOUND);
         }
-        if (baseline.getChangeAgreementId() != null || baselineRepository.isUsedAsEvidence(baselineId)) {
+        if (baseline.getChangeAgreementId() != null || !usedAsEvidence(baseline).isEmpty()) {
             throw new BusinessException(ProjectErrorCode.BASELINE_DELETE_BLOCKED, "판단·합의에 쓰인 기준선은 완전 삭제할 수 없어요.");
         }
         baselineDocumentRepository.deleteAll(baselineDocumentRepository.findWithVersionByBaseline(baseline));
         baselineRepository.delete(baseline);
     }
 
+    /** 삭제·완전 삭제 판단: 변경 처리 서비스에 물어본다. 연결되지 않았으면 오류로 막는다(근거 기록 보호) */
+    private Set<UUID> usedAsEvidence(Baseline b) {
+        return b.getChangeAgreementId() != null ? Set.of(b.getBaselineId())
+                : changeRequestFacade.baselinesUsedAsEvidence(List.of(b.getBaselineId()));
+    }
+
+    /** 목록 표시용: 과거 기준선만 한 번에 묻는다. 변경 처리 서비스가 응답하지 않으면 표시만 생략하고 삭제 때 다시 확인한다 */
+    private Set<UUID> usedAsEvidenceForDisplay(List<Baseline> baselines) {
+        List<UUID> ids = baselines.stream().filter(b -> !b.isActive() && b.getChangeAgreementId() == null).map(Baseline::getBaselineId).toList();
+        if (ids.isEmpty()) {
+            return Set.of();
+        }
+        try {
+            return changeRequestFacade.baselinesUsedAsEvidence(ids);
+        } catch (RuntimeException e) {
+            log.warn("기준선 근거 사용 여부를 확인하지 못했습니다: {}", e.getMessage());
+            return Set.of();
+        }
+    }
+
     /** 삭제할 수 없는 이유 (없으면 null) */
-    private String deleteBlockedReason(Project project, Baseline b) {
+    private String deleteBlockedReason(Project project, Baseline b, Set<UUID> usedAsEvidence) {
         if (b.isActive()) {
             return "현재 적용 중인 기준선은 삭제할 수 없어요. 새 기준선을 만들어 바꿔 주세요.";
         }
         if (b.getBaselineVersionNo() >= baselineRepository.findMaxVersionNo(project)) {
             return "가장 최근 기준선은 삭제할 수 없어요.";
         }
-        if (b.getChangeAgreementId() != null || baselineRepository.isUsedAsEvidence(b.getBaselineId())) {
+        if (b.getChangeAgreementId() != null || usedAsEvidence.contains(b.getBaselineId())) {
             return "변경 판단·합의의 근거로 쓰인 기준선이라 기록을 지키기 위해 삭제할 수 없어요.";
         }
         return null;

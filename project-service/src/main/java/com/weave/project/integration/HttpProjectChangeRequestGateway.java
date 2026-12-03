@@ -22,5 +22,10 @@ public class HttpProjectChangeRequestGateway implements ProjectChangeRequestGate
     public void notifyBaselineChanged(BaselineChangeNotice notice) {
         client.post("/internal/v1/change-requests/baseline-changed", notice, Map.class);
     }
+    public Set<UUID> baselinesUsedAsEvidence(Collection<UUID> ids) {
+        if (ids.isEmpty()) return Set.of();
+        return client.post("/internal/v1/change-requests/baseline-evidence-usage", Map.of("baselineIds", ids), UsedBaselines.class).usedBaselineIds();
+    }
     record CountResponse(long count) {}
+    record UsedBaselines(Set<UUID> usedBaselineIds) {}
 }
