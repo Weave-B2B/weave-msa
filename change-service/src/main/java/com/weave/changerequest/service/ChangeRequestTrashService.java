@@ -145,6 +145,7 @@ public class ChangeRequestTrashService {
                 "DELETE FROM request_attachment WHERE request_source_id IN (SELECT request_source_id FROM request_source WHERE change_request_id = :id)",
                 "DELETE FROM request_source WHERE change_request_id = :id",
                 "DELETE FROM request_note WHERE change_request_id = :id",
+                "DELETE FROM change_request_favorite WHERE change_request_id = :id",
                 "UPDATE change_request SET review_version_id = NULL WHERE change_request_id = :id",
                 "DELETE FROM review_version WHERE change_request_id = :id",
                 "DELETE FROM change_request WHERE change_request_id = :id");
