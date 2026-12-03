@@ -97,6 +97,19 @@ BEGIN
   EXECUTE format($q$ INSERT INTO project_row_diff(table_name,primary_key,different_columns) SELECT %L,CASE WHEN s.%s IS NULL THEN concat_ws('|',p.%s) ELSE concat_ws('|',s.%s) END,CASE WHEN s.%s IS NULL THEN '<missing in project>' WHEN p.%s IS NULL THEN '<missing in public>' ELSE array_to_string(array_remove(ARRAY[%s],NULL),',') END FROM public.%I p FULL JOIN project.%I s ON %s WHERE s.%s IS NULL OR p.%s IS NULL OR (%s) $q$,t,pk_service_first,pk_public,pk_service,pk_service_first,pk_public_first,diff_columns,t,t,pk_join,pk_service_first,pk_public_first,diff_condition);
  END LOOP;
 END $$;
+-- Only the local migration wrapper may allow the new MSA-only default column.
+-- The row comparison above still checks every shared column, and all migrated
+-- legacy project rates must keep is_project_override=false.
+\if :{?local_msa_extras}
+DO $$
+BEGIN
+ IF EXISTS (SELECT 1 FROM project_column_diff WHERE table_name='rate_card_version' AND side='service_only' AND column_name='is_project_override') THEN
+   IF NOT EXISTS (SELECT 1 FROM project.rate_card_version WHERE is_project_override IS DISTINCT FROM false) THEN
+     DELETE FROM project_column_diff WHERE table_name='rate_card_version' AND side='service_only' AND column_name='is_project_override';
+   END IF;
+ END IF;
+END $$;
+\endif
 SELECT table_name,side,column_name FROM project_column_diff ORDER BY table_name,side,column_name;
 SELECT table_name,primary_key,different_columns FROM project_row_diff ORDER BY table_name,primary_key;
 
