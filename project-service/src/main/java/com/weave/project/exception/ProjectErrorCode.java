@@ -54,6 +54,7 @@ public enum ProjectErrorCode implements ErrorCode {
     BASELINE_EMPTY(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_EMPTY", "기준선에 넣을 문서를 하나 이상 골라 주세요.", false),
     BASELINE_DOCUMENT_NOT_FOUND(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_DOCUMENT_NOT_FOUND", "기준선에 들어 있지 않은 문서입니다.", false),
     DOCUMENT_USED_IN_BASELINE_HISTORY(HttpStatus.BAD_REQUEST, "PROJECT_DOCUMENT_USED_IN_BASELINE_HISTORY", "과거 기준선에 쓰인 문서는 기록을 지키기 위해 완전 삭제할 수 없습니다.", false),
+    DOCUMENT_DUPLICATE_FILE(HttpStatus.CONFLICT, "PROJECT_DOCUMENT_DUPLICATE_FILE", "같은 파일이 이미 올라가 있습니다.", false),
     DOCUMENT_SUBTYPE_MISMATCH(HttpStatus.BAD_REQUEST, "PROJECT_DOCUMENT_SUBTYPE_MISMATCH", "세부 유형과 문서 유형이 맞지 않습니다.", false),
     BASELINE_ROLE_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_ROLE_NOT_ALLOWED", "회의·보고·참고 문서는 참고용으로만 기준선에 넣을 수 있습니다.", false),
     DOCUMENT_IN_CURRENT_BASELINE(HttpStatus.BAD_REQUEST, "PROJECT_DOCUMENT_IN_CURRENT_BASELINE", "현재 기준선에 포함된 문서는 삭제할 수 없습니다. 기준선에서 먼저 빼 주세요.", false),

@@ -72,6 +72,7 @@ public class DocumentService {
         FileObject file = request.documentType().isImpactOnly()
                 ? fileObjectService.getImpactWorkbookFile(project, request.fileObjectId())
                 : fileObjectService.getContractDocumentFile(project, request.fileObjectId());
+        rejectDuplicateFile(project, file);
         if (request.documentSubtype() != null && request.documentSubtype().documentType() != request.documentType()) {
             throw new BusinessException(ProjectErrorCode.DOCUMENT_SUBTYPE_MISMATCH);
         }
@@ -93,6 +94,7 @@ public class DocumentService {
         FileObject file = document.getDocumentType().isImpactOnly()
                 ? fileObjectService.getImpactWorkbookFile(project, request.fileObjectId())
                 : fileObjectService.getContractDocumentFile(project, request.fileObjectId());
+        rejectDuplicateFile(project, file);
         int versionNo = documentVersionRepository.findMaxVersionNo(document) + 1;
         // 이름이 첫 파일 이름(…-v1.0)이면 새 버전 파일 이름을 따라가게 해 화면마다 이름이 달라지지 않게 한다
         document.followVersionFilename(file.getOriginalFilename());
@@ -263,6 +265,22 @@ public class DocumentService {
     private Document getTrashed(Project project, UUID documentId) {
         return documentRepository.findByDocumentIdAndProjectAndDeletedAtIsNotNull(documentId, project)
                 .orElseThrow(() -> new BusinessException(ProjectErrorCode.DOCUMENT_NOT_FOUND));
+    }
+
+    /** 같은 내용의 파일(sha256)을 두 번 올리지 않게 막는다. 어느 문서·버전에 있는지 알려 준다 (휴지통이면 복원 안내) */
+    private void rejectDuplicateFile(Project project, FileObject file) {
+        if (file == null || file.getSha256() == null) {
+            return;
+        }
+        documentVersionRepository.findSameFileInProject(project, file.getSha256()).stream()
+                .filter(v -> !v.getFileObject().getFileObjectId().equals(file.getFileObjectId()))
+                .findFirst()
+                .ifPresent(v -> {
+                    Document d = v.getDocument();
+                    throw new BusinessException(ProjectErrorCode.DOCUMENT_DUPLICATE_FILE, d.isDeleted()
+                            ? "같은 파일이 휴지통의 " + d.getDocumentTitle() + " (" + d.getDocumentCode() + ") V" + v.getDocumentVersionNo() + "에 있어요. 휴지통에서 복원해 주세요."
+                            : "같은 파일이 이미 " + d.getDocumentTitle() + " (" + d.getDocumentCode() + ") V" + v.getDocumentVersionNo() + "로 올라가 있어요.");
+                });
     }
 
     /** 프로젝트 안의 문서 버전. 문서나 버전이 없으면 PROJECT_DOCUMENT_VERSION_NOT_FOUND */

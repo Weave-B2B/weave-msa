@@ -262,4 +262,25 @@ class DocumentServiceTest {
         org.junit.jupiter.api.Assertions.assertThrows(com.weave.global.exception.BusinessException.class,
                 () -> service.restore(project.getProjectId(), documentId, pm));
     }
+
+    @Test
+    void 같은_파일을_다시_올리면_어느_문서에_있는지_알려_주고_거절한다() {
+        FileObject file = mock(FileObject.class);
+        when(file.getSha256()).thenReturn("a".repeat(64));
+        when(file.getFileObjectId()).thenReturn(UUID.randomUUID());
+        when(fileObjectService.getContractDocumentFile(project, fileId)).thenReturn(file);
+        Document existing = Document.create(project, "FSP-VD-001-v1.0", DocumentType.FUNCTIONAL_SPEC, "FSP-001", pm.companyMemberId());
+        FileObject other = mock(FileObject.class);
+        when(other.getFileObjectId()).thenReturn(UUID.randomUUID());
+        DocumentVersion v = DocumentVersion.create(existing, other, 1, com.weave.project.entity.enums.DocumentApprovalStatus.DRAFT, null, null, pm.companyMemberId());
+        when(documentVersionRepository.findSameFileInProject(project, "a".repeat(64))).thenReturn(java.util.List.of(v));
+
+        com.weave.global.exception.BusinessException e = org.junit.jupiter.api.Assertions.assertThrows(
+                com.weave.global.exception.BusinessException.class,
+                () -> service.create(project.getProjectId(), pm, new DocumentCreateRequest("새 이름", DocumentType.FUNCTIONAL_SPEC, fileId, null, null, null)));
+
+        assertEquals(com.weave.project.exception.ProjectErrorCode.DOCUMENT_DUPLICATE_FILE, e.getErrorCode());
+        org.junit.jupiter.api.Assertions.assertTrue(e.getMessage().contains("FSP-001"));
+        org.mockito.Mockito.verify(documentRepository, org.mockito.Mockito.never()).save(any(Document.class));
+    }
 }
