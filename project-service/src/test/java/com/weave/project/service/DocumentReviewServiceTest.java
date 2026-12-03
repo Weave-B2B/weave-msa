@@ -168,7 +168,7 @@ class DocumentReviewServiceTest {
     }
 
     @Test @DisplayName("실행 중인 동일 조합은 거절하고 완료 결과는 재사용한다")
-    void rejectsRunningAndReusesCompletedReview() {
+    void resumesRunningAndReusesCompletedReview() {
         DocumentVersion v = version(document("SOW", DocumentType.SOW), 1, true);
         inProject(v);
         LocalDate asOf = LocalDate.of(2026, 11, 1);
@@ -177,7 +177,12 @@ class DocumentReviewServiceTest {
                 java.time.OffsetDateTime.now(clock));
         when(reviewRepository.findByProjectIdAndTargetKeyOrderByRequestedAtDesc(project.getProjectId(), key)).thenReturn(List.of(running));
         CreateRequest req = new CreateRequest(List.of(v.getDocumentVersionId()), asOf, false);
-        assertCode(() -> service.request(project.getProjectId(), pm, req), ProjectErrorCode.DOCUMENT_REVIEW_ALREADY_RUNNING);
+        var resumed = service.request(project.getProjectId(), pm, req);
+        assertThat(resumed.documentReviewId()).isEqualTo(running.getDocumentReviewId());
+        assertThat(resumed.status()).isEqualTo("QUEUED");
+        verify(reviewRepository, never()).saveAndFlush(any());
+        var forced = service.request(project.getProjectId(), pm, new CreateRequest(List.of(v.getDocumentVersionId()), asOf, true));
+        assertThat(forced.documentReviewId()).isEqualTo(running.getDocumentReviewId());
 
         String targets = "[{\"documentVersionId\":\"" + v.getDocumentVersionId() + "\",\"documentId\":\""
                 + v.getDocument().getDocumentId() + "\",\"documentVersionNo\":1}]";

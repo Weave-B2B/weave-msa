@@ -103,8 +103,10 @@ public class DocumentReviewService {
         String targetKey = targetKey(ids, asOf);
 
         List<DocumentReview> same = reviewRepository.findByProjectIdAndTargetKeyOrderByRequestedAtDesc(projectId, targetKey);
-        if (same.stream().anyMatch(r -> r.getReviewStatus().isRunning())) {
-            throw new BusinessException(ProjectErrorCode.DOCUMENT_REVIEW_ALREADY_RUNNING);
+        // 같은 조합이 이미 진행 중이면 새로 만들지 않고 그 검토를 돌려준다(화면을 나갔다 다시 들어와도 진행 상황을 이어 본다)
+        var running = same.stream().filter(r -> r.getReviewStatus().isRunning()).findFirst();
+        if (running.isPresent()) {
+            return toResponse(running.get(), false);
         }
         if (!req.force()) {
             for (DocumentReview prior : same) {
