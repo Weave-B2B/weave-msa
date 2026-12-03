@@ -32,6 +32,9 @@ public class MailConnection {
     @Column(name = "refresh_token_enc", nullable = false, columnDefinition = "text")
     private String refreshTokenEnc;
 
+    @Column(name = "compose_granted", nullable = false)
+    private boolean composeGranted;
+
     // 마지막으로 반영한 Gmail historyId. 다음 동기화의 시작점
     @Column(name = "last_history_id")
     private Long lastHistoryId;
@@ -79,8 +82,23 @@ public class MailConnection {
         this.refreshTokenEnc = refreshTokenEnc;
         this.connectionStatus = MailConnectionStatus.ACTIVE;
         this.lastHistoryId = null;
+        this.composeGranted = false;
         this.tokenIssuedAt = now;
         this.updatedAt = now;
+    }
+
+    /** 추가 동의에서는 수집 위치·watch·연결 상태를 초기화하지 않는다. */
+    public void upgradeComposePermission(String refreshTokenEnc, OffsetDateTime now) {
+        if (!java.util.Objects.equals(this.refreshTokenEnc, refreshTokenEnc)) {
+            this.refreshTokenEnc = refreshTokenEnc;
+            this.tokenIssuedAt = now;
+        }
+        this.composeGranted = true;
+        this.updatedAt = now;
+    }
+
+    public boolean canCompose() {
+        return isActive() && composeGranted;
     }
 
     public void watchRegistered(long historyId, OffsetDateTime expiresAt, OffsetDateTime now) {

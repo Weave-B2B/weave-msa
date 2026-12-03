@@ -67,15 +67,35 @@ public class MailConnectionService {
         return new AuthorizeUrlResponse(gmailApiClient.authorizationUrl(stateCodec.issue(companyMemberId), loginHint));
     }
 
-    /** OAuth 콜백: state로 구성원을 확인하고 토큰을 저장한 뒤 watch를 등록한다 */
+    /** 기존 연결의 초안 작성 권한만 추가로 요청한다. */
+    public AuthorizeUrlResponse authorizeComposeUrl(UUID companyMemberId) {
+        requireConfigured();
+        requireMember(companyMemberId);
+        MailConnection connection = connectionRepository.findByCompanyMemberId(companyMemberId)
+                .orElseThrow(() -> new BusinessException(MailErrorCode.CONNECTION_NOT_FOUND));
+        if (!connection.isActive()) {
+            throw new BusinessException(MailErrorCode.CONNECTION_REVOKED);
+        }
+        String state = stateCodec.issueCompose(companyMemberId, connection.getMailConnectionId());
+        return new AuthorizeUrlResponse(gmailApiClient.authorizationUrl(state, connection.getEmailAddress(), true));
+    }
+
+    /** OAuth 콜백: state로 구성원과 요청 목적을 확인한다. */
     @Transactional
     public MailConnectionView completeConnection(String code, String state) {
         requireConfigured();
-        UUID memberId = stateCodec.verify(state);
+        OAuthStateCodec.VerifiedState request = stateCodec.verifyRequest(state);
+        UUID memberId = request.memberId();
         if (!StringUtils.hasText(code)) {
             throw new BusinessException(MailErrorCode.OAUTH_STATE_INVALID);
         }
+        if (request.composeUpgrade()) {
+            return completeComposeUpgrade(code, request);
+        }
         OAuthGrant grant = gmailApiClient.exchangeCode(code);
+        if (!grant.scopes().isEmpty() && !grant.scopes().contains(GmailApiClient.READ_SCOPE)) {
+            throw new BusinessException(MailErrorCode.OAUTH_READ_SCOPE_REQUIRED);
+        }
         if (!StringUtils.hasText(grant.refreshToken())) {
             throw new BusinessException(MailErrorCode.OAUTH_NO_REFRESH_TOKEN);
         }
@@ -86,6 +106,7 @@ public class MailConnectionService {
         String encrypted = tokenCipher.encrypt(grant.refreshToken());
         OffsetDateTime now = now();
 
+        Optional<MailConnection> existing = connectionRepository.findForUpdateByCompanyMemberId(memberId);
         Optional<MailConnection> byEmail = connectionRepository.findByEmailAddress(email);
         if (byEmail.isPresent() && !byEmail.get().getCompanyMemberId().equals(memberId)) {
             MailConnection other = byEmail.get();
@@ -99,7 +120,6 @@ public class MailConnectionService {
             connectionRepository.flush();
             log.info("[Gmail] 해제된 다른 구성원의 연결 삭제 후 재연결. 삭제 mailConnectionId={}", other.getMailConnectionId());
         }
-        Optional<MailConnection> existing = connectionRepository.findByCompanyMemberId(memberId);
         // 만료 등으로 끊겼던 같은 Gmail을 다시 연결하면 그 기간의 메일을 보완 수집한다 (재연결 전 값으로 계산).
         // 사용자가 직접 해제(REVOKED)했던 기간은 수집하지 않는다
         Integer backfillDays = existing.filter(c -> c.getEmailAddress().equals(email)
@@ -124,6 +144,32 @@ public class MailConnectionService {
         return MailConnectionView.from(connection, now, properties.refreshTokenTtlDays());
     }
 
+    private MailConnectionView completeComposeUpgrade(String code, OAuthStateCodec.VerifiedState request) {
+        MailConnection connection = connectionRepository.findForUpdateByCompanyMemberId(request.memberId())
+                .filter(c -> c.isActive() && request.composeConnectionId().equals(c.getMailConnectionId()))
+                .orElseThrow(() -> new BusinessException(MailErrorCode.OAUTH_SCOPE_UPGRADE_FAILED));
+        OAuthGrant grant;
+        try {
+            grant = gmailApiClient.exchangeCode(code);
+            if (!grant.emailVerified()
+                    || !connection.getEmailAddress().equals(MailConnection.normalize(grant.email()))
+                    || !grant.hasComposeScopes()
+                    || !StringUtils.hasText(grant.refreshToken())
+                    || !gmailApiClient.verifyComposeToken(grant.refreshToken(), connection.getEmailAddress())) {
+                throw new BusinessException(MailErrorCode.OAUTH_SCOPE_UPGRADE_FAILED);
+            }
+        } catch (GmailApiException | GmailTokenRevokedException e) {
+            throw new BusinessException(MailErrorCode.OAUTH_SCOPE_UPGRADE_FAILED);
+        }
+        // 검증 성공 전에는 기존 연결·토큰·수집 위치를 바꾸지 않는다.
+        String oldToken = tokenCipher.decrypt(connection.getRefreshTokenEnc());
+        String encrypted = grant.refreshToken().equals(oldToken)
+                ? connection.getRefreshTokenEnc() : tokenCipher.encrypt(grant.refreshToken());
+        OffsetDateTime now = now();
+        connection.upgradeComposePermission(encrypted, now);
+        return MailConnectionView.from(connection, now, properties.refreshTokenTtlDays());
+    }
+
     @Transactional(readOnly = true)
     public Optional<MailConnectionView> getConnection(UUID companyMemberId) {
         requireMember(companyMemberId);
@@ -135,7 +181,7 @@ public class MailConnectionService {
     @Transactional
     public void disconnect(UUID companyMemberId) {
         requireMember(companyMemberId);
-        MailConnection connection = connectionRepository.findByCompanyMemberId(companyMemberId)
+        MailConnection connection = connectionRepository.findForUpdateByCompanyMemberId(companyMemberId)
                 .orElseThrow(() -> new BusinessException(MailErrorCode.CONNECTION_NOT_FOUND));
         // 만료된 토큰은 Google 호출이 의미 없으므로 상태만 바꾼다
         if (connection.getConnectionStatus() != MailConnectionStatus.REVOKED
@@ -181,10 +227,10 @@ public class MailConnectionService {
 
     /** 스케줄러용: 연결을 다시 읽어 watch 갱신 */
     @Transactional
-    public void renewWatch(UUID mailConnectionId, String refreshToken) {
-        connectionRepository.findById(mailConnectionId)
+    public void renewWatch(UUID mailConnectionId) {
+        connectionRepository.findForSync(mailConnectionId)
                 .filter(MailConnection::isActive)
-                .ifPresent(c -> registerWatch(c, refreshToken));
+                .ifPresent(c -> registerWatch(c, tokenCipher.decrypt(c.getRefreshTokenEnc())));
     }
 
     /**

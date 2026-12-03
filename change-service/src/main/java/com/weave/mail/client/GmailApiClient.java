@@ -42,7 +42,10 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class GmailApiClient {
 
-    static final List<String> SCOPES = List.of("openid", "email", "https://www.googleapis.com/auth/gmail.readonly");
+    public static final String READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
+    public static final String COMPOSE_SCOPE = "https://www.googleapis.com/auth/gmail.compose";
+    static final List<String> SCOPES = List.of("openid", "email", READ_SCOPE);
+    private static final List<String> COMPOSE_SCOPES = List.of("openid", "email", READ_SCOPE, COMPOSE_SCOPE);
     private static final String USER = "me";
     private static final String REVOKE_URL = "https://oauth2.googleapis.com/revoke";
 
@@ -53,8 +56,13 @@ public class GmailApiClient {
 
     /** 오프라인 접근(refresh token)과 동의 화면을 강제한 인가 URL. loginHint가 있으면 그 계정을 미리 고른다(재연결) */
     public String authorizationUrl(String state, String loginHint) {
+        return authorizationUrl(state, loginHint, false);
+    }
+
+    /** 초안 작성 기능을 사용할 때만 추가 권한을 요청한다. */
+    public String authorizationUrl(String state, String loginHint, boolean compose) {
         GoogleAuthorizationCodeRequestUrl url = new GoogleAuthorizationCodeRequestUrl(
-                properties.clientId(), properties.redirectUri(), SCOPES)
+                properties.clientId(), properties.redirectUri(), compose ? COMPOSE_SCOPES : SCOPES)
                 .setAccessType("offline")
                 .setState(state);
         url.set("prompt", "consent");
@@ -70,10 +78,11 @@ public class GmailApiClient {
         try {
             GoogleTokenResponse response = new GoogleAuthorizationCodeTokenRequest(TRANSPORT, JSON,
                     properties.clientId(), properties.clientSecret(), code, properties.redirectUri()).execute();
-            GoogleIdToken.Payload payload = response.parseIdToken().getPayload();
-            String email = payload.getEmail();
-            boolean verified = Boolean.TRUE.equals(payload.getEmailVerified());
-            return new OAuthGrant(response.getRefreshToken(), email, verified);
+            GoogleIdToken idToken = response.parseIdToken();
+            GoogleIdToken.Payload payload = idToken == null ? null : idToken.getPayload();
+            String email = payload == null ? null : payload.getEmail();
+            boolean verified = payload != null && Boolean.TRUE.equals(payload.getEmailVerified());
+            return new OAuthGrant(response.getRefreshToken(), email, verified, parseScopes(response.getScope()));
         } catch (IOException e) {
             throw new GmailApiException("인가 코드 교환 실패", e);
         }
@@ -195,10 +204,33 @@ public class GmailApiClient {
         }
     }
 
+    /** 새 토큰 교체 전에 실제 갱신 권한과 동일 Gmail 계정을 확인한다. */
+    public boolean verifyComposeToken(String refreshToken, String expectedEmail) {
+        GoogleTokenResponse refreshed = refreshTokenResponse(refreshToken);
+        if (!parseScopes(refreshed.getScope()).containsAll(Set.of(READ_SCOPE, COMPOSE_SCOPE))) {
+            return false; // 권한 증거가 없거나 일부만 부여되면 기존 토큰 보존
+        }
+        try {
+            String email = gmail(refreshed.getAccessToken()).users().getProfile(USER).execute().getEmailAddress();
+            return expectedEmail != null && expectedEmail.equalsIgnoreCase(email);
+        } catch (IOException e) {
+            throw new GmailApiException("추가 권한 토큰 검증 실패", e);
+        }
+    }
+
+    private static Set<String> parseScopes(String value) {
+        return value == null || value.isBlank() ? Set.of()
+                : Set.copyOf(java.util.Arrays.asList(value.trim().split("\\s+")));
+    }
+
     private String accessToken(String refreshToken) {
+        return refreshTokenResponse(refreshToken).getAccessToken();
+    }
+
+    private GoogleTokenResponse refreshTokenResponse(String refreshToken) {
         try {
             return new GoogleRefreshTokenRequest(TRANSPORT, JSON, refreshToken,
-                    properties.clientId(), properties.clientSecret()).execute().getAccessToken();
+                    properties.clientId(), properties.clientSecret()).execute();
         } catch (TokenResponseException e) {
             if (e.getDetails() != null && "invalid_grant".equals(e.getDetails().getError())) {
                 throw new GmailTokenRevokedException("refresh token 폐기(invalid_grant)");
@@ -221,7 +253,14 @@ public class GmailApiClient {
         T apply(Gmail gmail) throws IOException;
     }
 
-    public record OAuthGrant(String refreshToken, String email, boolean emailVerified) {
+    public record OAuthGrant(String refreshToken, String email, boolean emailVerified, Set<String> scopes) {
+        public OAuthGrant {
+            scopes = scopes == null ? Set.of() : Set.copyOf(scopes);
+        }
+
+        public boolean hasComposeScopes() {
+            return scopes.containsAll(Set.of(READ_SCOPE, COMPOSE_SCOPE));
+        }
     }
 
     public record WatchResult(long historyId, Instant expiresAt) {

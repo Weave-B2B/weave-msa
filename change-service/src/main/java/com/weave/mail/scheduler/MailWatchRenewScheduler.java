@@ -6,7 +6,6 @@ import com.weave.mail.entity.MailConnectionStatus;
 import com.weave.mail.repository.MailConnectionRepository;
 import com.weave.mail.service.MailConnectionService;
 import com.weave.mail.service.MailSyncService;
-import com.weave.mail.service.TokenCipher;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import lombok.RequiredArgsConstructor;
@@ -27,7 +26,6 @@ public class MailWatchRenewScheduler {
     private final MailConnectionRepository connectionRepository;
     private final MailConnectionService connectionService;
     private final MailSyncService syncService;
-    private final TokenCipher tokenCipher;
     private final Clock clock;
 
     @Scheduled(cron = "${app.gmail.watch-renew-cron:0 0 3 * * *}", zone = "Asia/Seoul")
@@ -38,7 +36,7 @@ public class MailWatchRenewScheduler {
         OffsetDateTime before = OffsetDateTime.now(clock).plusDays(2);
         for (MailConnection c : connectionRepository.findWatchRenewalTargets(MailConnectionStatus.ACTIVE, before)) {
             try {
-                connectionService.renewWatch(c.getMailConnectionId(), tokenCipher.decrypt(c.getRefreshTokenEnc()));
+                connectionService.renewWatch(c.getMailConnectionId());
             } catch (RuntimeException e) {
                 log.warn("[Gmail] watch 갱신 실패. mailConnectionId={}, error={}",
                         c.getMailConnectionId(), e.getClass().getSimpleName());

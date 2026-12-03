@@ -24,6 +24,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -49,11 +50,14 @@ class MailConnectionServiceTest {
     @BeforeEach
     void setUp() {
         when(properties.oauthConfigured()).thenReturn(true);
-        when(stateCodec.verify("state")).thenReturn(me);
-        when(gmail.exchangeCode("code")).thenReturn(new OAuthGrant("rt", "PM@weave.io", true));
+        when(properties.refreshTokenTtlDays()).thenReturn(null);
+        when(stateCodec.verifyRequest("state")).thenReturn(new OAuthStateCodec.VerifiedState(me, null));
+        when(gmail.exchangeCode("code")).thenReturn(new OAuthGrant("rt", "PM@weave.io", true,
+                Set.of(GmailApiClient.READ_SCOPE)));
         when(cipher.encrypt("rt")).thenReturn("enc");
         when(connections.findByEmailAddress("pm@weave.io")).thenReturn(Optional.of(other));
         when(connections.findByCompanyMemberId(me)).thenReturn(Optional.empty());
+        when(connections.findForUpdateByCompanyMemberId(me)).thenReturn(Optional.empty());
         when(connections.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
     }
 
@@ -96,7 +100,7 @@ class MailConnectionServiceTest {
         mine.expire(now.minusDays(2));
         ReflectionTestUtils.setField(mine, "mailConnectionId", UUID.randomUUID());
         when(connections.findByEmailAddress("pm@weave.io")).thenReturn(Optional.of(mine));
-        when(connections.findByCompanyMemberId(me)).thenReturn(Optional.of(mine));
+        when(connections.findForUpdateByCompanyMemberId(me)).thenReturn(Optional.of(mine));
 
         var view = service.completeConnection("code", "state");
 
@@ -110,11 +114,117 @@ class MailConnectionServiceTest {
         MailConnection mine = MailConnection.connect(me, "pm@weave.io", "old", now.minusDays(9));
         mine.revoke(now.minusDays(2));
         when(connections.findByEmailAddress("pm@weave.io")).thenReturn(Optional.of(mine));
-        when(connections.findByCompanyMemberId(me)).thenReturn(Optional.of(mine));
+        when(connections.findForUpdateByCompanyMemberId(me)).thenReturn(Optional.of(mine));
 
         service.completeConnection("code", "state");
 
         verify(events, never()).publishEvent(any(Object.class));
+    }
+
+    private MailConnection composeConnection() {
+        MailConnection mine = MailConnection.connect(me, "pm@weave.io", "old", now.minusDays(3));
+        ReflectionTestUtils.setField(mine, "mailConnectionId", UUID.randomUUID());
+        mine.synced(42L, now.minusHours(1));
+        mine.watchRegistered(42L, now.plusDays(2), now.minusHours(1));
+        when(connections.findForUpdateByCompanyMemberId(me)).thenReturn(Optional.of(mine));
+        when(connections.findByCompanyMemberId(me)).thenReturn(Optional.of(mine));
+        when(stateCodec.verifyRequest("compose-state"))
+                .thenReturn(new OAuthStateCodec.VerifiedState(me, mine.getMailConnectionId()));
+        when(gmail.exchangeCode("code")).thenReturn(new OAuthGrant("rt", "pm@weave.io", true,
+                Set.of(GmailApiClient.READ_SCOPE, GmailApiClient.COMPOSE_SCOPE)));
+        when(cipher.decrypt("old")).thenReturn("old-rt");
+        return mine;
+    }
+
+    @Test
+    void 초안_권한은_별도의_인가_URL에서만_요청한다() {
+        MailConnection mine = composeConnection();
+        when(stateCodec.issueCompose(me, mine.getMailConnectionId())).thenReturn("compose-state");
+        service.authorizeComposeUrl(me);
+        verify(gmail).authorizationUrl("compose-state", "pm@weave.io", true);
+        verify(gmail, never()).exchangeCode(any());
+        assertThat(mine.canCompose()).isFalse();
+    }
+
+    @Test
+    void 추가_권한_검증_성공시_토큰만_갱신하고_수집_위치를_보존한다() {
+        MailConnection mine = composeConnection();
+        when(gmail.verifyComposeToken("rt", "pm@weave.io")).thenReturn(true);
+
+        var view = service.completeConnection("code", "compose-state");
+
+        assertThat(view.canCompose()).isTrue();
+        assertThat(mine.getRefreshTokenEnc()).isEqualTo("enc");
+        assertThat(mine.getLastHistoryId()).isEqualTo(42L);
+        assertThat(mine.getLastSyncedAt()).isEqualTo(now.minusHours(1));
+        assertThat(mine.getWatchExpiresAt()).isEqualTo(now.plusDays(2));
+        assertThat(mine.getTokenIssuedAt()).isEqualTo(now);
+        verify(gmail, never()).watch(any());
+        verify(events, never()).publishEvent(any(Object.class));
+        verify(rules, never()).deleteAll(any());
+    }
+
+    @Test
+    void 읽기_또는_초안_권한을_일부만_동의하면_기존_연결을_보존한다() {
+        MailConnection mine = composeConnection();
+        for (String scope : Set.of(GmailApiClient.READ_SCOPE, GmailApiClient.COMPOSE_SCOPE)) {
+            when(gmail.exchangeCode("code")).thenReturn(new OAuthGrant("rt", "pm@weave.io", true, Set.of(scope)));
+            assertUpgradeFailed();
+        }
+        assertThat(mine.getRefreshTokenEnc()).isEqualTo("old");
+        assertThat(mine.canCompose()).isFalse();
+        assertThat(mine.getLastHistoryId()).isEqualTo(42L);
+        assertThat(mine.isActive()).isTrue();
+        verify(gmail, never()).verifyComposeToken(any(), any());
+    }
+
+    @Test
+    void 다른_Gmail_계정으로_추가_동의하면_교체하지_않는다() {
+        MailConnection mine = composeConnection();
+        when(gmail.exchangeCode("code")).thenReturn(new OAuthGrant("rt", "different@weave.io", true,
+                Set.of(GmailApiClient.READ_SCOPE, GmailApiClient.COMPOSE_SCOPE)));
+        assertUpgradeFailed();
+        assertThat(mine.getRefreshTokenEnc()).isEqualTo("old");
+        assertThat(mine.getEmailAddress()).isEqualTo("pm@weave.io");
+    }
+
+    @Test
+    void 토큰_갱신_또는_권한_검증_실패시_기존_토큰을_보존한다() {
+        MailConnection mine = composeConnection();
+        when(gmail.verifyComposeToken("rt", "pm@weave.io")).thenReturn(false)
+                .thenThrow(new com.weave.mail.exception.GmailTokenRevokedException("invalid_grant"));
+        assertUpgradeFailed();
+        assertUpgradeFailed();
+        assertThat(mine.getRefreshTokenEnc()).isEqualTo("old");
+        assertThat(mine.isActive()).isTrue();
+        assertThat(mine.getLastHistoryId()).isEqualTo(42L);
+    }
+
+    @Test
+    void refresh_token_누락시_기존_연결을_보존한다() {
+        MailConnection mine = composeConnection();
+        when(gmail.exchangeCode("code")).thenReturn(new OAuthGrant(null, "pm@weave.io", true,
+                Set.of(GmailApiClient.READ_SCOPE, GmailApiClient.COMPOSE_SCOPE)));
+        assertUpgradeFailed();
+        assertThat(mine.getRefreshTokenEnc()).isEqualTo("old");
+        assertThat(mine.canCompose()).isFalse();
+    }
+
+    @Test
+    void 같은_refresh_token을_받으면_발급_시각을_유지한다() {
+        MailConnection mine = composeConnection();
+        when(cipher.decrypt("old")).thenReturn("rt");
+        when(gmail.verifyComposeToken("rt", "pm@weave.io")).thenReturn(true);
+
+        assertThat(service.completeConnection("code", "compose-state").canCompose()).isTrue();
+        assertThat(mine.getRefreshTokenEnc()).isEqualTo("old");
+        assertThat(mine.getTokenIssuedAt()).isEqualTo(now.minusDays(3));
+    }
+
+    private void assertUpgradeFailed() {
+        assertThatThrownBy(() -> service.completeConnection("code", "compose-state"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(MailErrorCode.OAUTH_SCOPE_UPGRADE_FAILED));
     }
 
     @Test
