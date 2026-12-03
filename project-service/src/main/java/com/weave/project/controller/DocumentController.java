@@ -71,7 +71,34 @@ public class DocumentController {
         return documentService.checkName(projectId, member, documentTitle);
     }
 
-    /** 문서 삭제 (소프트 삭제). 현재 기준선에 포함된 문서는 거절 */
+    /** 같은 내용의 파일이 이미 있는지 — 파일을 고른 순간 화면이 미리 확인 (sha256 소문자 16진수) */
+    @GetMapping("/duplicate-check")
+    public com.weave.project.dto.DuplicateFileResponse duplicateCheck(@PathVariable UUID projectId, CurrentMember member,
+                                                                      @RequestParam String sha256) {
+        return documentService.checkDuplicate(projectId, member, sha256);
+    }
+
+    /** 휴지통 — 삭제한 문서 */
+    @GetMapping("/trash")
+    public java.util.List<com.weave.project.dto.DocumentTrashResponse> trash(@PathVariable UUID projectId, CurrentMember member) {
+        return documentService.listTrash(projectId, member);
+    }
+
+    /** 휴지통에서 복원 */
+    @PostMapping("/{documentId}/restore")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void restore(@PathVariable UUID projectId, @PathVariable UUID documentId, CurrentMember member) {
+        documentService.restore(projectId, documentId, member);
+    }
+
+    /** 완전 삭제 — 휴지통에 있는 문서만. 과거 기준선에 쓰인 문서는 거절 */
+    @DeleteMapping("/{documentId}/permanent")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void purge(@PathVariable UUID projectId, @PathVariable UUID documentId, CurrentMember member) {
+        documentService.purge(projectId, documentId, member);
+    }
+
+    /** 문서 삭제 (휴지통으로 이동). 현재 기준선에 포함된 문서는 거절 */
     @DeleteMapping("/{documentId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable UUID projectId, @PathVariable UUID documentId, CurrentMember member) {

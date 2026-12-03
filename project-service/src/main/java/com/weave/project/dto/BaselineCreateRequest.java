@@ -15,6 +15,7 @@ import java.util.UUID;
  * @param baselineEffectiveDate 기준 적용일. 비우면 오늘
  * @param changeReason          변경 사유 (화면에 입력칸이 없어 선택)
  * @param changeAgreementId     E 최종 합의로 만드는 경우 그 합의 ID (선택)
+ * @param expectedCurrentBaselineId 화면이 변경안을 시작할 때 본 현재 기준선. 그 사이 바뀌었으면 거절(BASELINE_OUTDATED). 비우면 검사하지 않음
  */
 public record BaselineCreateRequest(
         List<@NotNull @Valid BaselineDocumentInput> documents,
@@ -22,10 +23,13 @@ public record BaselineCreateRequest(
         LocalDate baselineEffectiveDate,
         @Size(max = 2000) String changeReason,
         UUID changeAgreementId,
-        Boolean confirmBaselineDocuments
+        Boolean confirmBaselineDocuments,
+        UUID expectedCurrentBaselineId
 ) {
     public BaselineCreateRequest(List<BaselineDocumentInput> documents, List<UUID> documentVersionIds,
-                                 LocalDate date, String reason, UUID agreement) { this(documents, documentVersionIds, date, reason, agreement, null); }
+                                 LocalDate date, String reason, UUID agreement) { this(documents, documentVersionIds, date, reason, agreement, null, null); }
+    public BaselineCreateRequest(List<BaselineDocumentInput> documents, List<UUID> documentVersionIds,
+                                 LocalDate date, String reason, UUID agreement, Boolean confirm) { this(documents, documentVersionIds, date, reason, agreement, confirm, null); }
     public boolean confirms() { return Boolean.TRUE.equals(confirmBaselineDocuments); }
     /** documents가 있으면 그것을, 없으면 documentVersionIds를 BASELINE으로 */
     public List<BaselineDocumentInput> resolvedDocuments() {

@@ -39,6 +39,7 @@ public class FileObjectService {
     private final FileObjectRepository fileObjectRepository;
     private final ObjectStorage objectStorage;
     private final ProjectAccessChecker accessChecker;
+    private final com.weave.project.repository.DocumentVersionRepository documentVersionRepository;
 
     /** A-08 업로드 URL 발급 (프로젝트 멤버) */
     @Transactional
@@ -50,6 +51,16 @@ public class FileObjectService {
                 || request.sizeBytes() > MAX_WORKBOOK_BYTES
                 : !ALLOWED_MIME_TYPES.contains(request.mimeType())) {
             throw new BusinessException(ProjectErrorCode.FILE_TYPE_NOT_ALLOWED);
+        }
+
+        // 문서·일정 자료는 같은 내용의 파일을 저장소에 두 번 올리지 않는다 (등록 때도 한 번 더 확인)
+        if ((impact || request.filePurpose() == FilePurpose.CONTRACT_DOCUMENT) && request.sha256() != null) {
+            documentVersionRepository.findSameFileInProject(project, request.sha256()).stream().findFirst().ifPresent(v -> {
+                var d = v.getDocument();
+                throw new BusinessException(ProjectErrorCode.DOCUMENT_DUPLICATE_FILE, d.isDeleted()
+                        ? "같은 내용의 파일이 휴지통에 있는 " + d.getDocumentCode() + " 문서의 V" + v.getDocumentVersionNo() + "(" + v.getFileObject().getOriginalFilename() + ")로 올라가 있어요. 휴지통에서 복원해 주세요."
+                        : "같은 내용의 파일이 이미 " + d.getDocumentCode() + " 문서의 V" + v.getDocumentVersionNo() + "(" + v.getFileObject().getOriginalFilename() + ")로 올라가 있어요.");
+            });
         }
 
         // 키: {companyId}/{projectId}/{임의 UUID} — 원본 파일명은 키에 넣지 않는다

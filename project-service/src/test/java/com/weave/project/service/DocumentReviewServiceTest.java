@@ -168,7 +168,7 @@ class DocumentReviewServiceTest {
     }
 
     @Test @DisplayName("실행 중인 동일 조합은 거절하고 완료 결과는 재사용한다")
-    void rejectsRunningAndReusesCompletedReview() {
+    void resumesRunningAndReusesCompletedReview() {
         DocumentVersion v = version(document("SOW", DocumentType.SOW), 1, true);
         inProject(v);
         LocalDate asOf = LocalDate.of(2026, 11, 1);
@@ -177,7 +177,12 @@ class DocumentReviewServiceTest {
                 java.time.OffsetDateTime.now(clock));
         when(reviewRepository.findByProjectIdAndTargetKeyOrderByRequestedAtDesc(project.getProjectId(), key)).thenReturn(List.of(running));
         CreateRequest req = new CreateRequest(List.of(v.getDocumentVersionId()), asOf, false);
-        assertCode(() -> service.request(project.getProjectId(), pm, req), ProjectErrorCode.DOCUMENT_REVIEW_ALREADY_RUNNING);
+        var resumed = service.request(project.getProjectId(), pm, req);
+        assertThat(resumed.documentReviewId()).isEqualTo(running.getDocumentReviewId());
+        assertThat(resumed.status()).isEqualTo("QUEUED");
+        verify(reviewRepository, never()).saveAndFlush(any());
+        var forced = service.request(project.getProjectId(), pm, new CreateRequest(List.of(v.getDocumentVersionId()), asOf, true));
+        assertThat(forced.documentReviewId()).isEqualTo(running.getDocumentReviewId());
 
         String targets = "[{\"documentVersionId\":\"" + v.getDocumentVersionId() + "\",\"documentId\":\""
                 + v.getDocument().getDocumentId() + "\",\"documentVersionNo\":1}]";
@@ -209,10 +214,27 @@ class DocumentReviewServiceTest {
 
         when(versionRepository.findLatestByDocuments(anyCollection())).thenReturn(List.of(v1));
         assertThat(service.needsReReview(review)).isFalse();
+        // 검토 전부터 있던 V2로는 재검토 필요가 아니다 (일부러 이전 버전을 검토한 경우)
+        ReflectionTestUtils.setField(v2, "createdAt", review.getRequestedAt().minusDays(1));
+        when(versionRepository.findLatestByDocuments(anyCollection())).thenReturn(List.of(v2));
+        assertThat(service.needsReReview(review)).isFalse();
+        ReflectionTestUtils.setField(v2, "createdAt", review.getRequestedAt().plusMinutes(5));
+        assertThat(service.needsReReview(review)).isTrue();
     }
 
     private static void assertCode(org.assertj.core.api.ThrowableAssert.ThrowingCallable call, ProjectErrorCode code) {
         assertThatThrownBy(call).isInstanceOf(BusinessException.class)
                 .satisfies(e -> assertThat(((BusinessException) e).getErrorCode()).isEqualTo(code));
+    }
+
+    @Test
+    void 휴지통으로_옮긴_문서는_검토할_수_없다() {
+        Document d = document("옛 SOW", DocumentType.SOW);
+        DocumentVersion v = version(d, 1, true);
+        d.delete(pm.companyMemberId());
+        inProject(v);
+
+        assertCode(() -> service.request(project.getProjectId(), pm, new CreateRequest(List.of(v.getDocumentVersionId()), null, false)),
+                ProjectErrorCode.DOCUMENT_REVIEW_TARGET_INVALID);
     }
 }

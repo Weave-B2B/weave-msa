@@ -20,6 +20,9 @@ public interface BaselineDocumentRepository extends JpaRepository<BaselineDocume
 
     boolean existsByDocumentVersion(DocumentVersion documentVersion);
 
+    /** 이 버전들 중 하나라도 어느 기준선(과거 포함)에 들어간 적이 있는지 */
+    boolean existsByDocumentVersionIn(Collection<DocumentVersion> documentVersions);
+
     /** [documentVersionId(UUID), baselineVersionNo(Integer)] — 버전이 들어간 기준선 번호 */
     @Query("select bd.documentVersion.documentVersionId, b.baselineVersionNo from BaselineDocument bd "
             + "join bd.baseline b where bd.documentVersion in :versions order by b.baselineVersionNo")

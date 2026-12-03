@@ -66,4 +66,8 @@ public interface ReviewVersionRepository
             @Param("changeRequestId") UUID changeRequestId,
             @Param("reviewVersionNo") int reviewVersionNo
     );
+
+    /** 기준선 삭제 판단용: 이 기준선들 중 판단 검토 근거로 쓰인 것 */
+    @org.springframework.data.jpa.repository.Query("select distinct r.baselineId from ReviewVersion r where r.baselineId in :ids")
+    java.util.List<java.util.UUID> findUsedBaselineIds(@org.springframework.data.repository.query.Param("ids") java.util.Collection<java.util.UUID> ids);
 }

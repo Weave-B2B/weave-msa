@@ -47,7 +47,7 @@ class ImpactWorkbookTest {
     }
     @Test void 엑셀은_전용파일용도와_MIME와_크기제한을_확인한다() {
         var repo=mock(FileObjectRepository.class); var storage=mock(ObjectStorage.class); var access=mock(ProjectAccessChecker.class);
-        var service=new FileObjectService(repo,storage,access);
+        var service=new FileObjectService(repo,storage,access,mock(com.weave.project.repository.DocumentVersionRepository.class));
         when(access.getProjectAsMember(projectId,pm)).thenReturn(project);
         when(repo.save(any())).thenAnswer(a->a.getArgument(0));
         when(storage.presignUpload(anyString(),anyString())).thenReturn(new PresignedUrl("url",Instant.now()));

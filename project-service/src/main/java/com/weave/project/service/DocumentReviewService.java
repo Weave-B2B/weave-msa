@@ -87,7 +87,8 @@ public class DocumentReviewService {
         }
         Map<UUID, DocumentVersion> found = documentVersionRepository.findAllInProject(ids, project).stream()
                 .collect(Collectors.toMap(DocumentVersion::getDocumentVersionId, Function.identity()));
-        if (found.size() != ids.size()) {
+        if (found.size() != ids.size() || found.values().stream().anyMatch(v -> v.getDocument().isDeleted())) {
+            // 삭제(휴지통)한 문서는 검토할 수 없다
             throw new BusinessException(ProjectErrorCode.DOCUMENT_REVIEW_TARGET_INVALID);
         }
         List<DocumentVersion> versions = ids.stream().map(found::get).toList();
@@ -103,8 +104,10 @@ public class DocumentReviewService {
         String targetKey = targetKey(ids, asOf);
 
         List<DocumentReview> same = reviewRepository.findByProjectIdAndTargetKeyOrderByRequestedAtDesc(projectId, targetKey);
-        if (same.stream().anyMatch(r -> r.getReviewStatus().isRunning())) {
-            throw new BusinessException(ProjectErrorCode.DOCUMENT_REVIEW_ALREADY_RUNNING);
+        // 같은 조합이 이미 진행 중이면 새로 만들지 않고 그 검토를 돌려준다(화면을 나갔다 다시 들어와도 진행 상황을 이어 본다)
+        var running = same.stream().filter(r -> r.getReviewStatus().isRunning()).findFirst();
+        if (running.isPresent()) {
+            return toResponse(running.get(), false);
         }
         if (!req.force()) {
             for (DocumentReview prior : same) {
@@ -143,9 +146,12 @@ public class DocumentReviewService {
     public List<ReviewSummary> list(UUID projectId, CurrentMember member) {
         accessChecker.getProjectForDocumentReview(projectId, member, false);
         return reviewRepository.findTop20ByProjectIdOrderByRequestedAtDesc(projectId).stream()
-                .map(r -> new ReviewSummary(r.getDocumentReviewId(), r.getReviewStatus().name(), needsReReview(r),
-                        targets(r).size(), findingRepository.findByDocumentReviewIdOrderByFindingNoAsc(r.getDocumentReviewId()).size(),
-                        r.getRequestedAt(), r.getCompletedAt()))
+                .map(r -> {
+                    List<Target> targets = targets(r);
+                    return new ReviewSummary(r.getDocumentReviewId(), r.getReviewStatus().name(), needsReReview(r),
+                            targets.size(), findingRepository.findByDocumentReviewIdOrderByFindingNoAsc(r.getDocumentReviewId()).size(),
+                            r.getRequestedAt(), r.getCompletedAt(), targets);
+                })
                 .toList();
     }
 
@@ -201,8 +207,11 @@ public class DocumentReviewService {
             return false;
         }
         return documentVersionRepository.findLatestByDocuments(documents).stream()
+                // 검토한 버전보다 새 버전이 있고, 그 버전이 검토를 요청한 "뒤에" 등록됐을 때만 재검토 필요.
+                // 일부러 이전 버전으로 검토한 경우(검토 전부터 최신 버전이 있었음)는 재검토 대상이 아니다 (QA F-중간4)
                 .anyMatch(latest -> latest.getDocumentVersionNo() > reviewed.getOrDefault(latest.getDocument().getDocumentId(),
-                        Integer.MAX_VALUE));
+                        Integer.MAX_VALUE)
+                        && (latest.getCreatedAt() == null || review.getRequestedAt() == null || latest.getCreatedAt().isAfter(review.getRequestedAt())));
     }
 
     private Map<UUID, Integer> pageCounts(List<DocumentVersion> versions) {
@@ -276,11 +285,18 @@ public class DocumentReviewService {
     }
 
     private List<Target> targets(DocumentReview r) {
+        List<Target> stored;
         try {
-            return objectMapper.readValue(r.getTargets(), new TypeReference<>() { });
+            stored = objectMapper.readValue(r.getTargets(), new TypeReference<>() { });
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("저장된 검토 대상이 올바르지 않습니다.", e);
         }
+        // 문서 이름은 검토 뒤에 바뀔 수 있어(새 버전 파일 이름 따라가기) 지금 이름으로 보여 준다. 버전·쪽수는 검토 당시 값 그대로
+        Map<UUID, String> titles = documentVersionRepository.findAllById(stored.stream().map(Target::documentVersionId).toList()).stream()
+                .collect(Collectors.toMap(DocumentVersion::getDocumentVersionId, v -> v.getDocument().getDocumentTitle(), (x, y) -> x));
+        return stored.stream().map(t -> !titles.containsKey(t.documentVersionId()) ? t
+                : new Target(t.documentVersionId(), t.documentId(), titles.get(t.documentVersionId()), t.documentType(), t.documentSubtype(),
+                        t.documentVersionNo(), t.extractionStatus(), t.pageCount())).toList();
     }
 
     private String write(JsonNode value) {

@@ -51,11 +51,14 @@ public record DocumentSummaryResponse(
             Integer documentVersionNo,
             DocumentApprovalStatus documentApprovalStatus,
             LocalDate documentEffectiveDate,
-            ProcessingStatus processingStatus
+            ProcessingStatus processingStatus,
+            /** 최신 버전의 원본 파일 이름 — 화면이 새 버전 파일 이름을 보여 줄 때 쓴다 */
+            String originalFilename
     ) {
         static LatestVersion from(DocumentVersion v) {
             return new LatestVersion(v.getDocumentVersionId(), v.getDocumentVersionNo(),
-                    v.getDocumentApprovalStatus(), v.getDocumentEffectiveDate(), v.getExtractionStatus());
+                    v.getDocumentApprovalStatus(), v.getDocumentEffectiveDate(), v.getExtractionStatus(),
+                    v.getFileObject() == null ? null : v.getFileObject().getOriginalFilename());
         }
     }
 }

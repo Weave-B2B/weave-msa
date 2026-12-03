@@ -377,6 +377,86 @@ class BaselineServiceTest {
                         new BaselineDocumentInput(contract.getDocumentVersionId(), JudgmentRole.BASELINE)), null, null, null, null));
         assertEquals(2, created.baselineVersionNo());
     }
+
+    private com.weave.global.exception.BusinessException deleteFails(Baseline b) {
+        return org.junit.jupiter.api.Assertions.assertThrows(com.weave.global.exception.BusinessException.class,
+                () -> service.delete(project.getProjectId(), b.getBaselineId(), pm));
+    }
+
+    @Test
+    void 현재_기준선과_가장_최근_기준선과_판단에_쓰인_기준선은_삭제할_수_없다() {
+        Baseline current = baseline(3);
+        when(baselineRepository.findMaxVersionNo(project)).thenReturn(3);
+        assertEquals(com.weave.project.exception.ProjectErrorCode.BASELINE_DELETE_BLOCKED, deleteFails(current).getErrorCode());
+
+        Baseline used = baseline(1);
+        used.supersede();
+        when(changeRequestFacade.baselinesUsedAsEvidence(java.util.List.of(used.getBaselineId()))).thenReturn(java.util.Set.of(used.getBaselineId()));
+        deleteFails(used);
+        org.junit.jupiter.api.Assertions.assertFalse(used.isDeleted());
+    }
+
+    @Test
+    void 변경_처리_서비스에_묻지_못하면_과거_기준선도_삭제하지_않는다() {
+        Baseline old = baseline(1);
+        old.supersede();
+        when(baselineRepository.findMaxVersionNo(project)).thenReturn(3);
+        when(changeRequestFacade.baselinesUsedAsEvidence(java.util.List.of(old.getBaselineId())))
+                .thenThrow(new com.weave.global.exception.BusinessException(com.weave.project.exception.ProjectErrorCode.EXTERNAL_NOT_CONNECTED));
+        var e = org.junit.jupiter.api.Assertions.assertThrows(com.weave.global.exception.BusinessException.class,
+                () -> service.delete(project.getProjectId(), old.getBaselineId(), pm));
+        assertEquals(com.weave.project.exception.ProjectErrorCode.BASELINE_USAGE_UNAVAILABLE, e.getErrorCode());
+        org.junit.jupiter.api.Assertions.assertFalse(old.isDeleted());
+    }
+
+    @Test
+    void 합의로_만든_기준선은_변경_처리_서비스에_묻지_않고_막는다() {
+        Baseline agreed = baseline(1);
+        org.springframework.test.util.ReflectionTestUtils.setField(agreed, "changeAgreementId", java.util.UUID.randomUUID());
+        agreed.supersede();
+        when(baselineRepository.findMaxVersionNo(project)).thenReturn(3);
+        deleteFails(agreed);
+        org.mockito.Mockito.verify(changeRequestFacade, org.mockito.Mockito.never()).baselinesUsedAsEvidence(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void 쓰이지_않은_과거_기준선은_휴지통으로_옮기고_복원할_수_있다() {
+        Baseline old = baseline(2);
+        old.supersede();
+        when(baselineRepository.findMaxVersionNo(project)).thenReturn(3);
+
+        service.delete(project.getProjectId(), old.getBaselineId(), pm);
+        org.junit.jupiter.api.Assertions.assertTrue(old.isDeleted());
+
+        service.restore(project.getProjectId(), old.getBaselineId(), pm);
+        org.junit.jupiter.api.Assertions.assertFalse(old.isDeleted());
+    }
+
+    @Test
+    void 휴지통의_쓰이지_않은_기준선만_완전_삭제한다() {
+        Baseline old = baseline(2);
+        old.supersede();
+        org.junit.jupiter.api.Assertions.assertThrows(com.weave.global.exception.BusinessException.class,
+                () -> service.purge(project.getProjectId(), old.getBaselineId(), pm));
+        old.delete(pm.companyMemberId());
+        when(baselineDocumentRepository.findWithVersionByBaseline(old)).thenReturn(java.util.List.of());
+
+        service.purge(project.getProjectId(), old.getBaselineId(), pm);
+
+        org.mockito.Mockito.verify(baselineRepository).delete(old);
+    }
+
+    @Test
+    void 화면이_본_현재_기준선이_그_사이_바뀌었으면_새_기준선을_거절한다() {
+        Baseline current = baseline(5);
+        when(baselineRepository.findFirstByProjectAndBaselineStatus(project, com.weave.project.entity.enums.BaselineStatus.ACTIVE))
+                .thenReturn(Optional.of(current));
+        var req = new BaselineCreateRequest(List.of(), List.of(UUID.randomUUID()), null, null, null, null, UUID.randomUUID());
+
+        com.weave.global.exception.BusinessException e = org.junit.jupiter.api.Assertions.assertThrows(
+                com.weave.global.exception.BusinessException.class, () -> service.create(project.getProjectId(), pm, req));
+        assertEquals(com.weave.project.exception.ProjectErrorCode.BASELINE_OUTDATED, e.getErrorCode());
+    }
     @Test
     void internalBaselineLookupPreservesDocumentOrderAndRejectsOtherProject() {
         Baseline baseline = baseline(1);

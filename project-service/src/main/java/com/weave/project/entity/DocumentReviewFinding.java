@@ -87,6 +87,21 @@ public class DocumentReviewFinding {
         return f;
     }
 
+    /** 같은 조합을 다시 검토했을 때, 같은 근거를 가리키는 이전 후보의 담당자 확인을 이어 붙인다 */
+    public void carryHandlingFrom(DocumentReviewFinding previous) {
+        if (previous.handlingStatus == null || previous.handlingStatus == FindingHandlingStatus.UNREVIEWED) {
+            return;
+        }
+        this.handlingStatus = previous.handlingStatus;
+        String carried = "이전 검토에서 이어 옴";
+        this.handlingNote = previous.handlingNote == null || previous.handlingNote.isBlank() ? carried : carried + " · " + previous.handlingNote;
+        if (this.handlingNote.length() > 2000) {
+            this.handlingNote = this.handlingNote.substring(0, 2000);
+        }
+        this.handledBy = previous.handledBy;
+        this.handledAt = previous.handledAt;
+    }
+
     public void handle(FindingHandlingStatus status, String note, UUID memberId, OffsetDateTime now) {
         this.handlingStatus = status;
         this.handlingNote = note;

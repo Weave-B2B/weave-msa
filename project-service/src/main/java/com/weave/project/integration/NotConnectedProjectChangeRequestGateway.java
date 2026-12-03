@@ -13,4 +13,5 @@ public class NotConnectedProjectChangeRequestGateway implements ProjectChangeReq
     public Map<UUID,ChangeRequestCount> countChangeRequests(Collection<UUID> a) { throw unavailable(); }
     public long countReanalysisTargets(UUID a) { throw unavailable(); }
     public void notifyBaselineChanged(BaselineChangeNotice a) { throw unavailable(); }
+    public Set<UUID> baselinesUsedAsEvidence(Collection<UUID> a) { throw unavailable(); }
 }

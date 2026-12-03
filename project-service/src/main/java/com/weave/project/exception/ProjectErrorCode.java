@@ -45,6 +45,8 @@ public enum ProjectErrorCode implements ErrorCode {
     DOCUMENT_VERSION_IN_BASELINE(HttpStatus.BAD_REQUEST, "PROJECT_DOCUMENT_VERSION_IN_BASELINE", "기준선에 들어간 버전은 초안으로 되돌릴 수 없습니다.", false),
 
     // 기준선
+    BASELINE_DELETE_BLOCKED(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_DELETE_BLOCKED", "이 기준선은 삭제할 수 없습니다.", false),
+    BASELINE_USAGE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "PROJECT_BASELINE_USAGE_UNAVAILABLE", "지금은 이 기준선이 변경 판단·합의의 근거로 쓰였는지 확인할 수 없어 삭제하지 않았어요. 잠시 뒤 다시 시도해 주세요.", true),
     BASELINE_NOT_FOUND(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_NOT_FOUND", "기준선을 찾을 수 없습니다.", false),
     BASELINE_OUTDATED(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_OUTDATED", "그 사이 현재 기준선이 바뀌었습니다. 최신 기준선으로 다시 시도해 주세요.", false),
     BASELINE_DUPLICATE_DOCUMENT(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_DUPLICATE_DOCUMENT", "한 문서의 버전은 기준선에 하나만 넣을 수 있습니다.", false),
@@ -52,6 +54,8 @@ public enum ProjectErrorCode implements ErrorCode {
     BASELINE_NOT_CURRENT(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_NOT_CURRENT", "현재 기준선만 바꿀 수 있습니다.", false),
     BASELINE_EMPTY(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_EMPTY", "기준선에 넣을 문서를 하나 이상 골라 주세요.", false),
     BASELINE_DOCUMENT_NOT_FOUND(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_DOCUMENT_NOT_FOUND", "기준선에 들어 있지 않은 문서입니다.", false),
+    DOCUMENT_USED_IN_BASELINE_HISTORY(HttpStatus.BAD_REQUEST, "PROJECT_DOCUMENT_USED_IN_BASELINE_HISTORY", "과거 기준선에 쓰인 문서는 기록을 지키기 위해 완전 삭제할 수 없습니다.", false),
+    DOCUMENT_DUPLICATE_FILE(HttpStatus.CONFLICT, "PROJECT_DOCUMENT_DUPLICATE_FILE", "같은 파일이 이미 올라가 있습니다.", false),
     DOCUMENT_SUBTYPE_MISMATCH(HttpStatus.BAD_REQUEST, "PROJECT_DOCUMENT_SUBTYPE_MISMATCH", "세부 유형과 문서 유형이 맞지 않습니다.", false),
     BASELINE_ROLE_NOT_ALLOWED(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_ROLE_NOT_ALLOWED", "회의·보고·참고 문서는 참고용으로만 기준선에 넣을 수 있습니다.", false),
     DOCUMENT_IN_CURRENT_BASELINE(HttpStatus.BAD_REQUEST, "PROJECT_DOCUMENT_IN_CURRENT_BASELINE", "현재 기준선에 포함된 문서는 삭제할 수 없습니다. 기준선에서 먼저 빼 주세요.", false),

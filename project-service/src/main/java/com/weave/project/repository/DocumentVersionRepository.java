@@ -23,6 +23,15 @@ public interface DocumentVersionRepository extends JpaRepository<DocumentVersion
 
     Page<DocumentVersion> findByDocument(Document document, Pageable pageable);
 
+    List<DocumentVersion> findAllByDocument(Document document);
+
+    /** 같은 프로젝트에 내용이 같은 파일(sha256)이 이미 올라가 있는지 — 휴지통 문서 포함 */
+    @Query("select v from DocumentVersion v join fetch v.document d join v.fileObject f "
+            + "where d.project = :project and f.sha256 = :sha256 order by v.createdAt desc")
+    List<DocumentVersion> findSameFileInProject(@Param("project") Project project, @Param("sha256") String sha256);
+
+    long countByFileObject(com.weave.project.entity.FileObject fileObject);
+
     List<DocumentVersion> findAllByExtractionStatus(com.weave.project.entity.enums.ProcessingStatus extractionStatus);
 
     /** 프로젝트 안의 문서 버전만 (문서 함께 조회) */
@@ -42,7 +51,7 @@ public interface DocumentVersionRepository extends JpaRepository<DocumentVersion
 
     /** 기준선과 독립된, 적용일이 지난 승인 영향 산정 자료만 조회한다. */
     @Query("select v from DocumentVersion v join fetch v.document d join fetch v.fileObject f "
-            + "where d.project.projectId = :projectId and d.documentType = :type "
+            + "where d.project.projectId = :projectId and d.documentType = :type and d.deletedAt is null "
             + "and v.documentApprovalStatus = :approval and v.extractionStatus = :status "
             + "and (v.documentEffectiveDate is null or v.documentEffectiveDate <= :asOf) "
             + "order by v.createdAt desc, v.documentVersionNo desc, v.documentVersionId desc")

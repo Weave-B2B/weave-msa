@@ -25,6 +25,11 @@ public interface DocumentRepository extends JpaRepository<Document, UUID> {
 
     List<Document> findByProjectAndDeletedAtIsNull(Project project);
 
+    /** 휴지통: 삭제한 문서 (최근 삭제 순) */
+    List<Document> findByProjectAndDeletedAtIsNotNullOrderByDeletedAtDesc(Project project);
+
+    Optional<Document> findByDocumentIdAndProjectAndDeletedAtIsNotNull(UUID documentId, Project project);
+
     Page<Document> findByProject(Project project, Pageable pageable);
 
     Page<Document> findByProjectAndDocumentType(Project project, DocumentType documentType, Pageable pageable);

@@ -56,6 +56,9 @@ public class DocumentService {
     private final DocumentRepository documentRepository;
     private final DocumentVersionRepository documentVersionRepository;
     private final BaselineDocumentRepository baselineDocumentRepository;
+    private final com.weave.project.repository.DocumentChunkRepository documentChunkRepository;
+    private final com.weave.project.repository.FileObjectRepository fileObjectRepository;
+    private final com.weave.global.storage.ObjectStorage objectStorage;
     private final FileObjectService fileObjectService;
     private final BaselineService baselineService;
     private final DocumentIngestRequester ingestRequester;
@@ -69,6 +72,7 @@ public class DocumentService {
         FileObject file = request.documentType().isImpactOnly()
                 ? fileObjectService.getImpactWorkbookFile(project, request.fileObjectId())
                 : fileObjectService.getContractDocumentFile(project, request.fileObjectId());
+        rejectDuplicateFile(project, file);
         if (request.documentSubtype() != null && request.documentSubtype().documentType() != request.documentType()) {
             throw new BusinessException(ProjectErrorCode.DOCUMENT_SUBTYPE_MISMATCH);
         }
@@ -90,7 +94,10 @@ public class DocumentService {
         FileObject file = document.getDocumentType().isImpactOnly()
                 ? fileObjectService.getImpactWorkbookFile(project, request.fileObjectId())
                 : fileObjectService.getContractDocumentFile(project, request.fileObjectId());
+        rejectDuplicateFile(project, file);
         int versionNo = documentVersionRepository.findMaxVersionNo(document) + 1;
+        // 이름이 첫 파일 이름(…-v1.0)이면 새 버전 파일 이름을 따라가게 해 화면마다 이름이 달라지지 않게 한다
+        document.followVersionFilename(file.getOriginalFilename());
         DocumentVersion version = documentVersionRepository.save(DocumentVersion.create(document, file, versionNo,
                 approvalOrDraft(request.documentApprovalStatus()), request.documentEffectiveDate(),
                 request.versionNote(), member.companyMemberId()));
@@ -185,6 +192,109 @@ public class DocumentService {
             throw new BusinessException(ProjectErrorCode.DOCUMENT_IN_CURRENT_BASELINE);
         }
         document.delete(member.companyMemberId());
+    }
+
+    /** 휴지통 목록 (프로젝트 멤버) — 최근 삭제 순 */
+    public List<com.weave.project.dto.DocumentTrashResponse> listTrash(UUID projectId, CurrentMember member) {
+        Project project = accessChecker.getProjectAsMember(projectId, member);
+        return documentRepository.findByProjectAndDeletedAtIsNotNullOrderByDeletedAtDesc(project).stream().map(d -> {
+            List<DocumentVersion> versions = documentVersionRepository.findAllByDocument(d);
+            return new com.weave.project.dto.DocumentTrashResponse(d.getDocumentId(), d.getDocumentTitle(), d.getDocumentCode(),
+                    d.getDocumentType(), versions.size(), d.getDeletedAt(),
+                    !versions.isEmpty() && baselineDocumentRepository.existsByDocumentVersionIn(versions));
+        }).toList();
+    }
+
+    /** 휴지통에서 복원 (이 프로젝트의 PM) */
+    @Transactional
+    public void restore(UUID projectId, UUID documentId, CurrentMember member) {
+        Project project = accessChecker.getProjectAsPmForUpdate(projectId, member);
+        getTrashed(project, documentId).restore();
+    }
+
+    /**
+     * 완전 삭제 (이 프로젝트의 PM) — 휴지통에 있는 문서만. 버전·청크·파일 기록과 저장소 파일을 지운다.
+     * 과거 기준선에 쓰인 문서는 판단 기록의 근거라 지우지 않는다.
+     * AI 벡터 DB의 임베딩은 남지만, 검색은 백엔드가 준 청크 ID 안에서만 하므로 다시 쓰이지 않는다.
+     */
+    @Transactional
+    public void purge(UUID projectId, UUID documentId, CurrentMember member) {
+        Project project = accessChecker.getProjectAsPmForUpdate(projectId, member);
+        Document document = getTrashed(project, documentId);
+        List<DocumentVersion> versions = documentVersionRepository.findAllByDocument(document);
+        if (!versions.isEmpty() && baselineDocumentRepository.existsByDocumentVersionIn(versions)) {
+            throw new BusinessException(ProjectErrorCode.DOCUMENT_USED_IN_BASELINE_HISTORY);
+        }
+        List<FileObject> files = versions.stream().map(DocumentVersion::getFileObject).distinct().toList();
+        if (!versions.isEmpty()) {
+            documentChunkRepository.deleteByVersions(versions);
+        }
+        documentVersionRepository.deleteAll(versions);
+        documentVersionRepository.flush();
+        List<String> keys = new ArrayList<>();
+        for (FileObject f : files) {
+            if (documentVersionRepository.countByFileObject(f) == 0) {
+                keys.add(f.getObjectKey());
+                fileObjectRepository.delete(f);
+            }
+        }
+        documentRepository.delete(document);
+        // 저장소 파일은 DB 삭제가 확정된 뒤에 지운다 (실패해도 DB는 이미 정리됨 → 로그만)
+        Runnable removeFiles = () -> {
+            for (String key : keys) {
+                try {
+                    objectStorage.deleteObject(key);
+                } catch (RuntimeException e) {
+                    org.slf4j.LoggerFactory.getLogger(DocumentService.class).warn("문서 파일 삭제 실패: {}", key, e);
+                }
+            }
+        };
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            removeFiles.run();
+                        }
+                    });
+        } else {
+            removeFiles.run();
+        }
+    }
+
+    private Document getTrashed(Project project, UUID documentId) {
+        return documentRepository.findByDocumentIdAndProjectAndDeletedAtIsNotNull(documentId, project)
+                .orElseThrow(() -> new BusinessException(ProjectErrorCode.DOCUMENT_NOT_FOUND));
+    }
+
+    /** 같은 내용의 파일(sha256)을 두 번 올리지 않게 막는다. 어느 문서·버전에 있는지 알려 준다 (휴지통이면 복원 안내) */
+    private void rejectDuplicateFile(Project project, FileObject file) {
+        if (file == null || file.getSha256() == null) {
+            return;
+        }
+        duplicateMessage(project, file.getSha256(), file.getFileObjectId()).ifPresent(message -> {
+            throw new BusinessException(ProjectErrorCode.DOCUMENT_DUPLICATE_FILE, message);
+        });
+    }
+
+    /** 같은 내용의 파일이 이 프로젝트에 있으면 안내 문구 (exceptFileObjectId는 방금 올린 자기 자신) */
+    public java.util.Optional<String> duplicateMessage(Project project, String sha256, UUID exceptFileObjectId) {
+        return documentVersionRepository.findSameFileInProject(project, sha256).stream()
+                .filter(v -> exceptFileObjectId == null || !v.getFileObject().getFileObjectId().equals(exceptFileObjectId))
+                .findFirst()
+                .map(v -> {
+                    Document d = v.getDocument();
+                    return d.isDeleted()
+                            ? "같은 내용의 파일이 휴지통에 있는 " + d.getDocumentCode() + " 문서의 V" + v.getDocumentVersionNo() + "(" + v.getFileObject().getOriginalFilename() + ")로 올라가 있어요. 휴지통에서 복원해 주세요."
+                            : "같은 내용의 파일이 이미 " + d.getDocumentCode() + " 문서의 V" + v.getDocumentVersionNo() + "(" + v.getFileObject().getOriginalFilename() + ")로 올라가 있어요.";
+                });
+    }
+
+    /** 파일을 고른 순간 화면이 미리 확인한다 (프로젝트 멤버). 중복이 아니면 message는 null */
+    public com.weave.project.dto.DuplicateFileResponse checkDuplicate(UUID projectId, CurrentMember member, String sha256) {
+        Project project = accessChecker.getProjectAsMember(projectId, member);
+        String message = sha256 == null || !sha256.matches("[0-9a-f]{64}") ? null : duplicateMessage(project, sha256, null).orElse(null);
+        return new com.weave.project.dto.DuplicateFileResponse(message != null, message);
     }
 
     /** 프로젝트 안의 문서 버전. 문서나 버전이 없으면 PROJECT_DOCUMENT_VERSION_NOT_FOUND */
