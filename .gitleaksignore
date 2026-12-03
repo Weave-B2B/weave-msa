@@ -1,0 +1,3 @@
+# gitleaks 오탐 예외 (fingerprint 형식: 커밋:파일:규칙:줄)
+# 테스트 전용 더미 JWT 키(0123456789abcdef... 의 base64). 실제 비밀값 아님
+0450e663d656a08e3f94b07496f918b66e588128:identity-service/src/test/java/com/weave/common/security/PublicAuthBearerTokenTest.java:generic-api-key:49

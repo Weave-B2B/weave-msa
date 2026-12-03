@@ -4,10 +4,12 @@ import com.weave.common.entity.AuthSession;
 import com.weave.common.repository.AuthSessionRepository;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import jakarta.servlet.http.HttpServletRequest;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import java.util.Map;
+import java.util.Set;
 import java.security.PublicKey;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -28,6 +30,8 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -41,6 +45,13 @@ import com.weave.identity.jwt.RoutingJwtDecoder;
 @Configuration
 public class JwtSecurityConfiguration implements WebMvcConfigurer {
 
+    /** 로그인 전에 부르는 인증 API (POST). access token 없이 열려 있다. */
+    static final Set<String> PUBLIC_AUTH_POST_PATHS = Set.of(
+            "/api/v1/auth/google", "/api/v1/auth/register", "/api/v1/auth/login",
+            "/api/v1/auth/refresh", "/api/v1/auth/logout",
+            "/api/v1/auth/email-verifications", "/api/v1/auth/email-verifications/confirm",
+            "/api/v1/auth/password-resets", "/api/v1/auth/password-resets/confirm");
+
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http,
                                              CorsConfigurationSource corsConfigurationSource) throws Exception {
@@ -49,9 +60,7 @@ public class JwtSecurityConfiguration implements WebMvcConfigurer {
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/google", "/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout",
-                                "/api/v1/auth/email-verifications", "/api/v1/auth/email-verifications/confirm",
-                                "/api/v1/auth/password-resets", "/api/v1/auth/password-resets/confirm").permitAll()
+                        .requestMatchers(HttpMethod.POST, PUBLIC_AUTH_POST_PATHS.toArray(String[]::new)).permitAll()
                         // 다른 파트 API는 아직 각 컨트롤러의 인증 계약(request attribute)을 사용한다.
                         // G 인증을 전역으로 강제하면 그 계약을 사용하는 기존 API가 SecurityFilterChain에서
                         // 먼저 403으로 차단되므로, G가 소유한 엔드포인트만 JWT를 요구한다.
@@ -61,8 +70,27 @@ public class JwtSecurityConfiguration implements WebMvcConfigurer {
                         .requestMatchers("/api/v1/users/me", "/api/v1/companies/*/members", "/api/v1/companies/*/audit-events/**",
                                 "/api/v1/projects/*/members/**", "/api/v1/roles/*/permissions").authenticated()
                         .anyRequest().permitAll())
-                .oauth2ResourceServer(oauth -> oauth.jwt(Customizer.withDefaults()));
+                .oauth2ResourceServer(oauth -> oauth
+                        .bearerTokenResolver(publicAuthIgnoringBearerTokenResolver())
+                        .jwt(Customizer.withDefaults()));
         return http.build();
+    }
+
+    /**
+     * 공개 인증 API에서는 Authorization 헤더를 읽지 않는다.
+     * 프론트엔드는 모든 요청에 access token을 붙이는데, 헤더에 토큰이 있으면 permitAll 경로라도
+     * 보안 필터가 먼저 검증해 만료 토큰을 401로 돌려보낸다. 그러면 access token이 만료된 뒤
+     * 토큰 재발급(/auth/refresh)이 실패해 로그아웃된다. 이 API들은 refresh 쿠키나 요청 본문만 쓴다.
+     */
+    static BearerTokenResolver publicAuthIgnoringBearerTokenResolver() {
+        DefaultBearerTokenResolver delegate = new DefaultBearerTokenResolver();
+        return request -> isPublicAuthRequest(request) ? null : delegate.resolve(request);
+    }
+
+    private static boolean isPublicAuthRequest(HttpServletRequest request) {
+        if (!HttpMethod.POST.matches(request.getMethod())) return false;
+        String path = request.getRequestURI().substring(request.getContextPath().length());
+        return PUBLIC_AUTH_POST_PATHS.contains(path);
     }
 
     @Bean
