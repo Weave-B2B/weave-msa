@@ -52,7 +52,7 @@ class ReanalysisCompletionGuardTest {
         when(request.getChangeRequestId()).thenReturn(requestId);
         when(request.getReviewVersion()).thenReturn(review);
         when(changeRequestRepository.findForReviewCreation(projectId,requestId)).thenReturn(Optional.of(request));
-        when(changeRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+        when(changeRequestRepository.findActiveById(requestId)).thenReturn(Optional.of(request));
         when(reviewQueryServiceProvider.getObject()).thenReturn(queries);
         var detail=mock(ReviewDetailResponse.class);
         when(detail.changeRequestId()).thenReturn(requestId);

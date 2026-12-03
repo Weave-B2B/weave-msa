@@ -27,8 +27,8 @@ public interface RequestSourceRepository
     /** 같은 외부 메시지를 이미 수집했는지 (중복 push 방지) */
     boolean existsByExternalMessageId(String externalMessageId);
 
-    /** 같은 외부 스레드로 가장 먼저 수집된 원문 — 회신을 붙일 변경 요청을 찾는다 */
-    Optional<RequestSource> findFirstByExternalThreadIdOrderByCreatedAtAsc(String externalThreadId);
+    /** 같은 외부 스레드로 가장 먼저 수집된 원문 — 회신을 붙일 변경 요청을 찾는다 (휴지통 요청은 빼서, 지운 뒤 온 회신은 새 요청이 된다) */
+    Optional<RequestSource> findFirstByExternalThreadIdAndChangeRequestDeletedAtIsNullOrderByCreatedAtAsc(String externalThreadId);
 
     /** 변경 요청별 원문 출처를 수집 순서대로 (목록의 AI 제목·출처는 첫 원문 기준, #115·#124) */
     @Query("""

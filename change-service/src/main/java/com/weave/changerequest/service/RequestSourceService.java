@@ -85,7 +85,7 @@ public class RequestSourceService {
 
         commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.UPDATE);
 
-        var changeRequest = changeRequestRepository.findById(changeRequestId)
+        var changeRequest = changeRequestRepository.findActiveById(changeRequestId)
                 .filter(entity -> projectId.equals(entity.getProjectId()))
                 .orElseThrow(() ->
                         new BusinessException(GlobalErrorCode.NOT_FOUND));

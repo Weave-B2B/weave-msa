@@ -26,6 +26,7 @@ public final class ChangeRequestSpecifications {
             var predicates = new ArrayList<Predicate>();
 
             predicates.add(cb.equal(root.get("projectId"), projectId));
+            predicates.add(cb.isNull(root.get("deletedAt")));
 
             if (query.keyword() != null && !query.keyword().isBlank()) {
                 String escapedKeyword = query.keyword()
@@ -99,6 +100,7 @@ public final class ChangeRequestSpecifications {
         return (root, criteria, cb) -> {
             var predicates = new ArrayList<Predicate>();
             predicates.add(root.get("projectId").in(projectIds));
+            predicates.add(cb.isNull(root.get("deletedAt")));
 
             if (keyword != null && !keyword.isBlank()) {
                 String pattern = "%" + keyword.strip().toLowerCase(Locale.ROOT)

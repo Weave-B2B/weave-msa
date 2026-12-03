@@ -38,7 +38,7 @@ class ChangeRequestQuerySummaryTest {
         analyzed.updateSummary("상품 검색 필터 유지와 영문 상세페이지 추가를 요청함.");
         RequestSource pending = RequestSource.create(cr, "원문2", null, null, "EMAIL", OffsetDateTime.now(), "h2",
                 OffsetDateTime.now(), UUID.randomUUID());
-        when(changeRequests.findById(crId)).thenReturn(Optional.of(cr));
+        when(changeRequests.findActiveById(crId)).thenReturn(Optional.of(cr));
         when(sources.findAllByChangeRequestId(crId)).thenReturn(List.of(analyzed, pending));
         when(attachments.findAllByChangeRequestId(crId)).thenReturn(List.of());
 

@@ -26,12 +26,14 @@ public interface ChangeRequestRepository
             select cr from ChangeRequest cr
             where cr.changeRequestId = :changeRequestId
               and cr.projectId = :projectId
+              and cr.deletedAt is null
             """)
     Optional<ChangeRequest> findForReviewCreation(
             @Param("projectId") UUID projectId,
             @Param("changeRequestId") UUID changeRequestId
     );
 
+    /** 휴지통에 있는 요청 번호도 포함한다 (번호를 다시 쓰지 않는다) */
     @Query("select cr.crNumber from ChangeRequest cr where cr.projectId = :projectId")
     List<String> findCrNumbersByProjectId(@Param("projectId") UUID projectId);
 
@@ -46,6 +48,7 @@ public interface ChangeRequestRepository
                    count(cr) as totalCount
             from ChangeRequest cr
             where cr.projectId in :projectIds
+              and cr.deletedAt is null
             group by cr.projectId
             """)
     List<ProjectCount> countByProjects(
@@ -61,6 +64,7 @@ public interface ChangeRequestRepository
               and review.changeRequest = cr
               and review.projectId = cr.projectId
               and cr.progressStatus not in :closedStatuses
+              and cr.deletedAt is null
             """)
     long countCurrentBaselineTargets(
             @Param("baselineId") UUID baselineId,
@@ -77,6 +81,7 @@ public interface ChangeRequestRepository
               and review.changeRequest = cr
               and review.projectId = cr.projectId
               and cr.progressStatus not in :closedStatuses
+              and cr.deletedAt is null
             order by cr.changeRequestId
             """)
     List<ChangeRequest> findCurrentBaselineTargetsForUpdate(
@@ -84,6 +89,27 @@ public interface ChangeRequestRepository
             @Param("baselineId") UUID baselineId,
             @Param("closedStatuses") Collection<String> closedStatuses
     );
+
+    /** 휴지통에 없는 변경 요청 */
+    @Query("select cr from ChangeRequest cr where cr.changeRequestId = :changeRequestId and cr.deletedAt is null")
+    Optional<ChangeRequest> findActiveById(@Param("changeRequestId") UUID changeRequestId);
+
+    /** 휴지통에 있는 변경 요청 (복원·완전 삭제용, 잠금) */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select cr from ChangeRequest cr
+            where cr.changeRequestId = :changeRequestId
+              and cr.projectId = :projectId
+              and cr.deletedAt is not null
+            """)
+    Optional<ChangeRequest> findTrashedForUpdate(
+            @Param("projectId") UUID projectId,
+            @Param("changeRequestId") UUID changeRequestId
+    );
+
+    /** 휴지통 목록 — 최근 삭제 순 */
+    @Query("select cr from ChangeRequest cr where cr.projectId = :projectId and cr.deletedAt is not null order by cr.deletedAt desc, cr.changeRequestId desc")
+    List<ChangeRequest> findTrash(@Param("projectId") UUID projectId);
 
     interface ProjectCount {
         UUID getProjectId();

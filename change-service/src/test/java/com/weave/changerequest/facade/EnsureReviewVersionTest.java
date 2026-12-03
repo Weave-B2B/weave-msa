@@ -40,7 +40,7 @@ class EnsureReviewVersionTest {
     @BeforeEach
     void setUp() {
         request = mock(ChangeRequest.class);
-        when(changeRequestRepository.findById(requestId)).thenReturn(Optional.of(request));
+        when(changeRequestRepository.findActiveById(requestId)).thenReturn(Optional.of(request));
         when(reviewVersionServiceProvider.getObject()).thenReturn(reviewVersionService);
     }
 

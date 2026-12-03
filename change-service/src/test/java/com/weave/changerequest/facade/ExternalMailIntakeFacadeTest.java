@@ -93,7 +93,7 @@ class ExternalMailIntakeFacadeTest {
         when(cr.getProgressStatus()).thenReturn(status);
         RequestSource first = mock(RequestSource.class);
         when(first.getChangeRequest()).thenReturn(cr);
-        when(sourceRepo.findFirstByExternalThreadIdOrderByCreatedAtAsc("t1")).thenReturn(Optional.of(first));
+        when(sourceRepo.findFirstByExternalThreadIdAndChangeRequestDeletedAtIsNullOrderByCreatedAtAsc("t1")).thenReturn(Optional.of(first));
         return cr;
     }
 
