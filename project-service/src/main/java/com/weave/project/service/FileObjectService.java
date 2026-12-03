@@ -58,8 +58,8 @@ public class FileObjectService {
             documentVersionRepository.findSameFileInProject(project, request.sha256()).stream().findFirst().ifPresent(v -> {
                 var d = v.getDocument();
                 throw new BusinessException(ProjectErrorCode.DOCUMENT_DUPLICATE_FILE, d.isDeleted()
-                        ? "같은 파일이 휴지통의 " + d.getDocumentTitle() + " (" + d.getDocumentCode() + ") V" + v.getDocumentVersionNo() + "에 있어요. 휴지통에서 복원해 주세요."
-                        : "같은 파일이 이미 " + d.getDocumentTitle() + " (" + d.getDocumentCode() + ") V" + v.getDocumentVersionNo() + "로 올라가 있어요.");
+                        ? "같은 내용의 파일이 휴지통에 있는 " + d.getDocumentCode() + " 문서의 V" + v.getDocumentVersionNo() + "(" + v.getFileObject().getOriginalFilename() + ")로 올라가 있어요. 휴지통에서 복원해 주세요."
+                        : "같은 내용의 파일이 이미 " + d.getDocumentCode() + " 문서의 V" + v.getDocumentVersionNo() + "(" + v.getFileObject().getOriginalFilename() + ")로 올라가 있어요.");
             });
         }
 
