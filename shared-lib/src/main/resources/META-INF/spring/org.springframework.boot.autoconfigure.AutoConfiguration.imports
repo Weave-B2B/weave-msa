@@ -1,2 +1,3 @@
 com.weave.global.config.SharedSecurityAutoConfiguration
+com.weave.global.config.SharedJsonTimeAutoConfiguration
 com.weave.global.auth.IdentityMemberLookupAutoConfiguration

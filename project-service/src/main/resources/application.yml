@@ -14,6 +14,7 @@ spring:
     open-in-view: false
     hibernate.ddl-auto: validate
     properties.hibernate.default_schema: project
+    # 공통 설정(shared-lib SharedJsonTimeAutoConfiguration)에서 넣는다
   flyway:
     enabled: ${SPRING_FLYWAY_ENABLED:true}
     locations: classpath:db/project

@@ -24,8 +24,6 @@ spring:
       hibernate:
         # 청구 테이블은 billing 스키마에 있다. 다른 서비스 스키마의 테이블은 읽지 않는다
         default_schema: billing
-        jdbc:
-          time_zone: UTC
   flyway:
     enabled: true
     # 서비스 마이그레이션은 db/<서비스 이름>에 둔다. 루트 앱은 db/migration을 쓰므로, 루트가 서비스 모듈을 의존해도 같은 classpath에서 겹치지 않는다
@@ -36,12 +34,7 @@ spring:
     # 인프라에서 billing 스키마를 미리 만들어 권한을 주고 FLYWAY_CREATE_SCHEMAS=false로 둔다
     create-schemas: ${FLYWAY_CREATE_SCHEMAS:true}
     validate-on-migrate: true
-  jackson:
-    # 응답 시각은 UTC(…Z)로 통일
-    time-zone: UTC
-    generator:
-      # 금액·단가를 500000 형태로 (5E+5 방지)
-      write-bigdecimal-as-plain: true
+  # 공통 설정(shared-lib SharedJsonTimeAutoConfiguration)에서 넣는다
 
 server:
   port: ${SERVER_PORT:8080}
