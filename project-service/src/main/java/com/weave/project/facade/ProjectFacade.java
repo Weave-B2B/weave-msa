@@ -455,7 +455,7 @@ public class ProjectFacade {
     }
 
     /** 프로젝트의 현재 적용 단가표 (오늘 기준 유효 버전) */
-    @Transactional
+    @Transactional(noRollbackFor = com.weave.project.exception.RateCardUnitMismatchException.class)
     public Optional<RateCardResponse> findCurrentRateCard(UUID projectId) {
         Project project = getProject(projectId);
         RateCardResponse override = rateCardVersionRepository

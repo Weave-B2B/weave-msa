@@ -8,6 +8,7 @@ import com.weave.project.dto.RateGrade;
 import com.weave.project.entity.Project;
 import com.weave.project.entity.enums.JobRoleCode;
 import com.weave.project.exception.ProjectErrorCode;
+import com.weave.project.exception.RateCardUnitMismatchException;
 import com.weave.project.repository.JobRoleRepository;
 import java.math.BigDecimal;
 import java.sql.Date;
@@ -31,7 +32,7 @@ public class EffectiveRateCardSnapshotService {
     private final JdbcTemplate jdbc;
     private final JobRoleRepository roles;
 
-    @Transactional
+    @Transactional(noRollbackFor = RateCardUnitMismatchException.class)
     public Optional<RateCardResponse> current(Project project, RateCardResponse override) {
         var standards = jdbc.queryForList("SELECT * FROM company_rate_card_version WHERE company_id = ? AND effective_date <= ? ORDER BY version_no DESC LIMIT 1", project.getCompanyId(), BusinessTime.today());
         if (standards.isEmpty()) return Optional.ofNullable(override);
@@ -41,10 +42,10 @@ public class EffectiveRateCardSnapshotService {
         BigDecimal hours = (BigDecimal) standard.get("hours_per_md");
         String currency = (String) standard.get("currency");
         if (!currency.equals(project.getProjectCurrency())) {
-            throw new BusinessException(ProjectErrorCode.RATE_CARD_CURRENCY_MISMATCH, "회사 표준과 프로젝트의 통화가 다릅니다.");
+            throw new RateCardUnitMismatchException(ProjectErrorCode.RATE_CARD_CURRENCY_MISMATCH, "회사 표준과 프로젝트의 통화가 다릅니다.");
         }
         if (override != null && (hours.compareTo(override.hoursPerMd()) != 0 || !currency.equals(override.rateCurrency()))) {
-            throw new BusinessException(ProjectErrorCode.RATE_CARD_IMPORT_INVALID, "회사 표준과 프로젝트 특약의 통화 또는 1MD 시간이 다릅니다.");
+            throw new RateCardUnitMismatchException(ProjectErrorCode.RATE_CARD_UNIT_MISMATCH, "회사 표준과 프로젝트 특약의 통화 또는 1MD 시간이 다릅니다.");
         }
         Map<JobRoleCode, com.weave.project.entity.JobRole> jobRoles = roles.findByCompanyId(project.getCompanyId()).stream()
                 .collect(Collectors.toMap(com.weave.project.entity.JobRole::getJobRoleCode, r -> r));

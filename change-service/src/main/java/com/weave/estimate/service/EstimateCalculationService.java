@@ -80,6 +80,7 @@ public class EstimateCalculationService {
         RateCardSnapshot card = projectFacade.findRateCardById(projectId, rateCardId)
                 .orElseThrow(() -> new BusinessException(EstimateErrorCode.RATE_CARD_NOT_FOUND,
                         "프로젝트의 단가표를 찾을 수 없습니다: " + rateCardId));
+        card.requireKrw();
         // 외부 입력은 DB 단가표를 우회하는 행별 단가를 지정할 수 없다.
         if (request.lines().stream().anyMatch(l -> l == null || l.sellRate() != null || l.costRate() != null)) {
             throw invalid("외부 계산 요청에는 행 단가를 지정할 수 없습니다.");

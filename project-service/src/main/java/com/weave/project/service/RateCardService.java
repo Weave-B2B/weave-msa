@@ -7,6 +7,7 @@ import com.weave.global.response.PageRequests;
 import com.weave.global.response.PageResponse;
 import com.weave.global.util.BusinessTime;
 import com.weave.project.dto.CurrentRateCardResponse;
+import com.weave.project.facade.ProjectFacade;
 import com.weave.project.dto.RateCardCreateRequest;
 import com.weave.project.dto.RateCardCreateResponse;
 import com.weave.project.dto.RateCardResponse;
@@ -49,6 +50,8 @@ public class RateCardService {
     private final JobRoleRepository jobRoleRepository;
     private final ProjectAccessChecker accessChecker;
     private final CompanyRateCardService companyRateCardService;
+    private final ProjectFacade projectFacade;
+    private final EffectiveRateCardSnapshotService snapshots;
 
     /** A-33 새 단가표 버전 등록 (회사 역할 ADMIN) */
     @Transactional
@@ -64,6 +67,9 @@ public class RateCardService {
         if (request.roleRates().stream().map(rate -> List.of(rate.jobRoleId(), rate.grade())).distinct().count()
                 != request.roleRates().size()) {
             throw new BusinessException(ProjectErrorCode.RATE_CARD_ROLE_DUPLICATED, "같은 직군과 등급의 단가가 중복되었습니다.");
+        }
+        if (!"KRW".equals(request.rateCurrency())) {
+            throw new BusinessException(ProjectErrorCode.RATE_CARD_IMPORT_INVALID, "현재 산정은 KRW 통화만 지원합니다.");
         }
         if (!request.rateCurrency().equals(project.getProjectCurrency())) {
             throw new BusinessException(ProjectErrorCode.RATE_CARD_CURRENCY_MISMATCH);
@@ -109,9 +115,10 @@ public class RateCardService {
     }
 
     /** A-30 현재 단가표 (프로젝트 멤버) */
+    @Transactional
     public CurrentRateCardResponse getCurrent(UUID projectId, CurrentMember member) {
-        Project project = accessChecker.getProjectAsMember(projectId, member);
-        return new CurrentRateCardResponse(findCurrent(project).map(this::toResponse).orElse(null));
+        accessChecker.getProjectAsMember(projectId, member);
+        return new CurrentRateCardResponse(projectFacade.findCurrentRateCard(projectId).orElse(null));
     }
 
     /** A-31 단가표 버전 목록 (프로젝트 멤버) — 버전 번호 내림차순 */
@@ -134,6 +141,8 @@ public class RateCardService {
     /** A-32 단가표 상세 (프로젝트 멤버) */
     public RateCardResponse get(UUID projectId, UUID rateCardVersionId, CurrentMember member) {
         Project project = accessChecker.getProjectAsMember(projectId, member);
+        var snapshot = snapshots.findForProject(projectId, rateCardVersionId);
+        if (snapshot.isPresent()) return snapshot.get();
         RateCardVersion version = rateCardVersionRepository.findByRateCardVersionIdAndProject(rateCardVersionId, project)
                 .orElseThrow(() -> new BusinessException(ProjectErrorCode.RATE_CARD_NOT_FOUND));
         return toResponse(version);

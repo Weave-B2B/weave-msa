@@ -60,6 +60,7 @@ public class CompanyRateCardService {
             return new Registered((UUID) row.get("id"), ((Number) row.get("version_no")).intValue(), true);
         }
         if (!Objects.equals(currentId(company), expectedCurrentVersionId)) throw conflict("현재 회사 표준이 변경되었습니다.");
+        validateProjectCompatibility(company, parsed);
         int version = jdbc.queryForObject("SELECT COALESCE(MAX(version_no), 0) + 1 FROM company_rate_card_version WHERE company_id = ?", Integer.class, company);
         var existingRoles = jobRoles.findByCompanyId(company).stream()
                 .map(JobRole::getJobRoleCode).collect(java.util.stream.Collectors.toSet());
@@ -73,6 +74,37 @@ public class CompanyRateCardService {
         jdbc.update("INSERT INTO company_rate_card_version(id, company_id, version_no, effective_date, hours_per_md, currency, source_sha256, normalized_hash, operation_id, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", id, company, version, parsed.rateEffectiveDate(), parsed.hoursPerMd(), parsed.rateCurrency(), source, parsed.normalizedInputHash(), operationId.trim(), member.companyMemberId(), BusinessTime.now());
         for (var row : parsed.roleRates()) jdbc.update("INSERT INTO company_rate_card_row(version_id, role_code, grade, display_name, internal_rate, selling_rate) VALUES (?, ?, ?, ?, ?, ?)", id, row.jobRoleCode().name(), row.grade().name(), row.displayName().length() > 255 ? row.displayName().substring(0, 255) : row.displayName(), row.internalRate(), row.sellingRate());
         return new Registered(id, version, false);
+    }
+
+    /** Existing cards are never converted: reject a standard that would make a project unpriceable. */
+    private void validateProjectCompatibility(UUID company, WorkbookRateCardParser.ParseResult parsed) {
+        var badCurrencies = jdbc.queryForList(
+                "SELECT project_id, project_currency FROM project WHERE company_id = ? AND project_currency <> ? LIMIT 1",
+                company, parsed.rateCurrency());
+        if (!badCurrencies.isEmpty()) {
+            var row = badCurrencies.get(0);
+            throw invalid("회사 표준 통화가 프로젝트 " + row.get("project_id") + "의 통화(" + row.get("project_currency") + ")와 다릅니다.");
+        }
+        var start = parsed.rateEffectiveDate().isAfter(BusinessTime.today()) ? parsed.rateEffectiveDate() : BusinessTime.today();
+        var incompatible = jdbc.queryForList("""
+                SELECT r.project_id, r.rate_effective_date, r.rate_currency, r.hours_per_md
+                  FROM rate_card_version r JOIN project p ON p.project_id = r.project_id
+                 WHERE p.company_id = ?
+                   AND (r.rate_currency <> ? OR r.hours_per_md <> ?)
+                   AND NOT EXISTS (
+                       SELECT 1 FROM rate_card_version newer
+                        WHERE newer.project_id = r.project_id
+                          AND newer.rate_card_version_no > r.rate_card_version_no
+                          AND newer.rate_effective_date <= GREATEST(CAST(? AS date), r.rate_effective_date)
+                   )
+                 ORDER BY r.rate_effective_date, r.project_id LIMIT 1
+                """, company, parsed.rateCurrency(), parsed.hoursPerMd(), start);
+        if (!incompatible.isEmpty()) {
+            var row = incompatible.get(0);
+            throw invalid("프로젝트 " + row.get("project_id") + "의 특약 단위(통화 " + row.get("rate_currency")
+                    + ", 1MD " + row.get("hours_per_md") + "시간, 적용일 " + row.get("rate_effective_date")
+                    + ")가 새 회사 표준과 다릅니다.");
+        }
     }
 
     @Transactional(readOnly = true)

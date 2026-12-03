@@ -74,6 +74,21 @@ class EstimateCalculationServiceTest {
     }
 
     @Test
+    void rejectsForeignOrMissingCurrencyBeforeNewCalculation() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var missing = mapper.readValue("{\"rateCardVersionId\":\"" + rateCardId + "\",\"hoursPerMd\":8,\"roleRates\":[]}", RateCardSnapshot.class);
+        assertThat(missing.rateCurrency()).isNull();
+        var krw = mapper.readValue("{\"rateCardVersionId\":\"" + rateCardId + "\",\"hoursPerMd\":8,\"roleRates\":[],\"rateCurrency\":\"KRW\"}", RateCardSnapshot.class);
+        assertThat(krw.rateCurrency()).isEqualTo("KRW");
+        var request = new CalculationRequest(rateCardId.toString(), projectId.toString(),
+                List.of(new LineInput("L1", "BE", BigDecimal.ONE, null, null)), null, null);
+        when(projectFacade.findRateCardById(projectId, rateCardId)).thenReturn(Optional.of(missing));
+        assertThatThrownBy(() -> service("CONFIRMED", false).calculate(request)).isInstanceOf(BusinessException.class).hasMessageContaining("KRW");
+        when(projectFacade.findRateCardById(projectId, rateCardId)).thenReturn(Optional.of(new RateCardSnapshot(rateCardId, BigDecimal.valueOf(8), List.of(), "USD")));
+        assertThatThrownBy(() -> service("CONFIRMED", false).calculate(request)).isInstanceOf(BusinessException.class).hasMessageContaining("KRW");
+    }
+
+    @Test
     @DisplayName("AI 요청: Backend 단가표로 공급가액·부가세·소요 영업일을 계산하고 합성 정책은 잠정으로 표시")
     void calculatesFromBackendRateCard() {
         when(projectFacade.findRateCardById(projectId, rateCardId)).thenReturn(Optional.of(card()));

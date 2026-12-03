@@ -2,7 +2,6 @@ package com.weave.project.dto;
 
 import com.weave.project.entity.Baseline;
 import com.weave.project.entity.Project;
-import com.weave.project.entity.RateCardVersion;
 import com.weave.project.entity.enums.ContractType;
 import com.weave.project.entity.enums.ProjectStatus;
 
@@ -37,19 +36,20 @@ public record ProjectDetailResponse(
         CumulativeImpact cumulativeImpact,
         /** 화면 "요청 현황" (확인 필요·내부 검토·고객 협의) */
         RequestStatus requestStatus,
-        Summary summary
+        Summary summary,
+        RateCardIssue rateCardIssue
 ) {
     public static ProjectDetailResponse of(Project p, List<ProjectManager> projectManagers, Baseline baseline,
-                                           RateCardVersion rateCard, CumulativeImpact impact,
-                                           RequestStatus requestStatus, Summary summary) {
+                                           RateCardResponse rateCard, CumulativeImpact impact,
+                                           RequestStatus requestStatus, Summary summary, RateCardIssue rateCardIssue) {
         return new ProjectDetailResponse(p.getProjectId(), p.getCustomerName(), p.getProjectName(),
                 p.getCompanyRoleName(), projectManagers, p.getContractAmount(),
                 p.getContractType(), p.getProjectStatus(), p.getStartDate(), p.getEndDate(), p.getProjectCurrency(),
                 p.getCreatedAt(), p.getCreatedBy(),
                 baseline == null ? null : new CurrentBaseline(baseline.getBaselineId(), baseline.getBaselineVersionNo(),
                         baseline.getBaselineEffectiveDate()),
-                rateCard == null ? null : new CurrentRateCard(rateCard.getRateCardVersionId(), rateCard.getRateCardVersionNo()),
-                impact, requestStatus, summary);
+                rateCard == null ? null : new CurrentRateCard(rateCard.rateCardVersionId(), rateCard.rateCardVersionNo()),
+                impact, requestStatus, summary, rateCardIssue);
     }
 
     public record ProjectManager(UUID companyMemberId, String memberName) {
@@ -57,6 +57,8 @@ public record ProjectDetailResponse(
 
     public record CurrentBaseline(UUID baselineId, Integer baselineVersionNo, LocalDate baselineEffectiveDate) {
     }
+
+    public record RateCardIssue(String code, String message) {}
 
     public record CurrentRateCard(UUID rateCardVersionId, Integer rateCardVersionNo) {
     }

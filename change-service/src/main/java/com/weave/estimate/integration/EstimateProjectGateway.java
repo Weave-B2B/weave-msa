@@ -23,7 +23,15 @@ public interface EstimateProjectGateway {
     Optional<Integer> findBaselineVersionNo(UUID projectId, UUID baselineId);
     List<AppliedRateVersion> findAppliedRateVersions(UUID projectId, Collection<UUID> roleRateIds);
 
-    record RateCardSnapshot(UUID rateCardVersionId, BigDecimal hoursPerMd, List<RoleRate> roleRates) {}
+    record RateCardSnapshot(UUID rateCardVersionId, BigDecimal hoursPerMd, List<RoleRate> roleRates, String rateCurrency) {
+        public void requireKrw() {
+            if (!"KRW".equals(rateCurrency)) throw new com.weave.global.exception.BusinessException(
+                    com.weave.global.exception.GlobalErrorCode.INVALID_INPUT, "산정에 사용할 단가표의 통화는 KRW여야 합니다.");
+        }
+        public RateCardSnapshot(UUID rateCardVersionId, BigDecimal hoursPerMd, List<RoleRate> roleRates) {
+            this(rateCardVersionId, hoursPerMd, roleRates, "KRW");
+        }
+    }
 
     record RoleRate(UUID roleRateId, UUID jobRoleId, String jobRoleCode, String jobRoleName,
                     BigDecimal internalRate, BigDecimal sellingRate, RateGrade grade) {

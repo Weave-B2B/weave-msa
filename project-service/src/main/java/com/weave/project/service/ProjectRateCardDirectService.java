@@ -86,6 +86,8 @@ public class ProjectRateCardDirectService {
         var request = new RateCardCreateRequest(parsed.rateEffectiveDate(), parsed.hoursPerMd(), parsed.rateCurrency(),
                 parsed.roleRates().stream().map(row -> new RateCardCreateRequest.RoleRateRequest(byCode.get(row.jobRoleCode()).getJobRoleId(), row.internalRate(), row.sellingRate(), row.grade())).toList());
         var version = rates.createForLockedProject(project, member, request);
+        // The following JDBC insert has an FK to the JPA-managed version.
+        versions.flush();
         jdbc.update("INSERT INTO project_rate_card_direct_import(id, project_id, company_id, operation_id, source_sha256, normalized_hash, source_xlsx, rate_card_version_id, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", UUID.randomUUID(), projectId, member.companyId(), operationId.trim(), hash, parsed.normalizedInputHash(), file, version.getRateCardVersionId(), member.companyMemberId(), BusinessTime.now());
         return new Result(version.getRateCardVersionId(), version.getRateCardVersionNo(), false);
     }

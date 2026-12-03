@@ -484,6 +484,10 @@ public final class WorkbookRateCardParser {
                     "통화는 대문자 3자리 코드여야 합니다(예: KRW): " + raw));
             return null;
         }
+        if (!"KRW".equals(raw)) {
+            errors.add(new CellIssue(cellRef, "UNSUPPORTED_CURRENCY", "현재 산정은 KRW 통화만 지원합니다."));
+            return null;
+        }
         return raw;
     }
 

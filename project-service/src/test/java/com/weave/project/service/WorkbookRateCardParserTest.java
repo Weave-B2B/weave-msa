@@ -87,6 +87,13 @@ class WorkbookRateCardParserTest {
     }
 
     @Test
+    void rejectsForeignCurrencyInNewWorkbook() throws IOException {
+        byte[] foreign = replaceInEntry(exampleBytes(), "xl/worksheets/sheet6.xml", ">KRW<", ">USD<");
+        assertThat(WorkbookRateCardParser.parse(foreign).errors()).extracting(WorkbookRateCardParser.CellIssue::code)
+                .contains("UNSUPPORTED_CURRENCY");
+    }
+
+    @Test
     void projectOverrideAllowsOnlySpecifiedRoleRowsButStandardRemainsComplete() throws IOException {
         var entries = unzip(exampleBytes());
         String path = "xl/worksheets/sheet6.xml";

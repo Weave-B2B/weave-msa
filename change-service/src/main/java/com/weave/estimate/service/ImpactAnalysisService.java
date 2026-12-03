@@ -87,6 +87,7 @@ public class ImpactAnalysisService {
         RateCardSnapshot rateCard = projectFacade.findCurrentRateCard(projectId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.CONFLICT, "프로젝트에 현재 단가표가 없습니다. 단가표를 먼저 등록하세요."));
 
+        rateCard.requireKrw();
         ObjectNode input = buildInput(reviewVersionId, actorMemberId, rateCard, a2Input, a2Result);
         AiJobView job = aiAnalysisFacade.requestImpactAnalysis(reviewVersionId, actorMemberId, input);
         return new ImpactAnalysisRequestResponse(job.aiAnalysisId(), reviewVersionId, job.status());

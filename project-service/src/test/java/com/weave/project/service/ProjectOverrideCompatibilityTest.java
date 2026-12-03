@@ -17,7 +17,8 @@ import org.junit.jupiter.api.Test;
 class ProjectOverrideCompatibilityTest {
     private final CompanyRateCardService standards = mock(CompanyRateCardService.class);
     private final RateCardService service = new RateCardService(mock(RateCardVersionRepository.class),
-            mock(RoleRateRepository.class), mock(JobRoleRepository.class), mock(ProjectAccessChecker.class), standards);
+            mock(RoleRateRepository.class), mock(JobRoleRepository.class), mock(ProjectAccessChecker.class), standards,
+            mock(com.weave.project.facade.ProjectFacade.class), mock(EffectiveRateCardSnapshotService.class));
     private final Project project = mock(Project.class);
     private final UUID company = UUID.randomUUID();
 
