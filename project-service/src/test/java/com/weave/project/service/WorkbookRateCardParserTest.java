@@ -87,6 +87,31 @@ class WorkbookRateCardParserTest {
     }
 
     @Test
+    void rejectsForeignCurrencyInNewWorkbook() throws IOException {
+        byte[] foreign = replaceInEntry(exampleBytes(), "xl/worksheets/sheet6.xml", ">KRW<", ">USD<");
+        assertThat(WorkbookRateCardParser.parse(foreign).errors()).extracting(WorkbookRateCardParser.CellIssue::code)
+                .contains("UNSUPPORTED_CURRENCY");
+    }
+
+    @Test
+    void projectOverrideAllowsOnlySpecifiedRoleRowsButStandardRemainsComplete() throws IOException {
+        var entries = unzip(exampleBytes());
+        String path = "xl/worksheets/sheet6.xml";
+        String xml = new String(entries.get(path), StandardCharsets.UTF_8);
+        for (int row : new int[]{9, 10, 11, 13}) {
+            xml = xml.replaceAll("<x:row r=\"" + row + "\"[^>]*>.*?</x:row>",
+                    "<x:row r=\"" + row + "\"></x:row>");
+        }
+        entries.put(path, xml.getBytes(StandardCharsets.UTF_8));
+        byte[] partial = zip(entries);
+        assertThat(WorkbookRateCardParser.parse(partial).status()).isEqualTo(SheetStatus.ERROR);
+        var parsed = WorkbookRateCardParser.parseProjectOverride(partial);
+        assertThat(parsed.status()).isEqualTo(SheetStatus.READY);
+        assertThat(parsed.roleRates()).extracting(WorkbookRateCardParser.ParsedRoleRate::jobRoleCode)
+                .containsExactly(JobRoleCode.BE);
+    }
+
+    @Test
     void readsLeadingNoteGradeAndPrefersExplicitGradeColumn() throws IOException {
         String sheet = "xl/worksheets/sheet6.xml";
         String noteCell = """

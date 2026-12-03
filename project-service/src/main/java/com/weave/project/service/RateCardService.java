@@ -7,6 +7,7 @@ import com.weave.global.response.PageRequests;
 import com.weave.global.response.PageResponse;
 import com.weave.global.util.BusinessTime;
 import com.weave.project.dto.CurrentRateCardResponse;
+import com.weave.project.facade.ProjectFacade;
 import com.weave.project.dto.RateCardCreateRequest;
 import com.weave.project.dto.RateCardCreateResponse;
 import com.weave.project.dto.RateCardResponse;
@@ -48,12 +49,14 @@ public class RateCardService {
     private final RoleRateRepository roleRateRepository;
     private final JobRoleRepository jobRoleRepository;
     private final ProjectAccessChecker accessChecker;
+    private final CompanyRateCardService companyRateCardService;
+    private final ProjectFacade projectFacade;
+    private final EffectiveRateCardSnapshotService snapshots;
 
     /** A-33 새 단가표 버전 등록 (회사 역할 ADMIN) */
     @Transactional
     public RateCardCreateResponse create(UUID projectId, CurrentMember member, RateCardCreateRequest request) {
-        accessChecker.requireCompanyRole(member, CompanyRole.ADMIN);
-        Project project = accessChecker.getProjectForUpdate(projectId, member);
+        Project project = accessChecker.getProjectForRateChange(projectId, member);
         RateCardVersion version = createForLockedProject(project, member, request);
         return new RateCardCreateResponse(version.getRateCardVersionId(), version.getRateCardVersionNo());
     }
@@ -65,6 +68,9 @@ public class RateCardService {
                 != request.roleRates().size()) {
             throw new BusinessException(ProjectErrorCode.RATE_CARD_ROLE_DUPLICATED, "같은 직군과 등급의 단가가 중복되었습니다.");
         }
+        if (!"KRW".equals(request.rateCurrency())) {
+            throw new BusinessException(ProjectErrorCode.RATE_CARD_IMPORT_INVALID, "현재 산정은 KRW 통화만 지원합니다.");
+        }
         if (!request.rateCurrency().equals(project.getProjectCurrency())) {
             throw new BusinessException(ProjectErrorCode.RATE_CARD_CURRENCY_MISMATCH);
         }
@@ -73,27 +79,46 @@ public class RateCardService {
         if (jobRoles.size() != jobRoleIds.size()) {
             throw new BusinessException(ProjectErrorCode.JOB_ROLE_NOT_FOUND);
         }
-        Set<JobRoleCode> missing = EnumSet.allOf(JobRoleCode.class);
-        jobRoles.values().forEach(role -> missing.remove(role.getJobRoleCode()));
-        if (!missing.isEmpty()) {
-            throw new BusinessException(ProjectErrorCode.RATE_CARD_ROLE_MISSING,
-                    "roleRates: " + missing.stream().map(Enum::name).collect(Collectors.joining(", "))
-                            + " 직무 단가가 없습니다.");
+
+        jobRoleRepository.ensureCompanyLock(project.getCompanyId());
+        jobRoleRepository.lockCompany(project.getCompanyId());
+        var standard = companyRateCardService.currentForCompany(project.getCompanyId());
+        long distinctRoles = jobRoles.values().stream().map(JobRole::getJobRoleCode).distinct().count();
+        if (standard == null && distinctRoles < JobRoleCode.values().length) {
+            throw new BusinessException(ProjectErrorCode.RATE_CARD_IMPORT_INVALID,
+                    "부분 특약을 등록하려면 현재 유효한 회사 표준 단가표가 필요합니다.");
+        }
+        if (standard != null && (!standard.currency().equals(request.rateCurrency())
+                || standard.hoursPerMd().compareTo(request.hoursPerMd()) != 0)) {
+            throw new BusinessException(ProjectErrorCode.RATE_CARD_IMPORT_INVALID,
+                    "회사 표준과 프로젝트 특약의 통화 또는 1MD 기준 시간이 다릅니다.");
         }
 
         int versionNo = rateCardVersionRepository.findMaxVersionNo(project) + 1;
         RateCardVersion version = rateCardVersionRepository.save(RateCardVersion.create(project, versionNo,
-                request.hoursPerMd(), request.rateCurrency(), request.rateEffectiveDate(), member.companyMemberId()));
+                request.hoursPerMd(), request.rateCurrency(), request.rateEffectiveDate(), member.companyMemberId(), standard != null));
         roleRateRepository.saveAll(request.roleRates().stream()
                 .map(r -> RoleRate.create(version, jobRoles.get(r.jobRoleId()), r.internalRate(), r.sellingRate(), r.grade()))
                 .toList());
         return version;
     }
 
+    String overrideCompatibilityIssue(Project project, WorkbookRateCardParser.ParseResult parsed) {
+        var standard = companyRateCardService.currentForCompany(project.getCompanyId());
+        long count = parsed.roleRates().stream().map(WorkbookRateCardParser.ParsedRoleRate::jobRoleCode).distinct().count();
+        if (standard == null && count < JobRoleCode.values().length)
+            return "부분 특약을 등록하려면 현재 유효한 회사 표준 단가표가 필요합니다.";
+        if (standard != null && (!standard.currency().equals(parsed.rateCurrency())
+                || standard.hoursPerMd().compareTo(parsed.hoursPerMd()) != 0))
+            return "회사 표준과 프로젝트 특약의 통화 또는 1MD 기준 시간이 다릅니다.";
+        return null;
+    }
+
     /** A-30 현재 단가표 (프로젝트 멤버) */
+    @Transactional
     public CurrentRateCardResponse getCurrent(UUID projectId, CurrentMember member) {
-        Project project = accessChecker.getProjectAsMember(projectId, member);
-        return new CurrentRateCardResponse(findCurrent(project).map(this::toResponse).orElse(null));
+        accessChecker.getProjectAsMember(projectId, member);
+        return new CurrentRateCardResponse(projectFacade.findCurrentRateCard(projectId).orElse(null));
     }
 
     /** A-31 단가표 버전 목록 (프로젝트 멤버) — 버전 번호 내림차순 */
@@ -116,6 +141,8 @@ public class RateCardService {
     /** A-32 단가표 상세 (프로젝트 멤버) */
     public RateCardResponse get(UUID projectId, UUID rateCardVersionId, CurrentMember member) {
         Project project = accessChecker.getProjectAsMember(projectId, member);
+        var snapshot = snapshots.findForProject(projectId, rateCardVersionId);
+        if (snapshot.isPresent()) return snapshot.get();
         RateCardVersion version = rateCardVersionRepository.findByRateCardVersionIdAndProject(rateCardVersionId, project)
                 .orElseThrow(() -> new BusinessException(ProjectErrorCode.RATE_CARD_NOT_FOUND));
         return toResponse(version);

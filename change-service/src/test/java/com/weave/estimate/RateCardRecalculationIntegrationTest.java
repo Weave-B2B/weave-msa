@@ -120,8 +120,8 @@ class RateCardRecalculationIntegrationTest {
         assertThat(calcV2.pricing().laborPrice() - calcV1.pricing().laborPrice()).isEqualTo(125_000L);
         given(estimateProjects.findCurrentRateCard(projectId)).willReturn(Optional.of(new RateCardSnapshot(v2, new BigDecimal("8"),
                 List.of(new RoleRate("BE", new BigDecimal("400000"), new BigDecimal("750000"))))));
-        assertThatThrownBy(() -> calculationService.assertCurrent(v1Pricing)).isInstanceOf(BusinessException.class)
-                .hasMessageContaining("유효 단가표가 변경되었습니다");
+        calculationService.assertCurrent(v1Pricing);
+        assertThat(calculationService.restore(v1Pricing, projectId).pricing().laborPrice()).isEqualTo(1_750_000L);
 
         UUID crId = UUID.randomUUID();
         ObjectNode initial = objectMapper.createObjectNode().put("message", "쿠폰 변경");

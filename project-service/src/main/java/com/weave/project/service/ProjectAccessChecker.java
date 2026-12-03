@@ -102,6 +102,19 @@ public class ProjectAccessChecker {
         return project;
     }
 
+    /** Project rate overrides are managed by company admins or this project's PM. */
+    public boolean canManageProjectRates(Project project, CurrentMember member) {
+        return member.hasAnyRole(CompanyRole.ADMIN) || projectIdentityGateway()
+                .getProjectRole(project.getProjectId(), member.companyMemberId())
+                .filter(role -> role == ProjectRole.PM).isPresent();
+    }
+
+    public Project getProjectForRateChange(UUID projectId, CurrentMember member) {
+        Project project = getProjectForUpdate(projectId, member);
+        if (!canManageProjectRates(project, member)) throw new BusinessException(GlobalErrorCode.FORBIDDEN);
+        return project;
+    }
+
     private void checkProjectMember(Project project, CurrentMember member) {
         projectIdentityGateway().assertProjectAccess(member.companyMemberId(), project.getProjectId());
     }

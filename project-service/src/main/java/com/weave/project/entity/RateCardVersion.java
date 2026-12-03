@@ -43,14 +43,18 @@ public class RateCardVersion {
     @Column(name = "created_at", nullable = false)
     private OffsetDateTime createdAt;
 
+    @Column(name = "is_project_override", nullable = false)
+    private boolean projectOverride;
+
     // 작성·처리자 (company_member) — ERD상 관계선 없이 ID만 보관
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
 
     public static RateCardVersion create(Project project, int rateCardVersionNo, BigDecimal hoursPerMd,
-                                         String rateCurrency, LocalDate rateEffectiveDate, UUID createdBy) {
+                                         String rateCurrency, LocalDate rateEffectiveDate, UUID createdBy, boolean projectOverride) {
         RateCardVersion version = new RateCardVersion();
         version.project = project;
+        version.projectOverride = projectOverride;
         version.rateCardVersionNo = rateCardVersionNo;
         version.hoursPerMd = hoursPerMd;
         version.rateCurrency = rateCurrency;

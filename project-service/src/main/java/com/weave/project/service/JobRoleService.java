@@ -31,6 +31,8 @@ public class JobRoleService {
     @Transactional
     public JobRoleCreateResponse create(CurrentMember member, JobRoleCreateRequest request) {
         accessChecker.requireCompanyRole(member, CompanyRole.ADMIN);
+        jobRoleRepository.ensureCompanyLock(member.companyId());
+        jobRoleRepository.lockCompany(member.companyId());
         if (jobRoleRepository.existsByCompanyIdAndJobRoleCode(member.companyId(), request.jobRoleCode())) {
             throw new BusinessException(ProjectErrorCode.JOB_ROLE_CODE_DUPLICATED);
         }

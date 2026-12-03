@@ -121,6 +121,26 @@ class EstimateServiceTest {
     }
 
     @Test
+    void historicalForeignCurrencyIsReadableWithoutFalseRecalculation() {
+        var review = new ReviewContext(reviewVersionId, projectId, UUID.randomUUID(), null, UUID.randomUUID(), 1, false);
+        given(changeRequestFacade.getReviewContext(reviewVersionId)).willReturn(review);
+        var item = new ReviewItemsResponse.Item(requestItemId, UUID.randomUUID(), "기능", "function", null, null, null, "CUSTOMER");
+        given(changeRequestFacade.getReviewItems(reviewVersionId)).willReturn(new ReviewItemsResponse(
+                reviewVersionId, UUID.randomUUID(), projectId, UUID.randomUUID(), List.of(), List.of(item)));
+        var line = EstimateLine.create(requestItemId, roleRateBeId, jobRoleBeId, "task", BigDecimal.ONE,
+                BigDecimal.TEN, BigDecimal.valueOf(20), null, "DRAFT", actorMemberId, fixedNow);
+        given(estimateLineRepository.findByRequestItemIdIn(List.of(requestItemId))).willReturn(List.of(line));
+        given(projectFacade.getJobRolesByProject(projectId)).willReturn(testJobRoles);
+        given(projectFacade.findRateCardByRoleRateId(roleRateBeId)).willReturn(Optional.of(
+                new RateCardSnapshot(testRateCard.rateCardVersionId(), BigDecimal.valueOf(8), testRateCard.roleRates(), "USD")));
+        var summary = estimateService.getEstimateSummary(reviewVersionId, actorMemberId);
+        assertThat(summary.currency()).isEqualTo("USD");
+        assertThat(summary.lines()).hasSize(1);
+        assertThat(summary.pricing()).isNull();
+        assertThat(summary.calculationUnavailableReason()).contains("KRW");
+    }
+
+    @Test
     @DisplayName("syncEstimateLinesFromAgent3: Agent 3 산정 결과를 받아 estimate_line에 정상 동기화한다")
     void syncEstimateLinesFromAgent3_success() {
         ReviewContext reviewContext = new ReviewContext(reviewVersionId, projectId, UUID.randomUUID(), null, UUID.randomUUID(), 1, false);
@@ -242,6 +262,7 @@ class EstimateServiceTest {
 
         given(estimateLineRepository.findByRequestItemIdIn(List.of(requestItemId))).willReturn(List.of(line1, line2));
         given(projectFacade.getJobRolesByProject(projectId)).willReturn(testJobRoles);
+        given(projectFacade.findRateCardByRoleRateId(roleRateFeId)).willReturn(Optional.of(testRateCard));
 
         EstimateSummaryResponse summary = estimateService.getEstimateSummary(reviewVersionId, actorMemberId);
 

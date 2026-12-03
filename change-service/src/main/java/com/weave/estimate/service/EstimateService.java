@@ -115,6 +115,7 @@ public class EstimateService {
             return applied(List.of());
         }
         RateCardSnapshot rateCard = resolveRateCard(review.projectId(), agent3Output);
+        rateCard.requireKrw();
 
         Map<String, RoleRate> roleRateByCode = new HashMap<>();
         for (RoleRate rr : rateCard.roleRates()) {
@@ -258,6 +259,23 @@ public class EstimateService {
         }
 
         var basis = estimationBasis(review, lines);
+        var currencies = new java.util.HashSet<String>();
+        boolean missingCurrency = false;
+        for (var line : lines) {
+            if (line.getRoleRateId() == null) { missingCurrency = true; continue; }
+            var card = projectFacade.findRateCardByRoleRateId(line.getRoleRateId());
+            if (card.isEmpty() || card.get().rateCurrency() == null || card.get().rateCurrency().isBlank()) {
+                missingCurrency = true;
+            } else currencies.add(card.get().rateCurrency());
+        }
+        String currency = !missingCurrency && currencies.size() == 1 ? currencies.iterator().next() : null;
+        if (!"KRW".equals(currency)) {
+            String reason = currency == null ? "단가표 통화를 확인할 수 없어 금액을 재계산하지 않았습니다."
+                    : "KRW 외 통화는 재계산을 지원하지 않습니다.";
+            return new EstimateSummaryResponse(totalMd, mdByRole, currency == null ? null : totalCost,
+                    currency == null ? null : totalPrice, currency == null ? null : margin, currency, lineResponses,
+                    null, null, null, null, null, null, null, null, null, basis, reason);
+        }
         var calculation = savedCalculation(reviewVersionId);
         if (calculation == null || !matchesLines(calculation, lineResponses)) calculation = calculate(lines, lineResponses, null);
         if (calculation == null || calculation.pricing() == null) {
@@ -311,6 +329,11 @@ public class EstimateService {
         List<EstimateLine> lines = estimateLineRepository.findByRequestItemIdIn(itemIds);
         Map<UUID, JobRoleView> jobRolesById = projectFacade.getJobRolesByProject(review.projectId()).stream()
                 .collect(Collectors.toMap(JobRoleView::jobRoleId, r -> r, (a, b) -> a));
+        for (var line : lines) {
+            if (line.getRoleRateId() == null) throw new BusinessException(EstimateErrorCode.RATE_CARD_NOT_FOUND, "산정 단가표 통화를 확인할 수 없습니다.");
+            projectFacade.findRateCardByRoleRateId(line.getRoleRateId())
+                    .orElseThrow(() -> new BusinessException(EstimateErrorCode.RATE_CARD_NOT_FOUND)).requireKrw();
+        }
         var responses = lines.stream().map(l -> toResponse(l, jobRolesById)).toList();
         var saved = savedCalculation(reviewVersionId);
         if (saved != null && calculationService != null) {
@@ -327,7 +350,7 @@ public class EstimateService {
         calculationService.assertCurrent(pricingNode(saved));
     }
 
-    /** 저장된 공식 계산과 일치하며 현재 정책·단가표로도 유효한 미리보기인지 확인한다. */
+    /** 저장된 공식 계산과 일치하며 현재 계산 정책에 유효한 미리보기인지 확인한다. */
     public boolean isCalculationCurrent(UUID reviewVersionId, JsonNode pricing) {
         if (calculationService == null || calculationSnapshots == null || pricing == null
                 || !pricing.hasNonNull("input_hash")) return false;
@@ -418,6 +441,7 @@ public class EstimateService {
         var saved = savedCalculation(reviewId);
         if (saved == null || !request.expectedInputHash().equals(saved.snapshot().get("input_hash"))) throw staleEstimate();
         var summary = getEstimateSummary(reviewId, actor);
+        if (summary.calculationUnavailableReason() != null) throw new BusinessException(GlobalErrorCode.INVALID_INPUT, summary.calculationUnavailableReason());
         if (summary.lines().stream().anyMatch(l -> "CONFIRMED".equals(l.estimateStatus()))) throw staleEstimate();
         var calculated = calculationService.recalculate(summary.lines(), null,
                 new com.weave.estimate.dto.CalculationDtos.PreviousInput(saved.pricing().totalMd()==null?null:new BigDecimal(saved.pricing().totalMd()), BigDecimal.valueOf(saved.pricing().supplyAmount())),
@@ -471,6 +495,7 @@ public class EstimateService {
                     "원래 산정에 사용한 단가표를 찾을 수 없습니다. 현재 단가표로 대체할 수 없습니다.");
         }
 
+        rateCard.requireKrw();
         UUID selectedRateId = request.roleRateId();
         if (selectedRateId == null && request.jobRoleId().equals(line.getJobRoleId())) {
             selectedRateId = line.getRoleRateId();

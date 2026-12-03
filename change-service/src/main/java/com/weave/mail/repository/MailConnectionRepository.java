@@ -18,6 +18,10 @@ public interface MailConnectionRepository extends JpaRepository<MailConnection, 
 
     Optional<MailConnection> findByCompanyMemberId(UUID companyMemberId);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from MailConnection c where c.companyMemberId = :memberId")
+    Optional<MailConnection> findForUpdateByCompanyMemberId(@Param("memberId") UUID memberId);
+
     /** 같은 계정의 push가 동시에 와도 동기화는 하나씩 돌도록 행 잠금으로 직렬화한다 */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select c from MailConnection c where c.mailConnectionId = :id")

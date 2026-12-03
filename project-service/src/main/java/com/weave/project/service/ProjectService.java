@@ -11,18 +11,19 @@ import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.global.util.BusinessTime;
 import com.weave.project.dto.ProjectCreateRequest;
+import com.weave.project.dto.RateCardResponse;
+import com.weave.project.facade.ProjectFacade;
 import com.weave.project.dto.ProjectCreateResponse;
 import com.weave.project.dto.ProjectDetailResponse;
 import com.weave.project.dto.ProjectResponse;
 import com.weave.project.dto.ProjectUpdateRequest;
 import com.weave.project.entity.Baseline;
 import com.weave.project.entity.Project;
-import com.weave.project.entity.RateCardVersion;
 import com.weave.project.entity.enums.BaselineStatus;
 import com.weave.project.exception.ProjectErrorCode;
+import com.weave.project.exception.RateCardUnitMismatchException;
 import com.weave.project.repository.BaselineRepository;
 import com.weave.project.repository.ProjectRepository;
-import com.weave.project.repository.RateCardVersionRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,7 +44,7 @@ public class ProjectService {
 
     private final ProjectRepository projectRepository;
     private final BaselineRepository baselineRepository;
-    private final RateCardVersionRepository rateCardVersionRepository;
+    private final ProjectFacade projectFacade;
     private final ProjectAccessChecker accessChecker;
     private final ProjectIdentityGateway projectIdentityGateway;
     private final ProjectChangeRequestGateway projectChangeRequestGateway;
@@ -75,13 +76,18 @@ public class ProjectService {
     }
 
     /** A-06 프로젝트 상세 (프로젝트 멤버) */
+    @Transactional
     public ProjectDetailResponse get(UUID projectId, CurrentMember member) {
         Project project = accessChecker.getProjectAsMember(projectId, member);
         Baseline baseline = baselineRepository.findFirstByProjectAndBaselineStatus(project, BaselineStatus.ACTIVE)
                 .orElse(null);
-        RateCardVersion rateCard = rateCardVersionRepository
-                .findFirstByProjectAndRateEffectiveDateLessThanEqualOrderByRateCardVersionNoDesc(project, BusinessTime.today())
-                .orElse(null);
+        RateCardResponse rateCard = null;
+        ProjectDetailResponse.RateCardIssue rateCardIssue = null;
+        try {
+            rateCard = projectFacade.findCurrentRateCard(projectId).orElse(null);
+        } catch (RateCardUnitMismatchException e) {
+            rateCardIssue = new ProjectDetailResponse.RateCardIssue(e.getErrorCode().getCode(), e.getMessage());
+        }
         ChangeRequestCount count = projectChangeRequestGateway.countChangeRequests(List.of(projectId))
                 .getOrDefault(projectId, new ChangeRequestCount(0, 0));
         // TODO(B 연결): 요청 현황 상태별 건수 (확인 필요 / 내부 검토 / 고객 협의)
@@ -95,7 +101,7 @@ public class ProjectService {
         return ProjectDetailResponse.of(project, managers, baseline, rateCard,
                 ProjectDetailResponse.CumulativeImpact.notConnected(), requestStatus,
                 new ProjectDetailResponse.Summary(count.totalCount(), java.math.BigDecimal.ZERO,
-                        java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO));
+                        java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO), rateCardIssue);
     }
 
     /** A-07 프로젝트 수정 (이 프로젝트의 PM) */
