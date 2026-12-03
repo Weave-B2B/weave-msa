@@ -87,7 +87,23 @@ for schema in identity project change billing; do
   fi
 done
 check_table_set identity "$identity_tables"
-check_table_set project "$project_tables"
+# Local-only compatibility: new company/override tables have no monolith counterpart.
+# Only the explicitly listed, empty tables may be present. Production stays strict.
+if [[ "${CUTOVER_LOCAL_RATE_EXTRAS:-0}" == 1 ]]; then
+  [[ "$pg_container" == weave-msa-postgres ]] || fail 'local rate extras are allowed only in weave-msa-postgres'
+  check_table_set public "$identity_tables $project_tables $change_tables $billing_tables"
+  project_extras='company_rate_card_lock company_rate_card_version company_rate_card_row effective_rate_card_snapshot effective_rate_card_row project_rate_card_direct_import'
+  actual_extras=''
+  for table in $project_extras; do
+    if psql_db -d "$db" -Atc "SELECT 1 FROM information_schema.tables WHERE table_schema='project' AND table_name='$table'" | grep -q '^1$'; then
+      check_table project "$table"
+      actual_extras="$actual_extras $table"
+    fi
+  done
+  check_table_set project "$project_tables $actual_extras"
+else
+  check_table_set project "$project_tables"
+fi
 check_table_set change "$change_tables"
 check_table_set billing "$billing_tables"
 for table in $identity_tables; do check_table identity "$table"; check_table public "$table"; done
@@ -100,7 +116,11 @@ run_sql() {
   local service="$1" step="$2" file="$3" output="$4" started ended
   started="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
   echo "[$started] $service $step 시작"
-  if ! psql_db -d "$db" -At < "$file" >"$output"; then
+  local verify_flags=()
+  if [[ "$service" == project && "$step" == 02-verify && "${CUTOVER_LOCAL_RATE_EXTRAS:-0}" == 1 ]]; then
+    verify_flags=(-v local_msa_extras=1)
+  fi
+  if ! psql_db -d "$db" -At ${verify_flags[@]+"${verify_flags[@]}"} < "$file" >"$output"; then
     echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] $service $step SQL 오류" >&2
     cat "$output" >&2
     fail "$service $step"
