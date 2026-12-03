@@ -67,6 +67,12 @@ public class Document {
         this.deletedBy = memberId;
     }
 
+    /** 휴지통에서 복원 */
+    public void restore() {
+        this.deletedAt = null;
+        this.deletedBy = null;
+    }
+
     public static Document create(Project project, String documentTitle, DocumentType documentType,
                                   String documentCode, UUID createdBy) {
         return create(project, documentTitle, documentType, null, documentCode, createdBy);

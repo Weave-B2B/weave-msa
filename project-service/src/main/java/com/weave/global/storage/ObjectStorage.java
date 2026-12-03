@@ -18,4 +18,7 @@ public interface ObjectStorage {
 
     /** 서버가 직접 읽는 작은 객체 (AI 색인 manifest 등). 설정한 버킷만 읽는다. 객체가 없으면 empty */
     java.util.Optional<byte[]> readObject(String bucket, String objectKey);
+
+    /** 객체 삭제 (문서 완전 삭제). 없는 객체여도 오류 없이 끝난다 */
+    void deleteObject(String objectKey);
 }

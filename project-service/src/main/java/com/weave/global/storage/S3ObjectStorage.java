@@ -97,4 +97,12 @@ public class S3ObjectStorage implements ObjectStorage {
     private static String encode(String filename) {
         return URLEncoder.encode(filename, StandardCharsets.UTF_8).replace("+", "%20");
     }
+
+    @Override
+    public void deleteObject(String objectKey) {
+        s3Client.deleteObject(software.amazon.awssdk.services.s3.model.DeleteObjectRequest.builder()
+                .bucket(properties.bucket())
+                .key(objectKey)
+                .build());
+    }
 }

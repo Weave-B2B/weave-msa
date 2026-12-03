@@ -71,7 +71,27 @@ public class DocumentController {
         return documentService.checkName(projectId, member, documentTitle);
     }
 
-    /** 문서 삭제 (소프트 삭제). 현재 기준선에 포함된 문서는 거절 */
+    /** 휴지통 — 삭제한 문서 */
+    @GetMapping("/trash")
+    public java.util.List<com.weave.project.dto.DocumentTrashResponse> trash(@PathVariable UUID projectId, CurrentMember member) {
+        return documentService.listTrash(projectId, member);
+    }
+
+    /** 휴지통에서 복원 */
+    @PostMapping("/{documentId}/restore")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void restore(@PathVariable UUID projectId, @PathVariable UUID documentId, CurrentMember member) {
+        documentService.restore(projectId, documentId, member);
+    }
+
+    /** 완전 삭제 — 휴지통에 있는 문서만. 과거 기준선에 쓰인 문서는 거절 */
+    @DeleteMapping("/{documentId}/permanent")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void purge(@PathVariable UUID projectId, @PathVariable UUID documentId, CurrentMember member) {
+        documentService.purge(projectId, documentId, member);
+    }
+
+    /** 문서 삭제 (휴지통으로 이동). 현재 기준선에 포함된 문서는 거절 */
     @DeleteMapping("/{documentId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable UUID projectId, @PathVariable UUID documentId, CurrentMember member) {

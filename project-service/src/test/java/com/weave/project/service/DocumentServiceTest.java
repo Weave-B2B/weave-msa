@@ -45,8 +45,12 @@ class DocumentServiceTest {
     private final DocumentIngestRequester ingestRequester = mock(DocumentIngestRequester.class);
     private final ProjectIdentityGateway identityGateway = mock(ProjectIdentityGateway.class);
     private final ObjectProvider<ProjectIdentityGateway> identityGatewayProvider = mock(ObjectProvider.class);
+    private final BaselineDocumentRepository baselineDocumentRepository = mock(BaselineDocumentRepository.class);
+    private final com.weave.project.repository.DocumentChunkRepository chunkRepository = mock(com.weave.project.repository.DocumentChunkRepository.class);
+    private final com.weave.project.repository.FileObjectRepository fileObjectRepository = mock(com.weave.project.repository.FileObjectRepository.class);
+    private final com.weave.global.storage.ObjectStorage objectStorage = mock(com.weave.global.storage.ObjectStorage.class);
     private final DocumentService service = new DocumentService(documentRepository, documentVersionRepository,
-            mock(BaselineDocumentRepository.class), fileObjectService, baselineService,
+            baselineDocumentRepository, chunkRepository, fileObjectRepository, objectStorage, fileObjectService, baselineService,
             ingestRequester, accessChecker, identityGatewayProvider);
     private final CurrentMember pm = new CurrentMember(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
             CompanyRole.PM);
@@ -193,5 +197,69 @@ class DocumentServiceTest {
 
         assertEquals(com.weave.project.exception.ProjectErrorCode.DOCUMENT_IN_CURRENT_BASELINE, e.getErrorCode());
         org.junit.jupiter.api.Assertions.assertFalse(document.isDeleted());
+    }
+
+    private Document trashed(UUID documentId) {
+        Document document = Document.create(project, "옛 명세서", DocumentType.FUNCTIONAL_SPEC, "FSP-009", pm.companyMemberId());
+        document.delete(pm.companyMemberId());
+        when(documentRepository.findByDocumentIdAndProjectAndDeletedAtIsNotNull(documentId, project)).thenReturn(java.util.Optional.of(document));
+        return document;
+    }
+
+    @Test
+    void 휴지통_문서를_복원하면_삭제_표시가_사라진다() {
+        UUID documentId = UUID.randomUUID();
+        Document document = trashed(documentId);
+
+        service.restore(project.getProjectId(), documentId, pm);
+
+        org.junit.jupiter.api.Assertions.assertFalse(document.isDeleted());
+        assertEquals(null, document.getDeletedBy());
+    }
+
+    @Test
+    void 과거_기준선에_쓰인_문서는_완전_삭제할_수_없다() {
+        UUID documentId = UUID.randomUUID();
+        Document document = trashed(documentId);
+        DocumentVersion v = mock(DocumentVersion.class);
+        when(documentVersionRepository.findAllByDocument(document)).thenReturn(java.util.List.of(v));
+        when(baselineDocumentRepository.existsByDocumentVersionIn(java.util.List.of(v))).thenReturn(true);
+
+        com.weave.global.exception.BusinessException e = org.junit.jupiter.api.Assertions.assertThrows(
+                com.weave.global.exception.BusinessException.class, () -> service.purge(project.getProjectId(), documentId, pm));
+
+        assertEquals(com.weave.project.exception.ProjectErrorCode.DOCUMENT_USED_IN_BASELINE_HISTORY, e.getErrorCode());
+        org.mockito.Mockito.verify(documentRepository, org.mockito.Mockito.never()).delete(any());
+        org.mockito.Mockito.verifyNoInteractions(objectStorage);
+    }
+
+    @Test
+    void 완전_삭제하면_버전_청크_파일과_저장소_파일을_지운다() {
+        UUID documentId = UUID.randomUUID();
+        Document document = trashed(documentId);
+        FileObject file = mock(FileObject.class);
+        when(file.getObjectKey()).thenReturn("k/a.pdf");
+        DocumentVersion v = mock(DocumentVersion.class);
+        when(v.getFileObject()).thenReturn(file);
+        when(documentVersionRepository.findAllByDocument(document)).thenReturn(java.util.List.of(v));
+        when(documentVersionRepository.countByFileObject(file)).thenReturn(0L);
+
+        service.purge(project.getProjectId(), documentId, pm);
+
+        verify(chunkRepository).deleteByVersions(java.util.List.of(v));
+        verify(documentVersionRepository).deleteAll(java.util.List.of(v));
+        verify(fileObjectRepository).delete(file);
+        verify(documentRepository).delete(document);
+        verify(objectStorage).deleteObject("k/a.pdf");
+    }
+
+    @Test
+    void 휴지통에_없는_문서는_복원하거나_완전_삭제할_수_없다() {
+        UUID documentId = UUID.randomUUID();
+        when(documentRepository.findByDocumentIdAndProjectAndDeletedAtIsNotNull(documentId, project)).thenReturn(java.util.Optional.empty());
+        org.junit.jupiter.api.Assertions.assertThrows(com.weave.global.exception.BusinessException.class,
+                () -> service.purge(project.getProjectId(), documentId, pm));
+        org.junit.jupiter.api.Assertions.assertThrows(com.weave.global.exception.BusinessException.class,
+                () -> service.restore(project.getProjectId(), documentId, pm));
     }
 }

@@ -43,6 +43,11 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, UU
     List<DocumentChunk> findByDocumentVersionInAndChunkOriginOrderByPageNumberAscStartOffsetAscDocumentChunkIdAsc(
             Collection<DocumentVersion> versions, String chunkOrigin);
 
+    /** 문서 완전 삭제: 버전들의 청크를 지운다 */
+    @org.springframework.data.jpa.repository.Modifying
+    @Query("delete from DocumentChunk c where c.documentVersion in :versions")
+    int deleteByVersions(@Param("versions") Collection<DocumentVersion> versions);
+
     List<DocumentChunk> findByDocumentVersionInOrderByPageNumberAscStartOffsetAscDocumentChunkIdAsc(
             Collection<DocumentVersion> versions);
 }
