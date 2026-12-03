@@ -15,7 +15,7 @@ spring:
     hibernate.ddl-auto: validate
     properties:
       hibernate.default_schema: change
-      hibernate.jdbc.time_zone: UTC
+      # 공통 설정(shared-lib SharedJsonTimeAutoConfiguration)에서 넣는다
   flyway:
     enabled: ${SPRING_FLYWAY_ENABLED:true}
     locations: classpath:db/change

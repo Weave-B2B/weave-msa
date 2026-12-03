@@ -23,8 +23,7 @@ spring:
     properties:
       hibernate:
         default_schema: identity
-        jdbc:
-          time_zone: UTC
+      # 공통 설정(shared-lib SharedJsonTimeAutoConfiguration)에서 넣는다
   flyway:
     enabled: true
     # 서비스 마이그레이션은 db/<서비스 이름>에 둔다. 루트 앱은 db/migration을 쓰고, 루트가 이 모듈을 임시로 의존해 같은 classpath에 올라가므로 겹치면 안 된다
