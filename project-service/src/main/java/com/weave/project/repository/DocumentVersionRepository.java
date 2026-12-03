@@ -42,7 +42,7 @@ public interface DocumentVersionRepository extends JpaRepository<DocumentVersion
 
     /** 기준선과 독립된, 적용일이 지난 승인 영향 산정 자료만 조회한다. */
     @Query("select v from DocumentVersion v join fetch v.document d join fetch v.fileObject f "
-            + "where d.project.projectId = :projectId and d.documentType = :type "
+            + "where d.project.projectId = :projectId and d.documentType = :type and d.deletedAt is null "
             + "and v.documentApprovalStatus = :approval and v.extractionStatus = :status "
             + "and (v.documentEffectiveDate is null or v.documentEffectiveDate <= :asOf) "
             + "order by v.createdAt desc, v.documentVersionNo desc, v.documentVersionId desc")

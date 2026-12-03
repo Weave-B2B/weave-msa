@@ -131,6 +131,10 @@ class ProjectScreenPersistenceTest {
         assertThat(found.getFirst().getExtractionRequestId()).isNull();
         assertThat(documentVersionRepository.findImpactWorkbooks(project.getProjectId(),DocumentType.IMPACT_WORKBOOK,
             DocumentApprovalStatus.APPROVED,com.weave.project.entity.enums.ProcessingStatus.STORED,LocalDate.of(2026,11,18),PageRequest.of(0,1))).isEmpty();
+        // 삭제한 문서의 일정자료는 영향 산정에 쓰지 않는다
+        em.find(Document.class,doc.getDocumentId()).delete(memberId); em.flush(); em.clear();
+        assertThat(documentVersionRepository.findImpactWorkbooks(project.getProjectId(),DocumentType.IMPACT_WORKBOOK,
+            DocumentApprovalStatus.APPROVED,com.weave.project.entity.enums.ProcessingStatus.STORED,LocalDate.of(2026,11,19),PageRequest.of(0,1))).isEmpty();
         var facade = new com.weave.project.facade.ProjectFacade(projectRepository,null,documentVersionRepository,
             documentChunkRepository,baselineRepository,baselineDocumentRepository,null,null,null,null,
             org.mockito.Mockito.mock(com.weave.project.repository.ProjectMarginBasisRepository.class));
