@@ -67,6 +67,7 @@ public class AgreementService {
     public AiDraftResponse requestAiDraft(AiDraftRequest request, UUID actorId) {
         var review = changeRequestFacade.getReviewContext(request.reviewVersionId());
         commonFacade.assertProjectAccess(actorId, review.projectId());
+        commonFacade.assertProjectNotReadOnly(actorId, review.projectId());
         validateProposalSource(review.reviewVersionId(), review.frozen(), review.latestFrozenVersion());
         var job = aiAnalysisFacade.requestProposalDraft(request.reviewVersionId(), actorId, request.inputHash());
 
@@ -113,6 +114,7 @@ public class AgreementService {
     public ProposalResponse createVersion(ProposalCreateRequest request, UUID actorId) {
         var review = changeRequestFacade.getReviewContext(request.reviewVersionId());
         commonFacade.assertProjectAccess(actorId, review.projectId());
+        commonFacade.assertProjectNotReadOnly(actorId, review.projectId());
         validateProposalSource(review.reviewVersionId(), review.frozen(), review.latestFrozenVersion());
         var latest = proposalRepository.findFirstByReviewVersionIdOrderByProposalVersionNoDesc(request.reviewVersionId());
         if (latest.isPresent() && latest.get().getFrozenAt() == null)
@@ -157,6 +159,7 @@ public class AgreementService {
         ProposalVersion proposal = proposalRepository.findWithLockByProposalVersionId(proposalId)
                 .orElseThrow(() -> new BusinessException(AgreementErrorCode.PROPOSAL_NOT_FOUND));
         UUID projectId = assertProposalAccess(proposal, actorId);
+        commonFacade.assertProjectNotReadOnly(actorId, projectId);
         if (proposal.getFrozenAt() != null)
             throw new BusinessException(AgreementErrorCode.PROPOSAL_ALREADY_DELIVERED);
         if (request.expectedContentHash()!=null && !request.expectedContentHash().equals(proposal.getProposalContentHash()))
@@ -184,6 +187,7 @@ public class AgreementService {
         ProposalVersion proposal = proposalRepository.findWithLockByProposalVersionId(proposalId)
                 .orElseThrow(() -> new BusinessException(AgreementErrorCode.PROPOSAL_NOT_FOUND));
         UUID projectId = assertProposalAccess(proposal, actorId);
+        commonFacade.assertProjectNotReadOnly(actorId, projectId);
         estimateFacade.requireApproved(request.internalApprovalId(), proposalId, proposal.getProposalContentHash());
         proposal.freeze(now());
         DeliveryRecord saved = deliveryRepository.save(DeliveryRecord.create(request.internalApprovalId(),
@@ -226,6 +230,7 @@ public class AgreementService {
         ProposalVersion proposal = requireProposal(approval.proposalVersionId());
         var review = changeRequestFacade.getReviewContext(proposal.getReviewVersionId());
         commonFacade.assertProjectAccess(actorId, review.projectId());
+        commonFacade.assertProjectNotReadOnly(actorId, review.projectId());
         if (responseRepository.existsByDeliveryRecordDeliveryRecordIdAndResponseStatus(
                 deliveryId, CustomerResponseStatus.APPROVED))
             throw new BusinessException(AgreementErrorCode.RESPONSE_DUPLICATE);

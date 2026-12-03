@@ -37,7 +37,8 @@ public record ProjectDetailResponse(
         CumulativeImpact cumulativeImpact,
         /** 화면 "요청 현황" (확인 필요·내부 검토·고객 협의) */
         RequestStatus requestStatus,
-        Summary summary
+        Summary summary,
+        String projectDescription
 ) {
     public static ProjectDetailResponse of(Project p, List<ProjectManager> projectManagers, Baseline baseline,
                                            RateCardVersion rateCard, CumulativeImpact impact,
@@ -49,7 +50,7 @@ public record ProjectDetailResponse(
                 baseline == null ? null : new CurrentBaseline(baseline.getBaselineId(), baseline.getBaselineVersionNo(),
                         baseline.getBaselineEffectiveDate()),
                 rateCard == null ? null : new CurrentRateCard(rateCard.getRateCardVersionId(), rateCard.getRateCardVersionNo()),
-                impact, requestStatus, summary);
+                impact, requestStatus, summary, p.getProjectDescription());
     }
 
     public record ProjectManager(UUID companyMemberId, String memberName) {

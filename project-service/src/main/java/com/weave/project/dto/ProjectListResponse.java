@@ -45,7 +45,7 @@ public record ProjectListResponse(
             ProjectDetailResponse.CumulativeImpact cumulativeImpact,
             ProjectStatus projectStatus,
             /** 내 프로젝트 역할. 멤버가 아니면 null (상세를 열 수 없음) */
-            ProjectRole myProjectRole
+            ProjectRole myProjectRole, com.weave.project.entity.enums.ContractType contractType, long openChangeRequestCount, ProjectDetailResponse.CurrentBaseline currentBaseline
     ) {
     }
 }

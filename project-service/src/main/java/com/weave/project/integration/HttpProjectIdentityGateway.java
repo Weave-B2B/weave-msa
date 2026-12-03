@@ -1,6 +1,7 @@
 package com.weave.project.integration;
 
 import com.weave.global.internalapi.InternalApiClient;
+import com.weave.global.auth.HttpProjectMembershipLookup;
 import com.weave.project.exception.ProjectErrorCode;
 import java.time.Duration;
 import java.util.*;
@@ -12,10 +13,12 @@ import org.springframework.stereotype.Component;
 @ConditionalOnExpression("'${app.identity.base-url:}'.length() > 0")
 public class HttpProjectIdentityGateway implements ProjectIdentityGateway {
     private final InternalApiClient client;
+    private final HttpProjectMembershipLookup memberships;
     public HttpProjectIdentityGateway(@Value("${app.identity.base-url}") String url,
             @Value("${app.internal.service-token:}") String token,
             @Value("${app.identity.timeout:3s}") Duration timeout) {
         client = new InternalApiClient(url, token, timeout, ProjectErrorCode.EXTERNAL_NOT_CONNECTED);
+        memberships = new HttpProjectMembershipLookup(client);
     }
     public void assertProjectAccess(UUID member, UUID project) {
         client.postNoContent("/internal/v1/auth/project-permissions/check", Map.of("companyMemberId", member, "projectId", project, "permission", "ACCESS"));
@@ -25,6 +28,10 @@ public class HttpProjectIdentityGateway implements ProjectIdentityGateway {
     }
     public Optional<ProjectRole> getProjectRole(UUID project, UUID member) {
         return client.getOptional("/internal/v1/auth/project-members/role?projectId={projectId}&companyMemberId={companyMemberId}", RoleResponse.class, project, member).map(v -> ProjectRole.valueOf(v.role()));
+    }
+    @Override
+    public Optional<ProjectRole> getCurrentProjectRole(UUID project, UUID member) {
+        return memberships.findRole(member, project).map(ProjectRole::valueOf);
     }
     public Set<UUID> getProjectIdsOf(UUID member) {
         return client.get("/internal/v1/auth/members/{companyMemberId}/project-ids", UUID[].class, member) instanceof UUID[] ids ? Set.of(ids) : Set.of();

@@ -48,6 +48,7 @@ import java.util.stream.Collectors;
 public class ProjectListService {
 
     private final ProjectRepository projectRepository;
+    private final com.weave.project.repository.BaselineRepository baselineRepository;
     private final ObjectProvider<ProjectIdentityGateway> projectIdentityGatewayProvider;
     private final ProjectChangeRequestGateway projectChangeRequestGateway;
     private final ProjectBillingGateway projectBillingGateway;
@@ -186,6 +187,7 @@ public class ProjectListService {
         List<UUID> ids = projects.stream().map(Project::getProjectId).toList();
         Map<UUID, ChangeRequestCount> counts = countChangeRequests(projects);
         Map<UUID, List<MemberSummary>> managers = projectIdentityGateway().getProjectManagers(ids);
+        var baselines = baselineRepository.findActiveForProjects(ids, com.weave.project.entity.enums.BaselineStatus.ACTIVE).stream().collect(java.util.stream.Collectors.toMap(b -> b.getProject().getProjectId(), b -> b, (a,b) -> a.getBaselineVersionNo() >= b.getBaselineVersionNo() ? a : b));
         return projects.stream().map(p -> {
             List<MemberSummary> pms = managers.getOrDefault(p.getProjectId(), List.of());
             String pmName = pms.stream().map(MemberSummary::memberName).filter(ProjectListService::hasText)
@@ -199,7 +201,7 @@ public class ProjectListService {
             return new ProjectListResponse.Item(p.getProjectId(), p.getProjectName(), p.getCustomerName(),
                     p.getCompanyRoleName(), pmName.isEmpty() ? null : pmName, p.getContractAmount(),
                     p.getProjectCurrency(), p.getStartDate(), p.getEndDate(), null, count.totalCount(), null,
-                    ProjectDetailResponse.CumulativeImpact.notConnected(), p.getProjectStatus(), myRole);
+                    ProjectDetailResponse.CumulativeImpact.notConnected(), p.getProjectStatus(), myRole, p.getContractType(), count.openCount(), baselines.containsKey(p.getProjectId()) ? new ProjectDetailResponse.CurrentBaseline(baselines.get(p.getProjectId()).getBaselineId(),baselines.get(p.getProjectId()).getBaselineVersionNo(),baselines.get(p.getProjectId()).getBaselineEffectiveDate()) : null);
         }).toList();
     }
 

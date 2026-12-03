@@ -48,6 +48,13 @@ public class CommonFacade {
     }
 
     @Transactional(readOnly = true)
+    public void assertProjectNotReadOnly(UUID memberId, UUID projectId) {
+        requireActiveMember(memberId);
+        if(projectMemberRepository.findByProjectIdAndCompanyMember_CompanyMemberIdAndRemovedAtIsNull(projectId, memberId).map(ProjectMember::getProjectRole).map(v -> "VIEWER".equalsIgnoreCase(v)).orElse(false))
+            throw new BusinessException(com.weave.common.exception.ProjectPermissionErrorCode.PROJECT_READ_ONLY);
+    }
+
+    @Transactional(readOnly = true)
     public void assertAiAnalysisReadAccess(UUID companyMemberId, UUID projectId) {
         CompanyMember member = requireActiveMember(companyMemberId);
         if (RolePermissionService.canManageCompanyMembers(member.getMemberRole())) return;
@@ -67,6 +74,7 @@ public class CommonFacade {
     @Transactional(readOnly = true)
     public void assertCanApprove(UUID companyMemberId, UUID projectId) {
         CompanyMember member = requireActiveMember(companyMemberId);
+        assertProjectNotReadOnly(companyMemberId, projectId);
         assertProjectAccess(companyMemberId, projectId);
         if (!Boolean.TRUE.equals(member.getCanApprove())) throw new BusinessException(GlobalErrorCode.FORBIDDEN, "승인 권한이 없습니다.");
     }
@@ -167,6 +175,7 @@ public class CommonFacade {
 
     @Transactional(readOnly = true)
     public void assertChangeRequestPermission(UUID companyMemberId, UUID projectId, ChangeRequestAction action) {
+        if(action != ChangeRequestAction.READ) assertProjectNotReadOnly(companyMemberId, projectId);
         if (action == null) throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "action은 필수입니다.");
         assertProjectAccess(companyMemberId, projectId);
         if (action != ChangeRequestAction.READ && action != ChangeRequestAction.CREATE) assertProjectManager(companyMemberId, projectId);
@@ -192,7 +201,7 @@ public class CommonFacade {
     }
 
     private void assertProjectManager(UUID companyMemberId, UUID projectId) {
-        CompanyMember member = requireActiveMember(companyMemberId); assertProjectAccess(companyMemberId, projectId);
+        CompanyMember member = requireActiveMember(companyMemberId); assertProjectNotReadOnly(companyMemberId, projectId); assertProjectAccess(companyMemberId, projectId);
         boolean companyAdmin = "ADMIN".equalsIgnoreCase(member.getMemberRole()) || "OWNER".equalsIgnoreCase(member.getMemberRole());
         boolean pm = getProjectRole(projectId, companyMemberId).filter(role -> role == ProjectRole.PM).isPresent();
         if (!companyAdmin && !pm) throw new BusinessException(GlobalErrorCode.FORBIDDEN);
@@ -208,7 +217,7 @@ public class CommonFacade {
     }
     private boolean isActive(String status) { return "ACTIVE".equalsIgnoreCase(status); }
     private MemberSummary summary(CompanyMember member) { return new MemberSummary(member.getCompanyMemberId(), member.getMemberName(), member.getMemberEmail()); }
-    private ProjectRole toProjectRole(String role) { return "PM".equalsIgnoreCase(role) || "PROJECT_MANAGER".equalsIgnoreCase(role) ? ProjectRole.PM : ProjectRole.MEMBER; }
+    private ProjectRole toProjectRole(String role) { return "PROJECT_MANAGER".equalsIgnoreCase(role) ? ProjectRole.PM : ProjectRole.valueOf(role.toUpperCase(Locale.ROOT)); }
     private List<UUID> ids(Collection<UUID> values) { return values == null ? List.of() : values.stream().filter(java.util.Objects::nonNull).distinct().toList(); }
     private void require(UUID value, String name) { if (value == null) throw new BusinessException(GlobalErrorCode.INVALID_INPUT, name + "은 필수입니다."); }
     private void validateProjectMemberArguments(UUID companyId, UUID projectId, UUID companyMemberId,

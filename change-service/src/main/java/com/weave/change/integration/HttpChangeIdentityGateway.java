@@ -2,6 +2,7 @@ package com.weave.change.integration;
 
 import com.weave.changerequest.exception.ChangeRequestErrorCode;
 import com.weave.global.internalapi.InternalApiClient;
+import com.weave.global.auth.HttpProjectMembershipLookup;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.List;
@@ -15,14 +16,17 @@ import org.springframework.stereotype.Component;
 @ConditionalOnExpression("'${app.identity.base-url:}'.length() > 0")
 public class HttpChangeIdentityGateway implements ChangeIdentityGateway {
     private final InternalApiClient client;
+    private final HttpProjectMembershipLookup memberships;
 
     public HttpChangeIdentityGateway(@Value("${app.identity.base-url}") String baseUrl,
             @Value("${app.internal.service-token:}") String serviceToken,
             @Value("${app.identity.timeout:3s}") Duration timeout) {
         this.client = new InternalApiClient(baseUrl, serviceToken, timeout,
                 ChangeRequestErrorCode.EXTERNAL_NOT_CONNECTED);
+        this.memberships = new HttpProjectMembershipLookup(client);
     }
 
+    @Override public void assertProjectNotReadOnly(UUID actorMemberId, UUID projectId) { memberships.assertNotReadOnly(actorMemberId, projectId); }
     @Override
     public void assertProjectAccess(UUID actorMemberId, UUID projectId) {
         checkProjectPermission(actorMemberId, projectId, "ACCESS");

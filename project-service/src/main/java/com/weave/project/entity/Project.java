@@ -36,6 +36,9 @@ public class Project {
     @Column(name = "project_name", nullable = false, length = 255)
     private String projectName;
 
+    @Column(name = "project_description", columnDefinition = "text")
+    private String projectDescription;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "contract_type", nullable = false, length = 30)
     private ContractType contractType;
@@ -111,6 +114,10 @@ public class Project {
 
     public void changeCustomerName(String customerName) {
         this.customerName = customerName;
+    }
+
+    public void changeProjectDescription(String projectDescription) {
+        this.projectDescription = projectDescription;
     }
 
     public void changeProjectName(String projectName) {

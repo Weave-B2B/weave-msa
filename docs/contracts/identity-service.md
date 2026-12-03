@@ -96,3 +96,11 @@
 - `POST /internal/v1/auth/assignees/validate`: `{projectId,assigneeMemberId}`를 받아 `validateAssignee` 성공 시 `204`를 반환한다.
 
 프로젝트 생성 중에는 project-service가 보낸 `companyId`를 신뢰해 프로젝트 서비스 내부 API로 회사 ID를 재조회하지 않는다. 프로젝트가 아직 커밋되지 않아 조회가 실패하기 때문이다. 내부 토큰으로 인증된 프로젝트 소유 서비스 호출이며, 대상·등록자의 활성 회사 구성원 검증과 멱등성은 그대로 적용한다.
+
+## 프로젝트 읽기 전용 검사
+
+새 권한 값이나 내부 API를 추가하지 않습니다. 변경 서비스·공통 웹 인터셉터는 기존 `GET /api/v1/users/me`를 요청자의 Bearer 토큰으로 조회하고, 활성 회사 구성원의 `companies[].projects[].projectRole`이 VIEWER이면 `403 COMMON_PROJECT_READ_ONLY`로 거절합니다. 같은 요청에서는 한 번만 조회하며, 다음 요청에서는 다시 조회합니다. 누락·형식 오류·조회 실패를 쓰기 허용으로 처리하지 않습니다. 로그인한 사용자의 역할이므로 클라이언트가 전달한 역할 값은 신뢰하지 않습니다.
+
+회사 이메일 인증 여부는 역할을 바꾸지 않습니다. 기존 프로젝트 소속·행동별 권한 검사도 유지합니다. 권한 확인에는 실제 로그인의 Bearer 토큰이 필요하며 X-Dev 헤더만으로 역할을 추정하지 않습니다. 기존 identity의 프로필 응답을 사용하므로 이 권한 차단을 위해 identity를 먼저 배포할 필요가 없습니다. 회사 이메일 인증·비밀번호 변경 등 신규 identity 기능 자체는 해당 구현이 반영된 뒤 사용할 수 있습니다.
+
+공개 `GET /api/v1/projects/{projectId}/access`는 project-service가 소속과 identity 역할을 확인하고 `{projectId, projectRole, readOnly}`를 반환합니다.

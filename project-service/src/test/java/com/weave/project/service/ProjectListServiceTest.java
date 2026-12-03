@@ -58,7 +58,7 @@ class ProjectListServiceTest {
     @BeforeEach
     void setUp() {
         when(provider.getObject()).thenReturn(commonFacade);
-        service = new ProjectListService(projectRepository, provider, changeRequestFacade, billingGateway);
+        service = new ProjectListService(projectRepository, org.mockito.Mockito.mock(com.weave.project.repository.BaselineRepository.class), provider, changeRequestFacade, billingGateway);
         when(billingGateway.getProjectUnbilledSummaries(any())).thenReturn(Map.of());
         mono = project("모노마켓 커머스 구축", "모노마켓", LocalDate.of(2026, 9, 1), LocalDate.of(2026, 11, 27),
                 ProjectStatus.IN_PROGRESS);

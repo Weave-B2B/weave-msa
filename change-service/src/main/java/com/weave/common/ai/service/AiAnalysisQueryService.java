@@ -41,6 +41,7 @@ public class AiAnalysisQueryService {
     @Transactional
     public AiJobView retryAnalysis(UUID aiAnalysisId, UUID companyMemberId) {
         AiAnalysisView analysis = requireReadableAnalysis(aiAnalysisId, companyMemberId);
+        commonFacade.assertProjectNotReadOnly(companyMemberId, resolveSubjectProjectId(analysis.analysisType(), analysis.reviewVersionId()));
         if (!"FAILED".equals(analysis.analysisStatus()) || !analysis.retryable()) {
             throw new BusinessException(AiAnalysisErrorCode.AI_ANALYSIS_NOT_RETRYABLE);
         }
