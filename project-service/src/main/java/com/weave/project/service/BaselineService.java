@@ -342,8 +342,15 @@ public class BaselineService {
 
     /** 삭제·완전 삭제 판단: 변경 처리 서비스에 물어본다. 연결되지 않았으면 오류로 막는다(근거 기록 보호) */
     private Set<UUID> usedAsEvidence(Baseline b) {
-        return b.getChangeAgreementId() != null ? Set.of(b.getBaselineId())
-                : changeRequestFacade.baselinesUsedAsEvidence(List.of(b.getBaselineId()));
+        if (b.getChangeAgreementId() != null) {
+            return Set.of(b.getBaselineId());
+        }
+        try {
+            return changeRequestFacade.baselinesUsedAsEvidence(List.of(b.getBaselineId()));
+        } catch (RuntimeException e) {
+            log.warn("기준선 근거 사용 여부를 확인하지 못해 삭제를 막습니다: {}", e.getMessage());
+            throw new BusinessException(ProjectErrorCode.BASELINE_USAGE_UNAVAILABLE);
+        }
     }
 
     /** 목록 표시용: 과거 기준선만 한 번에 묻는다. 변경 처리 서비스가 응답하지 않으면 표시만 생략하고 삭제 때 다시 확인한다 */

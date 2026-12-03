@@ -46,6 +46,7 @@ public enum ProjectErrorCode implements ErrorCode {
 
     // 기준선
     BASELINE_DELETE_BLOCKED(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_DELETE_BLOCKED", "이 기준선은 삭제할 수 없습니다.", false),
+    BASELINE_USAGE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "PROJECT_BASELINE_USAGE_UNAVAILABLE", "지금은 이 기준선이 변경 판단·합의의 근거로 쓰였는지 확인할 수 없어 삭제하지 않았어요. 잠시 뒤 다시 시도해 주세요.", true),
     BASELINE_NOT_FOUND(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_NOT_FOUND", "기준선을 찾을 수 없습니다.", false),
     BASELINE_OUTDATED(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_OUTDATED", "그 사이 현재 기준선이 바뀌었습니다. 최신 기준선으로 다시 시도해 주세요.", false),
     BASELINE_DUPLICATE_DOCUMENT(HttpStatus.BAD_REQUEST, "PROJECT_BASELINE_DUPLICATE_DOCUMENT", "한 문서의 버전은 기준선에 하나만 넣을 수 있습니다.", false),

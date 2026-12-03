@@ -403,8 +403,9 @@ class BaselineServiceTest {
         when(baselineRepository.findMaxVersionNo(project)).thenReturn(3);
         when(changeRequestFacade.baselinesUsedAsEvidence(java.util.List.of(old.getBaselineId())))
                 .thenThrow(new com.weave.global.exception.BusinessException(com.weave.project.exception.ProjectErrorCode.EXTERNAL_NOT_CONNECTED));
-        org.junit.jupiter.api.Assertions.assertThrows(com.weave.global.exception.BusinessException.class,
+        var e = org.junit.jupiter.api.Assertions.assertThrows(com.weave.global.exception.BusinessException.class,
                 () -> service.delete(project.getProjectId(), old.getBaselineId(), pm));
+        assertEquals(com.weave.project.exception.ProjectErrorCode.BASELINE_USAGE_UNAVAILABLE, e.getErrorCode());
         org.junit.jupiter.api.Assertions.assertFalse(old.isDeleted());
     }
 
