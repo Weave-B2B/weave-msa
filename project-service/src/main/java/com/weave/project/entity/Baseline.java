@@ -73,6 +73,27 @@ public class Baseline {
     @Column(name = "ended_by")
     private UUID endedBy;
 
+    /** 휴지통 (삭제 시각·처리자) */
+    @Column(name = "deleted_at")
+    private OffsetDateTime deletedAt;
+
+    @Column(name = "deleted_by")
+    private UUID deletedBy;
+
+    public boolean isDeleted() {
+        return deletedAt != null;
+    }
+
+    public void delete(UUID memberId) {
+        this.deletedAt = BusinessTime.now();
+        this.deletedBy = memberId;
+    }
+
+    public void restore() {
+        this.deletedAt = null;
+        this.deletedBy = null;
+    }
+
     public boolean isActive() {
         return baselineStatus == BaselineStatus.ACTIVE;
     }

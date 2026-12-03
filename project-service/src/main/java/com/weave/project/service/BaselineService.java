@@ -264,15 +264,84 @@ public class BaselineService {
     /** A-16 기준선 이력 (프로젝트 멤버) — 버전 번호 내림차순 */
     public PageResponse<BaselineSummaryResponse> list(UUID projectId, CurrentMember member, int page, int size) {
         Project project = accessChecker.getProjectAsMember(projectId, member);
-        Page<Baseline> baselines = baselineRepository.findByProject(project,
+        Page<Baseline> baselines = baselineRepository.findByProjectAndDeletedAtIsNull(project,
                 PageRequests.of(page, size, Sort.by(Sort.Direction.DESC, "baselineVersionNo")));
         Map<UUID, Long> counts = baselines.isEmpty() ? Map.of()
                 : baselineDocumentRepository.countByBaselines(baselines.getContent()).stream()
                 .collect(Collectors.toMap(row -> (UUID) row[0], row -> (Long) row[1]));
         List<BaselineSummaryResponse> content = baselines.getContent().stream()
-                .map(b -> BaselineSummaryResponse.of(b, counts.getOrDefault(b.getBaselineId(), 0L)))
+                .map(b -> BaselineSummaryResponse.of(b, counts.getOrDefault(b.getBaselineId(), 0L), deleteBlockedReason(project, b)))
                 .toList();
         return PageResponse.of(baselines, content);
+    }
+
+    /** 기준선 휴지통 (프로젝트 멤버) */
+    public List<BaselineSummaryResponse> listTrash(UUID projectId, CurrentMember member) {
+        Project project = accessChecker.getProjectAsMember(projectId, member);
+        List<Baseline> trashed = baselineRepository.findByProjectAndDeletedAtIsNotNullOrderByDeletedAtDesc(project);
+        Map<UUID, Long> counts = trashed.isEmpty() ? Map.of()
+                : baselineDocumentRepository.countByBaselines(trashed).stream()
+                .collect(Collectors.toMap(row -> (UUID) row[0], row -> (Long) row[1]));
+        return trashed.stream().map(b -> BaselineSummaryResponse.of(b, counts.getOrDefault(b.getBaselineId(), 0L),
+                baselineRepository.isUsedAsEvidence(b.getBaselineId()) ? "판단·합의에 쓰인 기준선이에요." : null)).toList();
+    }
+
+    /**
+     * 기준선 삭제 (휴지통, 이 프로젝트의 PM). 현재 기준선, 가장 최근 기준선, 판단·합의에 쓰인 기준선은 지울 수 없다.
+     * 버전 번호는 다시 매기지 않는다 (지난 기록과 어긋나지 않게).
+     */
+    @Transactional
+    public void delete(UUID projectId, UUID baselineId, CurrentMember member) {
+        Project project = accessChecker.getProjectAsPmForUpdate(projectId, member);
+        Baseline baseline = getBaseline(project, baselineId);
+        if (baseline.isDeleted()) {
+            return;
+        }
+        String blocked = deleteBlockedReason(project, baseline);
+        if (blocked != null) {
+            throw new BusinessException(ProjectErrorCode.BASELINE_DELETE_BLOCKED, blocked);
+        }
+        baseline.delete(member.companyMemberId());
+    }
+
+    /** 휴지통에서 복원 (PM) */
+    @Transactional
+    public void restore(UUID projectId, UUID baselineId, CurrentMember member) {
+        Project project = accessChecker.getProjectAsPmForUpdate(projectId, member);
+        Baseline baseline = getBaseline(project, baselineId);
+        if (!baseline.isDeleted()) {
+            throw new BusinessException(ProjectErrorCode.BASELINE_NOT_FOUND);
+        }
+        baseline.restore();
+    }
+
+    /** 완전 삭제 (PM) — 휴지통에 있고 판단·합의에 쓰이지 않은 기준선만. 기준선 문서 연결과 기준선 행을 지운다 (문서는 남는다) */
+    @Transactional
+    public void purge(UUID projectId, UUID baselineId, CurrentMember member) {
+        Project project = accessChecker.getProjectAsPmForUpdate(projectId, member);
+        Baseline baseline = getBaseline(project, baselineId);
+        if (!baseline.isDeleted()) {
+            throw new BusinessException(ProjectErrorCode.BASELINE_NOT_FOUND);
+        }
+        if (baseline.getChangeAgreementId() != null || baselineRepository.isUsedAsEvidence(baselineId)) {
+            throw new BusinessException(ProjectErrorCode.BASELINE_DELETE_BLOCKED, "판단·합의에 쓰인 기준선은 완전 삭제할 수 없어요.");
+        }
+        baselineDocumentRepository.deleteAll(baselineDocumentRepository.findWithVersionByBaseline(baseline));
+        baselineRepository.delete(baseline);
+    }
+
+    /** 삭제할 수 없는 이유 (없으면 null) */
+    private String deleteBlockedReason(Project project, Baseline b) {
+        if (b.isActive()) {
+            return "현재 적용 중인 기준선은 삭제할 수 없어요. 새 기준선을 만들어 바꿔 주세요.";
+        }
+        if (b.getBaselineVersionNo() >= baselineRepository.findMaxVersionNo(project)) {
+            return "가장 최근 기준선은 삭제할 수 없어요.";
+        }
+        if (b.getChangeAgreementId() != null || baselineRepository.isUsedAsEvidence(b.getBaselineId())) {
+            return "변경 판단·합의의 근거로 쓰인 기준선이라 기록을 지키기 위해 삭제할 수 없어요.";
+        }
+        return null;
     }
 
     /** A-17 기준선 상세 (프로젝트 멤버) — SUPERSEDED·ENDED도 조회 */

@@ -377,6 +377,51 @@ class BaselineServiceTest {
                         new BaselineDocumentInput(contract.getDocumentVersionId(), JudgmentRole.BASELINE)), null, null, null, null));
         assertEquals(2, created.baselineVersionNo());
     }
+
+    private com.weave.global.exception.BusinessException deleteFails(Baseline b) {
+        return org.junit.jupiter.api.Assertions.assertThrows(com.weave.global.exception.BusinessException.class,
+                () -> service.delete(project.getProjectId(), b.getBaselineId(), pm));
+    }
+
+    @Test
+    void 현재_기준선과_가장_최근_기준선과_판단에_쓰인_기준선은_삭제할_수_없다() {
+        Baseline current = baseline(3);
+        when(baselineRepository.findMaxVersionNo(project)).thenReturn(3);
+        assertEquals(com.weave.project.exception.ProjectErrorCode.BASELINE_DELETE_BLOCKED, deleteFails(current).getErrorCode());
+
+        Baseline used = baseline(1);
+        used.supersede();
+        when(baselineRepository.isUsedAsEvidence(used.getBaselineId())).thenReturn(true);
+        deleteFails(used);
+        org.junit.jupiter.api.Assertions.assertFalse(used.isDeleted());
+    }
+
+    @Test
+    void 쓰이지_않은_과거_기준선은_휴지통으로_옮기고_복원할_수_있다() {
+        Baseline old = baseline(2);
+        old.supersede();
+        when(baselineRepository.findMaxVersionNo(project)).thenReturn(3);
+
+        service.delete(project.getProjectId(), old.getBaselineId(), pm);
+        org.junit.jupiter.api.Assertions.assertTrue(old.isDeleted());
+
+        service.restore(project.getProjectId(), old.getBaselineId(), pm);
+        org.junit.jupiter.api.Assertions.assertFalse(old.isDeleted());
+    }
+
+    @Test
+    void 휴지통의_쓰이지_않은_기준선만_완전_삭제한다() {
+        Baseline old = baseline(2);
+        old.supersede();
+        org.junit.jupiter.api.Assertions.assertThrows(com.weave.global.exception.BusinessException.class,
+                () -> service.purge(project.getProjectId(), old.getBaselineId(), pm));
+        old.delete(pm.companyMemberId());
+        when(baselineDocumentRepository.findWithVersionByBaseline(old)).thenReturn(java.util.List.of());
+
+        service.purge(project.getProjectId(), old.getBaselineId(), pm);
+
+        org.mockito.Mockito.verify(baselineRepository).delete(old);
+    }
     @Test
     void internalBaselineLookupPreservesDocumentOrderAndRejectsOtherProject() {
         Baseline baseline = baseline(1);

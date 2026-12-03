@@ -21,6 +21,17 @@ public interface BaselineRepository extends JpaRepository<Baseline, UUID> {
 
     Page<Baseline> findByProject(Project project, Pageable pageable);
 
+    /** 기준선 이력 (휴지통 제외) */
+    Page<Baseline> findByProjectAndDeletedAtIsNull(Project project, Pageable pageable);
+
+    /** 휴지통 */
+    java.util.List<Baseline> findByProjectAndDeletedAtIsNotNullOrderByDeletedAtDesc(Project project);
+
+    /** 변경 합의나 판단 검토 기록이 이 기준선을 근거로 썼는지 (다른 모듈 테이블이라 직접 조회) */
+    @Query(nativeQuery = true, value = "select (exists(select 1 from change_agreement where baseline_id = :id) "
+            + "or exists(select 1 from review_version where baseline_id = :id))")
+    boolean isUsedAsEvidence(@Param("id") UUID baselineId);
+
     /** 가장 최근 기준선 (현재 기준선이 없을 때, 종료된 기준선을 이전 기준선으로 본다) */
     Optional<Baseline> findFirstByProjectOrderByBaselineVersionNoDesc(Project project);
 

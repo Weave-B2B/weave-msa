@@ -100,6 +100,31 @@ public class BaselineController {
         return baselineService.removeDocument(projectId, baselineId, documentVersionId, member, changeReason);
     }
 
+    /** 기준선 휴지통 */
+    @GetMapping("/trash")
+    public java.util.List<com.weave.project.dto.BaselineSummaryResponse> trash(@PathVariable UUID projectId, CurrentMember member) {
+        return baselineService.listTrash(projectId, member);
+    }
+
+    /** 기준선 삭제 (휴지통으로). 현재·최근·판단에 쓰인 기준선은 거절 */
+    @DeleteMapping("/{baselineId}")
+    @org.springframework.web.bind.annotation.ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable UUID projectId, @PathVariable UUID baselineId, CurrentMember member) {
+        baselineService.delete(projectId, baselineId, member);
+    }
+
+    @PostMapping("/{baselineId}/restore")
+    @org.springframework.web.bind.annotation.ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+    public void restore(@PathVariable UUID projectId, @PathVariable UUID baselineId, CurrentMember member) {
+        baselineService.restore(projectId, baselineId, member);
+    }
+
+    @DeleteMapping("/{baselineId}/permanent")
+    @org.springframework.web.bind.annotation.ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
+    public void purge(@PathVariable UUID projectId, @PathVariable UUID baselineId, CurrentMember member) {
+        baselineService.purge(projectId, baselineId, member);
+    }
+
     /** "기준 종료/삭제" — 지우지 않고 ENDED로 바꾼다 */
     @PostMapping("/{baselineId}/end")
     public BaselineDetailResponse end(@PathVariable UUID projectId, @PathVariable UUID baselineId,
