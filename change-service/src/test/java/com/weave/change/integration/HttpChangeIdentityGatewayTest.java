@@ -60,6 +60,26 @@ class HttpChangeIdentityGatewayTest {
     @Test @DisplayName("원격 500을 외부 미연결로 변환한다")
     void mapsServerError() throws Exception { start(500, ""); BusinessException error = assertThrows(BusinessException.class, () -> gateway().assertProjectAccess(UUID.randomUUID(), UUID.randomUUID())); assertEquals("CR_EXTERNAL_NOT_CONNECTED", error.getErrorCode().getCode()); }
 
+    @Test @DisplayName("기존 프로필 응답으로 VIEWER의 간접 변경 경로도 차단한다")
+    void deniesViewerUsingExistingProfileContract() throws Exception {
+        UUID member = UUID.randomUUID(), project = UUID.randomUUID();
+        start(200, "{\"companies\":[{\"companyMemberId\":\"" + member
+                + "\",\"memberStatus\":\"ACTIVE\",\"projects\":[{\"projectId\":\"" + project
+                + "\",\"projectRole\":\"VIEWER\"}]}]}");
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.addHeader("Authorization", "Bearer user-token");
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+        try {
+            BusinessException error = assertThrows(BusinessException.class,
+                    () -> gateway().assertProjectNotReadOnly(member, project));
+            assertEquals("COMMON_PROJECT_READ_ONLY", error.getErrorCode().getCode());
+            assertEquals("/api/v1/users/me", path.get());
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
     private HttpChangeIdentityGateway gateway() { return new HttpChangeIdentityGateway("http://127.0.0.1:" + server.getAddress().getPort(), token, Duration.ofSeconds(5)); }
     private void start(int status, String response) throws Exception { server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0); server.createContext("/", exchange -> { path.set(exchange.getRequestURI().getPath()); body.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)); byte[] bytes = response.getBytes(StandardCharsets.UTF_8); exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length); try (var output = exchange.getResponseBody()) { output.write(bytes); } }); server.start(); }
 }

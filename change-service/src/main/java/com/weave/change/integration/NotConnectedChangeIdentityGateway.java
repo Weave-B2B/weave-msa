@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 @Fallback
 public class NotConnectedChangeIdentityGateway implements ChangeIdentityGateway {
     private BusinessException unavailable() { return new BusinessException(ChangeRequestErrorCode.EXTERNAL_NOT_CONNECTED); }
+    public void assertProjectNotReadOnly(UUID actor, UUID project) { throw unavailable(); }
     public void assertProjectAccess(UUID actor, UUID project) { throw unavailable(); }
     public void assertAiAnalysisReadAccess(UUID actor, UUID project) { throw unavailable(); }
     public void assertCanApprove(UUID actor, UUID project) { throw unavailable(); }

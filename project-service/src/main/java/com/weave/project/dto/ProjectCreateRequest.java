@@ -29,7 +29,9 @@ public record ProjectCreateRequest(
         ContractType contractType,
         @Pattern(regexp = "^[A-Z]{3}$", message = "대문자 3자리여야 합니다.") String projectCurrency,
         /** 담당 PM (M-01) — G 프로젝트 멤버 PM으로 지정할 회사 구성원. 비우면 등록한 본인 */
-        UUID pmCompanyMemberId
+        UUID pmCompanyMemberId,
+        /** 선택 입력: 프로젝트 목적·범위 설명. 계약 기준선과 별개다. */
+        @Size(max = 5000) String projectDescription
 ) {
     public static final ContractType DEFAULT_CONTRACT_TYPE = ContractType.FIXED_PRICE;
     public static final String DEFAULT_CURRENCY = "KRW";

@@ -53,6 +53,13 @@ public class AuthMailService {
                 """.formatted(name, code, validMinutes), "인증번호 " + code);
     }
 
+    public void sendCompanyVerificationCode(String to, String name, String code, long validMinutes) {
+        send(to, "[Weave] 회사 이메일 인증번호 " + code,
+                name + "님, 회사 이메일 인증번호는 " + code + "입니다. " + validMinutes
+                        + "분 안에 입력해 주세요. 이 인증은 회사 역할·프로젝트 권한을 추가하지 않습니다.",
+                "회사 이메일 인증번호 " + code);
+    }
+
     public void sendPasswordResetLink(String to, String link, long validMinutes) {
         send(to, "[Weave] 비밀번호 재설정 안내", """
                 아래 링크에서 새 비밀번호를 설정해 주세요.

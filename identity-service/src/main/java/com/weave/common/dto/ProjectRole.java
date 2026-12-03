@@ -2,5 +2,5 @@ package com.weave.common.dto;
 
 /** Project roles supported by the cross-module membership contract. */
 public enum ProjectRole {
-    PM, MEMBER
+    PM, PROJECT_MANAGER, APPROVER, MEMBER, DEVELOPER, VIEWER
 }

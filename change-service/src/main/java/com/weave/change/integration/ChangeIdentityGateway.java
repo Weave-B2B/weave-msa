@@ -7,6 +7,7 @@ import java.util.UUID;
 /** 변경 처리의 인증·조직 계약. 구현은 조립 앱 또는 원격 연결 계층이 제공한다. */
 public interface ChangeIdentityGateway {
     void assertProjectAccess(UUID actorMemberId, UUID projectId);
+    void assertProjectNotReadOnly(UUID actorMemberId, UUID projectId);
     void assertAiAnalysisReadAccess(UUID actorMemberId, UUID projectId);
     void assertCanApprove(UUID actorMemberId, UUID projectId);
     void assertChangeRequestPermission(UUID actorMemberId, UUID projectId, ChangeRequestAction action);
