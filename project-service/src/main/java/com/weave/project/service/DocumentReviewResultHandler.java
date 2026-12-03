@@ -96,8 +96,42 @@ public class DocumentReviewResultHandler {
             rows.add(DocumentReviewFinding.of(documentReviewId, ++no, type, source, change, truncate(title, 500),
                     text(f, "explanation"), confidence, write(objectMapper.valueToTree(keys))));
         }
+        carryHandling(review, rows);
         findingRepository.saveAll(rows);
         review.complete(write(output.path("unchecked")), write(output.path("coverage")), OffsetDateTime.now(clock));
+    }
+
+    /**
+     * 같은 문서 조합(같은 target_key)의 직전 완료 검토에서, 종류와 근거 항목이 같은 후보의 담당자 확인을 이어 붙인다.
+     * 제목·설명은 모델이 매번 다르게 쓸 수 있어 비교하지 않는다.
+     */
+    private void carryHandling(DocumentReview review, List<DocumentReviewFinding> rows) {
+        reviewRepository.findByProjectIdAndTargetKeyOrderByRequestedAtDesc(review.getProjectId(), review.getTargetKey()).stream()
+                .filter(r -> !r.getDocumentReviewId().equals(review.getDocumentReviewId()))
+                .filter(r -> r.getReviewStatus() == com.weave.project.entity.enums.DocumentReviewStatus.COMPLETED)
+                .findFirst()
+                .ifPresent(prev -> {
+                    java.util.Map<String, DocumentReviewFinding> previous = new java.util.HashMap<>();
+                    findingRepository.findByDocumentReviewIdOrderByFindingNoAsc(prev.getDocumentReviewId())
+                            .forEach(f -> previous.putIfAbsent(identity(f), f));
+                    rows.forEach(f -> {
+                        DocumentReviewFinding match = previous.get(identity(f));
+                        if (match != null) {
+                            f.carryHandlingFrom(match);
+                        }
+                    });
+                });
+    }
+
+    private String identity(DocumentReviewFinding f) {
+        List<String> keys = new ArrayList<>();
+        try {
+            objectMapper.readTree(f.getItemKeys() == null ? "[]" : f.getItemKeys()).forEach(k -> keys.add(k.asText()));
+        } catch (JsonProcessingException e) {
+            return f.getFindingType() + "|?" + f.getDocumentReviewFindingId();
+        }
+        java.util.Collections.sort(keys);
+        return f.getFindingType() + "|" + f.getChangeKind() + "|" + String.join(",", keys);
     }
 
     @Transactional

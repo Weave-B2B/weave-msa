@@ -102,4 +102,33 @@ class DocumentReviewResultHandlerTest {
         assertThat(review.getReviewStatus()).isEqualTo(DocumentReviewStatus.FAILED);
         assertThat(review.getErrorCode()).isEqualTo("OUTPUT_INVALID");
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void 같은_조합을_다시_검토하면_같은_근거의_담당자_확인을_이어_붙인다() throws Exception {
+        DocumentReview prev = DocumentReview.queued(review.getProjectId(), "k", review.getTargets(), LocalDate.of(2026, 11, 1), 3,
+                UUID.randomUUID(), OffsetDateTime.now(clock));
+        org.springframework.test.util.ReflectionTestUtils.setField(prev, "reviewStatus", DocumentReviewStatus.COMPLETED);
+        DocumentReviewFinding handled = DocumentReviewFinding.of(prev.getDocumentReviewId(), 1, "CHANGE", "agent", "modified", "기간",
+                null, "high", "[\"" + key("i1") + "\"]");
+        UUID pm = UUID.randomUUID();
+        handled.handle(com.weave.project.entity.enums.FindingHandlingStatus.CONFIRMED, "확인함", pm, OffsetDateTime.now(clock));
+        when(reviewRepository.findByProjectIdAndTargetKeyOrderByRequestedAtDesc(review.getProjectId(), "k")).thenReturn(List.of(review, prev));
+        when(findingRepository.findByDocumentReviewIdOrderByFindingNoAsc(prev.getDocumentReviewId())).thenReturn(List.of(handled));
+        String output = """
+                {"findings":[
+                  {"type":"CHANGE","items":["%s"],"title":"계약 기간이 바뀜","change":"modified"},
+                  {"type":"CHANGE","items":["%s"],"title":"다른 항목","change":"modified"}],
+                 "unchecked":[],"coverage":{}}
+                """.formatted(key("i1"), key("i2"));
+
+        handler.onCompleted(UUID.randomUUID(), review.getDocumentReviewId(), objectMapper.readTree(output));
+
+        ArgumentCaptor<List<DocumentReviewFinding>> rows = ArgumentCaptor.forClass(List.class);
+        verify(findingRepository).saveAll(rows.capture());
+        assertThat(rows.getValue().get(0).getHandlingStatus()).isEqualTo(com.weave.project.entity.enums.FindingHandlingStatus.CONFIRMED);
+        assertThat(rows.getValue().get(0).getHandlingNote()).isEqualTo("이전 검토에서 이어 옴 · 확인함");
+        assertThat(rows.getValue().get(0).getHandledBy()).isEqualTo(pm);
+        assertThat(rows.getValue().get(1).getHandlingStatus()).isEqualTo(com.weave.project.entity.enums.FindingHandlingStatus.UNREVIEWED);
+    }
 }
