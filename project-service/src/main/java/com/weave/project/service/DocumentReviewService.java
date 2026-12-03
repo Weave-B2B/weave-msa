@@ -207,8 +207,11 @@ public class DocumentReviewService {
             return false;
         }
         return documentVersionRepository.findLatestByDocuments(documents).stream()
+                // 검토한 버전보다 새 버전이 있고, 그 버전이 검토를 요청한 "뒤에" 등록됐을 때만 재검토 필요.
+                // 일부러 이전 버전으로 검토한 경우(검토 전부터 최신 버전이 있었음)는 재검토 대상이 아니다 (QA F-중간4)
                 .anyMatch(latest -> latest.getDocumentVersionNo() > reviewed.getOrDefault(latest.getDocument().getDocumentId(),
-                        Integer.MAX_VALUE));
+                        Integer.MAX_VALUE)
+                        && (latest.getCreatedAt() == null || review.getRequestedAt() == null || latest.getCreatedAt().isAfter(review.getRequestedAt())));
     }
 
     private Map<UUID, Integer> pageCounts(List<DocumentVersion> versions) {

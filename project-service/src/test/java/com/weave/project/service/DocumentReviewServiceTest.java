@@ -214,6 +214,12 @@ class DocumentReviewServiceTest {
 
         when(versionRepository.findLatestByDocuments(anyCollection())).thenReturn(List.of(v1));
         assertThat(service.needsReReview(review)).isFalse();
+        // 검토 전부터 있던 V2로는 재검토 필요가 아니다 (일부러 이전 버전을 검토한 경우)
+        ReflectionTestUtils.setField(v2, "createdAt", review.getRequestedAt().minusDays(1));
+        when(versionRepository.findLatestByDocuments(anyCollection())).thenReturn(List.of(v2));
+        assertThat(service.needsReReview(review)).isFalse();
+        ReflectionTestUtils.setField(v2, "createdAt", review.getRequestedAt().plusMinutes(5));
+        assertThat(service.needsReReview(review)).isTrue();
     }
 
     private static void assertCode(org.assertj.core.api.ThrowableAssert.ThrowingCallable call, ProjectErrorCode code) {
