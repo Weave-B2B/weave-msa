@@ -71,6 +71,13 @@ public class DocumentController {
         return documentService.checkName(projectId, member, documentTitle);
     }
 
+    /** 같은 내용의 파일이 이미 있는지 — 파일을 고른 순간 화면이 미리 확인 (sha256 소문자 16진수) */
+    @GetMapping("/duplicate-check")
+    public com.weave.project.dto.DuplicateFileResponse duplicateCheck(@PathVariable UUID projectId, CurrentMember member,
+                                                                      @RequestParam String sha256) {
+        return documentService.checkDuplicate(projectId, member, sha256);
+    }
+
     /** 휴지통 — 삭제한 문서 */
     @GetMapping("/trash")
     public java.util.List<com.weave.project.dto.DocumentTrashResponse> trash(@PathVariable UUID projectId, CurrentMember member) {

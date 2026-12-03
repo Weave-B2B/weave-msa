@@ -272,15 +272,29 @@ public class DocumentService {
         if (file == null || file.getSha256() == null) {
             return;
         }
-        documentVersionRepository.findSameFileInProject(project, file.getSha256()).stream()
-                .filter(v -> !v.getFileObject().getFileObjectId().equals(file.getFileObjectId()))
+        duplicateMessage(project, file.getSha256(), file.getFileObjectId()).ifPresent(message -> {
+            throw new BusinessException(ProjectErrorCode.DOCUMENT_DUPLICATE_FILE, message);
+        });
+    }
+
+    /** 같은 내용의 파일이 이 프로젝트에 있으면 안내 문구 (exceptFileObjectId는 방금 올린 자기 자신) */
+    public java.util.Optional<String> duplicateMessage(Project project, String sha256, UUID exceptFileObjectId) {
+        return documentVersionRepository.findSameFileInProject(project, sha256).stream()
+                .filter(v -> exceptFileObjectId == null || !v.getFileObject().getFileObjectId().equals(exceptFileObjectId))
                 .findFirst()
-                .ifPresent(v -> {
+                .map(v -> {
                     Document d = v.getDocument();
-                    throw new BusinessException(ProjectErrorCode.DOCUMENT_DUPLICATE_FILE, d.isDeleted()
+                    return d.isDeleted()
                             ? "같은 파일이 휴지통의 " + d.getDocumentTitle() + " (" + d.getDocumentCode() + ") V" + v.getDocumentVersionNo() + "에 있어요. 휴지통에서 복원해 주세요."
-                            : "같은 파일이 이미 " + d.getDocumentTitle() + " (" + d.getDocumentCode() + ") V" + v.getDocumentVersionNo() + "로 올라가 있어요.");
+                            : "같은 파일이 이미 " + d.getDocumentTitle() + " (" + d.getDocumentCode() + ") V" + v.getDocumentVersionNo() + "로 올라가 있어요.";
                 });
+    }
+
+    /** 파일을 고른 순간 화면이 미리 확인한다 (프로젝트 멤버). 중복이 아니면 message는 null */
+    public com.weave.project.dto.DuplicateFileResponse checkDuplicate(UUID projectId, CurrentMember member, String sha256) {
+        Project project = accessChecker.getProjectAsMember(projectId, member);
+        String message = sha256 == null || !sha256.matches("[0-9a-f]{64}") ? null : duplicateMessage(project, sha256, null).orElse(null);
+        return new com.weave.project.dto.DuplicateFileResponse(message != null, message);
     }
 
     /** 프로젝트 안의 문서 버전. 문서나 버전이 없으면 PROJECT_DOCUMENT_VERSION_NOT_FOUND */
