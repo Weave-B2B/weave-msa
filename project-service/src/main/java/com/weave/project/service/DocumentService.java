@@ -94,6 +94,8 @@ public class DocumentService {
                 ? fileObjectService.getImpactWorkbookFile(project, request.fileObjectId())
                 : fileObjectService.getContractDocumentFile(project, request.fileObjectId());
         int versionNo = documentVersionRepository.findMaxVersionNo(document) + 1;
+        // 이름이 첫 파일 이름(…-v1.0)이면 새 버전 파일 이름을 따라가게 해 화면마다 이름이 달라지지 않게 한다
+        document.followVersionFilename(file.getOriginalFilename());
         DocumentVersion version = documentVersionRepository.save(DocumentVersion.create(document, file, versionNo,
                 approvalOrDraft(request.documentApprovalStatus()), request.documentEffectiveDate(),
                 request.versionNote(), member.companyMemberId()));

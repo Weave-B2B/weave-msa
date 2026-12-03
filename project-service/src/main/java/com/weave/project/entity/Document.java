@@ -58,6 +58,29 @@ public class Document {
     @Column(name = "deleted_by")
     private UUID deletedBy;
 
+    private static final java.util.regex.Pattern VERSION_SUFFIX =
+            java.util.regex.Pattern.compile("(?i)[-_ ]?v\\d+(\\.\\d+)*\\s*(\\(.*\\))?$");
+
+    /** 버전 표기·확장자·괄호를 뺀 이름 (같은 문서의 다른 버전 파일인지 볼 때) */
+    static String stem(String name) {
+        return name.replaceAll("(?i)\\.(pdf|xlsx|docx|hwp)$", "").replaceAll("\\s*\\(.*?\\)\\s*", "")
+                .replaceAll("(?i)[-_ ]?v\\d+(\\.\\d+)*$", "").trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /**
+     * 새 버전 파일 이름을 따라 문서 이름을 바꾼다. 이름이 파일 이름에서 온 것(끝에 -v1.0 같은 버전 표기)이고
+     * 버전 표기만 다른 같은 문서일 때만 바꾼다. 사람이 정한 이름은 그대로 둔다.
+     */
+    public void followVersionFilename(String filename) {
+        if (filename == null || documentTitle == null || !VERSION_SUFFIX.matcher(documentTitle.trim()).find()) {
+            return;
+        }
+        String next = filename.replaceAll("(?i)\\.(pdf|xlsx|docx|hwp)$", "").trim();
+        if (!next.isEmpty() && stem(next).equals(stem(documentTitle))) {
+            this.documentTitle = next;
+        }
+    }
+
     public boolean isDeleted() {
         return deletedAt != null;
     }
