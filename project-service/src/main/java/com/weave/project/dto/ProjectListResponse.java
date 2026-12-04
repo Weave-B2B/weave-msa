@@ -15,10 +15,14 @@ public record ProjectListResponse(
         int page,
         int size,
         long totalElements,
-        int totalPages
+        int totalPages,
+        ProjectHomeAttention attention
 ) {
     /** 진행 중(준비 중 포함) / 완료 / 전체 — 조회 범위·고객사·기간·검색을 적용한 건수 */
-    public record TabCounts(long inProgress, long completed, long all) {
+    public record TabCounts(long inProgress, long completed, long all, Long needsReview, long favorites) {
+        public TabCounts(long inProgress, long completed, long all) {
+            this(inProgress, completed, all, 0L, 0L);
+        }
     }
 
     /**
@@ -45,7 +49,7 @@ public record ProjectListResponse(
             ProjectDetailResponse.CumulativeImpact cumulativeImpact,
             ProjectStatus projectStatus,
             /** 내 프로젝트 역할. 멤버가 아니면 null (상세를 열 수 없음) */
-            ProjectRole myProjectRole, com.weave.project.entity.enums.ContractType contractType, long openChangeRequestCount, ProjectDetailResponse.CurrentBaseline currentBaseline
+            ProjectRole myProjectRole, com.weave.project.entity.enums.ContractType contractType, long openChangeRequestCount, ProjectDetailResponse.CurrentBaseline currentBaseline, boolean favorite, java.time.OffsetDateTime lastViewedAt
     ) {
     }
 }

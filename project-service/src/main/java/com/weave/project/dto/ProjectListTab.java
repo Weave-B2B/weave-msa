@@ -4,5 +4,7 @@ package com.weave.project.dto;
 public enum ProjectListTab {
     IN_PROGRESS,
     COMPLETED,
-    ALL
+    ALL,
+    NEEDS_REVIEW,
+    FAVORITES
 }

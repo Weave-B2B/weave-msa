@@ -50,6 +50,8 @@ class ProjectListServiceTest {
     private final ObjectProvider<ProjectIdentityGateway> provider = mock(ObjectProvider.class);
     private final UUID companyId = UUID.randomUUID();
     private final CurrentMember me = new CurrentMember(UUID.randomUUID(), companyId, UUID.randomUUID(), CompanyRole.PM);
+    private final com.weave.project.repository.ProjectMemberPreferenceRepository preferences = mock(com.weave.project.repository.ProjectMemberPreferenceRepository.class);
+    private final com.weave.project.integration.ProjectAttentionGateway attention = mock(com.weave.project.integration.ProjectAttentionGateway.class);
     private ProjectListService service;
     private Project mono;
     private Project route;
@@ -58,7 +60,8 @@ class ProjectListServiceTest {
     @BeforeEach
     void setUp() {
         when(provider.getObject()).thenReturn(commonFacade);
-        service = new ProjectListService(projectRepository, org.mockito.Mockito.mock(com.weave.project.repository.BaselineRepository.class), provider, changeRequestFacade, billingGateway);
+        service = new ProjectListService(projectRepository, org.mockito.Mockito.mock(com.weave.project.repository.BaselineRepository.class), provider, changeRequestFacade, billingGateway,
+                preferences, attention);
         when(billingGateway.getProjectUnbilledSummaries(any())).thenReturn(Map.of());
         mono = project("모노마켓 커머스 구축", "모노마켓", LocalDate.of(2026, 9, 1), LocalDate.of(2026, 11, 27),
                 ProjectStatus.IN_PROGRESS);
@@ -67,6 +70,9 @@ class ProjectListServiceTest {
                 ProjectStatus.PREPARING);
         done = project("오브리빙, \"리뉴얼\"", "오브젝트", LocalDate.of(2026, 1, 1), LocalDate.of(2026, 3, 1),
                 ProjectStatus.COMPLETED);
+        ReflectionTestUtils.setField(mono, "createdAt", java.time.OffsetDateTime.parse("2026-12-03T00:00:00Z"));
+        ReflectionTestUtils.setField(route, "createdAt", java.time.OffsetDateTime.parse("2026-12-02T00:00:00Z"));
+        ReflectionTestUtils.setField(done, "createdAt", java.time.OffsetDateTime.parse("2026-12-01T00:00:00Z"));
         when(projectRepository.findByCompanyIdOrderByCreatedAtDesc(companyId)).thenReturn(List.of(mono, route, done));
         when(commonFacade.getProjectIdsOf(me.companyMemberId())).thenReturn(Set.of(mono.getProjectId(), done.getProjectId()));
         when(commonFacade.getProjectManagers(anyCollection())).thenReturn(Map.of(
@@ -125,6 +131,67 @@ class ProjectListServiceTest {
         assertTrue(csv.startsWith("프로젝트명,"));
         assertTrue(csv.contains("\"오브리빙, \"\"리뉴얼\"\"\",오브젝트"));
         assertEquals(2, csv.split("\r\n").length);
+    }
+
+    @Test
+    void favoritesAndContractFilterApplyBeforePagination() {
+        var favorite = preference(route, true, null);
+        when(preferences.findAllByCompanyMemberIdAndProject_ProjectIdIn(any(), any())).thenReturn(List.of(favorite));
+        var query = new ProjectListQuery(null, ProjectListTab.FAVORITES, null, null, null,
+                ContractType.FIXED_PRICE, null);
+        var response = service.list(me, query, 0, 1);
+        assertEquals(1, response.totalElements());
+        assertEquals(route.getProjectId(), response.content().get(0).projectId());
+        assertTrue(response.content().get(0).favorite());
+        assertEquals(1, response.tabCounts().favorites());
+    }
+
+    @Test
+    void deadlineSortAndRecentViewSortUseWholeResultAndPutMissingDatesLast() {
+        ReflectionTestUtils.setField(route, "endDate", null);
+        var oldView = preference(mono, false, java.time.OffsetDateTime.parse("2026-12-01T00:00:00Z"));
+        var recentView = preference(route, false, java.time.OffsetDateTime.parse("2026-12-04T00:00:00Z"));
+        when(preferences.findAllByCompanyMemberIdAndProject_ProjectIdIn(any(), any())).thenReturn(List.of(oldView, recentView));
+        var recent = service.list(me, new ProjectListQuery(null, null, null, null, null), 0, 1);
+        assertEquals(route.getProjectId(), recent.content().get(0).projectId());
+        var deadline = service.list(me, new ProjectListQuery(null, null, null, null, null, null,
+                com.weave.project.dto.ProjectListSort.DEADLINE_ASC), 2, 1);
+        assertEquals(route.getProjectId(), deadline.content().get(0).projectId());
+    }
+
+    @Test
+    void attentionCountsRequestsNotItemsAndFiltersProjectsBeforePagination() {
+        var request = new com.weave.project.dto.ProjectHomeAttention.Request(mono.getProjectId(), UUID.randomUUID(), "검토", true, true, true);
+        when(attention.read(any(), any())).thenReturn(List.of(request));
+        var response = service.list(me, new ProjectListQuery(null, ProjectListTab.NEEDS_REVIEW, null, null, null), 0, 1);
+        assertEquals(1, response.totalElements());
+        assertEquals(mono.getProjectId(), response.content().get(0).projectId());
+        assertEquals(1L, response.content().get(0).needsReviewCount());
+        assertEquals(1L, response.attention().needsReviewProjects());
+        assertEquals(1L, response.attention().assignedReviewRequests());
+        assertEquals(1L, response.attention().reanalysisRequests());
+        verify(attention).read(List.of(mono.getProjectId(), done.getProjectId()), me);
+    }
+
+    @Test
+    void unavailableReviewDataIsNotPresentedAsZeroOrAFalseEmptyTab() {
+        when(attention.read(any(), any())).thenThrow(new com.weave.global.exception.BusinessException(
+                com.weave.global.exception.GlobalErrorCode.SERVICE_UNAVAILABLE));
+        var all = service.list(me, new ProjectListQuery(null, null, null, null, null), 0, 20);
+        assertEquals(3, all.totalElements());
+        assertNull(all.attention().needsReviewProjects());
+        assertNull(all.content().get(0).needsReviewCount());
+        org.junit.jupiter.api.Assertions.assertThrows(com.weave.global.exception.BusinessException.class,
+                () -> service.list(me, new ProjectListQuery(null, ProjectListTab.NEEDS_REVIEW, null, null, null), 0, 20));
+    }
+
+    private com.weave.project.entity.ProjectMemberPreference preference(Project project, boolean favorite,
+            java.time.OffsetDateTime viewedAt) {
+        var result = mock(com.weave.project.entity.ProjectMemberPreference.class);
+        when(result.getProjectId()).thenReturn(project.getProjectId());
+        when(result.isFavorite()).thenReturn(favorite);
+        when(result.getLastViewedAt()).thenReturn(viewedAt);
+        return result;
     }
 
     private Project project(String name, String customer, LocalDate start, LocalDate end, ProjectStatus status) {

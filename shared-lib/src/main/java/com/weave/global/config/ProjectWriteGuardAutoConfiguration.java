@@ -57,6 +57,13 @@ public class ProjectWriteGuardAutoConfiguration implements WebMvcConfigurer {
                 }
                 var actor = members.getObject().resolve(request)
                         .orElseThrow(() -> new BusinessException(GlobalErrorCode.UNAUTHORIZED));
+                // These routes change only the caller's personal metadata, never project contents.
+                Object pattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+                boolean personal = "/api/v1/projects/{projectId}/favorite".equals(pattern)
+                        && Set.of("PUT", "DELETE").contains(request.getMethod())
+                        || "/api/v1/projects/{projectId}/views".equals(pattern)
+                        && "POST".equals(request.getMethod());
+                if (personal) return true; // Controllers still enforce company/project read access.
                 memberships.assertNotReadOnly(actor.companyMemberId(), projectId, request);
                 return true;
             }
