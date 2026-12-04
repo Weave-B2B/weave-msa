@@ -65,7 +65,12 @@ public class InternalProjectAccessController {
                 commonFacade.validateExecutionPermission(request.companyMemberId(), request.projectId());
             }
             case "AI_ANALYSIS_READ" -> commonFacade.assertAiAnalysisReadAccess(request.companyMemberId(), request.projectId());
-            default -> throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "permission은 ACCESS, APPROVE, MANAGE, AI_ANALYSIS_READ 중 하나여야 합니다.");
+            // 사용자 토큰 없이 들어온 서비스 내부 호출(AI 서버의 최종 승인 등)에서 읽기 전용(VIEWER)이 아닌지 확인한다
+            case "WRITE" -> {
+                requireProjectId(request.projectId());
+                commonFacade.assertProjectNotReadOnly(request.companyMemberId(), request.projectId());
+            }
+            default -> throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "permission은 ACCESS, APPROVE, MANAGE, AI_ANALYSIS_READ, WRITE 중 하나여야 합니다.");
         }
         return ResponseEntity.noContent().build();
     }

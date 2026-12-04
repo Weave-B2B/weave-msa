@@ -97,6 +97,23 @@ class InternalProjectAccessControllerTest {
     }
 
     @Test
+    @DisplayName("WRITE 권한은 읽기 전용(VIEWER)이 아닌지 행위자 ID로 확인한다")
+    void writePermissionChecksReadOnlyByMember() throws Exception {
+        mvc.perform(post("/internal/v1/auth/project-permissions/check").header("X-Internal-Token", TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"companyMemberId\":\"" + member
+                        + "\",\"projectId\":\"" + project + "\",\"permission\":\"WRITE\"}"))
+                .andExpect(status().isNoContent());
+        verify(facade).assertProjectNotReadOnly(member, project);
+
+        doThrow(new BusinessException(com.weave.common.exception.ProjectPermissionErrorCode.PROJECT_READ_ONLY))
+                .when(facade).assertProjectNotReadOnly(member, project);
+        mvc.perform(post("/internal/v1/auth/project-permissions/check").header("X-Internal-Token", TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"companyMemberId\":\"" + member
+                        + "\",\"projectId\":\"" + project + "\",\"permission\":\"write\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     @DisplayName("Facade 권한 거부를 403으로 반환한다")
     void facadeForbiddenIsReturnedAs403() throws Exception {
         doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN)).when(facade).assertProjectAccess(member, project);
