@@ -11,6 +11,7 @@ import com.weave.global.exception.BusinessException;
 import com.weave.mail.client.GmailApiClient;
 import com.weave.mail.config.GmailProperties;
 import com.weave.mail.entity.MailConnection;
+import com.weave.mail.facade.GmailDraftFacade;
 import com.weave.mail.repository.MailConnectionRepository;
 import com.weave.mail.service.TokenCipher;
 import jakarta.mail.Session;
@@ -34,7 +35,7 @@ class ProposalGmailDraftServiceTest {
     private final GmailApiClient gmail = mock(GmailApiClient.class);
     private final GmailProperties properties = mock(GmailProperties.class);
     private final Clock clock = Clock.systemUTC();
-    private final ProposalGmailDraftService service = new ProposalGmailDraftService(pdfs, agreements, connections, cipher, gmail, properties, clock);
+    private final ProposalGmailDraftService service = new ProposalGmailDraftService(pdfs, agreements, new GmailDraftFacade(connections, cipher, gmail, properties, clock));
     private final CurrentMember member = new CurrentMember(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), CompanyRole.PM);
     private final UUID proposal = UUID.randomUUID(), approval = UUID.randomUUID();
 
