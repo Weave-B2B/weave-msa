@@ -30,9 +30,9 @@ class MailMessageParserTest {
     }
 
     @Test
-    void 헤더와_text_plain_본문을_꺼내고_발신자는_소문자_주소로() {
+    void 헤더와_본문을_꺼내고_발신자는_소문자_주소로() {
         MessagePart payload = new MessagePart().setMimeType("multipart/alternative")
-                .setParts(List.of(part("text/plain", "카드 결제를 추가해 주세요."), part("text/html", "<p>무시</p>")));
+                .setParts(List.of(part("text/plain", "카드 결제를 추가해 주세요."), part("text/html", "<p>카드 결제를 추가해 주세요.</p>")));
 
         ParsedMail mail = parser.parse(message(payload));
 
@@ -40,6 +40,24 @@ class MailMessageParserTest {
         assertThat(mail.subject()).isEqualTo("결제 기능 추가 요청");
         assertThat(mail.threadId()).isEqualTo("t1");
         assertThat(mail.bodyText()).isEqualTo("카드 결제를 추가해 주세요.");
+    }
+
+    @Test
+    void html을_우선해_text_plain의_강제_줄바꿈을_피한다() {
+        MessagePart payload = new MessagePart().setMimeType("multipart/alternative")
+                .setParts(List.of(part("text/plain", "결제 화면에서 카드사 선택 후\r\n할부 개월 수도 고를 수 있게 해 주세요.\r\n감사합니다."),
+                        part("text/html", "<div dir=\"ltr\"><div>결제 화면에서 카드사 선택 후 할부 개월 수도 고를 수 있게 해 주세요.</div>\r\n<div>감사합니다.</div></div>")));
+
+        assertThat(parser.parse(message(payload)).bodyText())
+                .isEqualTo("결제 화면에서 카드사 선택 후 할부 개월 수도 고를 수 있게 해 주세요.\n감사합니다.");
+    }
+
+    @Test
+    void html이_비어_있으면_text_plain을_쓴다() {
+        MessagePart payload = new MessagePart().setMimeType("multipart/alternative")
+                .setParts(List.of(part("text/plain", "엑셀 다운로드 추가 요청"), part("text/html", "<div><br></div>")));
+
+        assertThat(parser.parse(message(payload)).bodyText()).isEqualTo("엑셀 다운로드 추가 요청");
     }
 
     @Test

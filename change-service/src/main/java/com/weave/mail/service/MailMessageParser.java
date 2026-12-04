@@ -17,7 +17,8 @@ import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
 /**
- * Gmail 메시지(format=full) → 수집용 값. text/plain을 우선 쓰고 없으면 text/html을 텍스트로 바꾼다.
+ * Gmail 메시지(format=full) → 수집용 값. text/html을 텍스트로 바꿔 우선 쓰고 없으면 text/plain을 쓴다
+ * — Gmail의 text/plain은 76자 안팎에서 강제 줄바꿈돼 있어, 작성자가 넣은 줄바꿈만 남기려고 html을 먼저 본다.
  * 회신에 딸려 오는 이전 메일 인용(> 줄, "...wrote:", "-----Original Message-----" 이후)은 잘라낸다
  * — 이전 메일은 같은 CR의 앞선 원문으로 이미 저장돼 있어, 남기면 Agent 1이 같은 항목을 다시 뽑는다.
  */
@@ -74,12 +75,13 @@ public class MailMessageParser {
     }
 
     private static String extractBody(MessagePart part) {
-        String plain = find(part, "text/plain");
-        if (plain != null && !plain.isBlank()) {
-            return plain;
-        }
         String html = find(part, "text/html");
-        return html == null ? "" : htmlToText(html);
+        String text = html == null ? "" : htmlToText(html);
+        if (!text.isBlank()) {
+            return text;
+        }
+        String plain = find(part, "text/plain");
+        return plain == null ? "" : plain;
     }
 
     private static String find(MessagePart part, String mimeType) {
@@ -107,12 +109,13 @@ public class MailMessageParser {
         String text = html
                 .replaceAll("(?is)<(script|style)[^>]*>.*?</\\1>", "")
                 .replaceAll("(?is)<blockquote[^>]*>.*?</blockquote>", "")   // 인용된 이전 메일
+                .replaceAll("\\s+", " ")                                     // 소스의 줄바꿈·들여쓰기는 화면에 안 보이는 공백
                 .replaceAll("(?i)<br\\s*/?>", "\n")
                 .replaceAll("(?i)</(p|div|li|tr|h[1-6])>", "\n")
                 .replaceAll("(?s)<[^>]+>", "");
         return text.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">")
                 .replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
-                .replaceAll("[ \\t]+\n", "\n").replaceAll("\n{3,}", "\n\n").strip();
+                .replaceAll("[ \\t]*\n[ \\t]*", "\n").replaceAll("\n{3,}", "\n\n").strip();
     }
 
     private static String header(List<MessagePartHeader> headers, String name) {

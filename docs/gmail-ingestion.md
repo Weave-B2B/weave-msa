@@ -46,7 +46,7 @@ Gmail ─watch─> Pub/Sub ─push─> POST /api/v1/mail/gmail/webhook (OIDC 검
 - 스케줄러: watch 갱신 매일 03:00 KST(`app.gmail.watch-renew-cron`), 보정 동기화 1시간(`app.gmail.recovery-sync-ms`)
 - 증분 동기화는 규칙 등록 **이후** 메일만 본다 (지나간 메일은 `sinceDays`로 재수집)
 - 동기화 중 1건이라도 실패하면 historyId를 올리지 않음 (다음 동기화에서 중복은 건너뜀). historyId 만료 시 최근 7일 재조회
-- 본문: text/plain 우선, 없으면 html→text. **회신의 이전 메일 인용은 잘라서 저장** (Agent 1 중복 항목 방지)
+- 본문: html→text 우선(Gmail text/plain은 76자 안팎 강제 줄바꿈), 없으면 text/plain. **회신의 이전 메일 인용은 잘라서 저장** (Agent 1 중복 항목 방지)
 
 ## 설정 (`app.gmail.*`)
 
