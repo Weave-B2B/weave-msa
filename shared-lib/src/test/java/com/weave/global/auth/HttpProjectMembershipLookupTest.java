@@ -27,6 +27,9 @@ class HttpProjectMembershipLookupTest {
     private int status = 200;
     private String response;
     private String authorization;
+    private int internalStatus = 400;                 // 예전 identity: WRITE 권한 확인을 모름
+    private String internalResponse = "";
+    private String internalBody;
 
     @AfterEach void cleanUp() {
         RequestContextHolder.resetRequestAttributes();
@@ -108,6 +111,42 @@ class HttpProjectMembershipLookupTest {
         assertEquals(0, calls.get());
     }
 
+    @Test void internalServiceCallWithoutBearerAsksIdentityByMember() throws Exception {
+        var lookup = lookup(profile("PM", "ACTIVE"));
+        internalStatus = 204;
+        lookup.assertNotReadOnly(member, project, internalRequest());
+        assertTrue(internalBody.contains("\"permission\":\"WRITE\"") && internalBody.contains(member.toString())
+                && internalBody.contains(project.toString()));
+        assertNull(authorization);                    // 사용자 토큰을 만들어 보내지 않는다
+
+        internalStatus = 403;
+        internalResponse = "{\"code\":\"COMMON_PROJECT_READ_ONLY\",\"message\":\"읽기 전용\",\"retryable\":false}";
+        var error = assertThrows(BusinessException.class, () -> lookup.assertNotReadOnly(member, project, internalRequest()));
+        assertEquals("COMMON_PROJECT_READ_ONLY", error.getErrorCode().getCode());
+    }
+
+    @Test void backgroundWorkWithoutRequestAsksIdentityByMember() throws Exception {
+        var lookup = lookup(profile("PM", "ACTIVE"));
+        internalStatus = 204;
+        lookup.assertNotReadOnly(member, project);   // RequestContextHolder 없음
+        assertTrue(internalBody.contains("\"permission\":\"WRITE\""));
+    }
+
+    @Test void publicRequestWithoutBearerStillRejectedEvenWithInternalLookingHeader() throws Exception {
+        var lookup = lookup(profile("PM", "ACTIVE"));
+        var request = new MockHttpServletRequest("POST", "/api/v1/projects/" + project + "/proposals");
+        request.addHeader("X-Internal-Token", "anything");
+        var error = assertThrows(BusinessException.class, () -> lookup.assertNotReadOnly(member, project, request));
+        assertEquals(GlobalErrorCode.UNAUTHORIZED, error.getErrorCode());
+        assertEquals(0, calls.get());
+    }
+
+    private MockHttpServletRequest internalRequest() {
+        var request = new MockHttpServletRequest("POST", "/internal/v1/runs/" + UUID.randomUUID() + "/final-review-decisions");
+        request.addHeader("X-Internal-Token", "internal-token");
+        return request;
+    }
+
     @Test void noMembershipDoesNotInventAProjectRole() throws Exception {
         var lookup = lookup(profile("PM", "ACTIVE"));
         assertTrue(lookup.findRole(member, UUID.randomUUID(), request()).isEmpty());
@@ -132,6 +171,14 @@ class HttpProjectMembershipLookupTest {
         server.createContext("/", exchange -> {
             calls.incrementAndGet();
             authorization = exchange.getRequestHeaders().getFirst("Authorization");
+            if ("/internal/v1/auth/project-permissions/check".equals(exchange.getRequestURI().getPath())) {
+                internalBody = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                byte[] bytes = internalResponse.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().add("Content-Type", "application/json");
+                exchange.sendResponseHeaders(internalStatus, bytes.length == 0 ? -1 : bytes.length);
+                try (var out = exchange.getResponseBody()) { out.write(bytes); }
+                return;
+            }
             // Emulates an old identity: no new internal permission or endpoint exists.
             boolean existingContract = "GET".equals(exchange.getRequestMethod())
                     && "/api/v1/users/me".equals(exchange.getRequestURI().getPath());
