@@ -19,10 +19,12 @@ import com.weave.mail.client.GmailApiClient;
 import com.weave.mail.dto.ParsedMail;
 import com.weave.mail.entity.MailConnection;
 import com.weave.mail.entity.MailSenderRule;
+import com.weave.mail.integration.MailAttachmentStore;
 import com.weave.mail.repository.MailSenderRuleRepository;
 import com.weave.mail.service.MailIngestService.Outcome;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,7 +38,8 @@ class MailIngestServiceTest {
     private final MailSenderRuleRepository rules = mock(MailSenderRuleRepository.class);
     private final ExternalMailIntakeFacade intake = mock(ExternalMailIntakeFacade.class);
     private final Agent1Facade agent1 = mock(Agent1Facade.class);
-    private final MailIngestService service = new MailIngestService(gmail, parser, rules, intake, agent1);
+    private final MailAttachmentStore attachmentStore = mock(MailAttachmentStore.class);
+    private final MailIngestService service = new MailIngestService(gmail, parser, rules, intake, agent1, attachmentStore);
 
     private final OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
     private final UUID memberId = UUID.randomUUID();
@@ -50,7 +53,7 @@ class MailIngestServiceTest {
         connection = MailConnection.connect(memberId, "pm@weave.io", "enc", now);
         when(gmail.getMessage("rt", "m1")).thenReturn(new Message().setId("m1"));
         when(parser.parse(any())).thenReturn(new ParsedMail("m1", "t1", "client@example.com",
-                "Client <client@example.com>", "pm@weave.io", "결제 요청", now, "카드 결제 추가"));
+                "Client <client@example.com>", "pm@weave.io", "결제 요청", now, "카드 결제 추가", List.of()));
         when(intake.register(any(), any(), any())).thenReturn(
                 new ExternalMailIntakeResult(projectId, crId, UUID.randomUUID(), reviewId, false, "RECEIVED"));
     }
@@ -107,5 +110,38 @@ class MailIngestServiceTest {
         assertThat(service.ingest(connection, "rt", "m1")).isEqualTo(Outcome.COLLECTED_NO_BASELINE);
         verify(intake).markNeedsReanalysis(crId);
         verify(agent1, never()).requestDecomposition(any(), any(), any(), any());
+    }
+
+    @Test
+    void 첨부파일은_문서함에_저장해_원문에_연결하고_실패한_파일은_건너뛴다() {
+        allowSender();
+        when(parser.parse(any())).thenReturn(new ParsedMail("m1", "t1", "client@example.com",
+                "Client <client@example.com>", "pm@weave.io", "결제 요청", now, "카드 결제 추가", List.of(
+                        new ParsedMail.Attachment("요청.pdf", "application/pdf", "a1", null, 3),
+                        new ParsedMail.Attachment("메모.txt", "text/plain", null, "aGk", 2),
+                        new ParsedMail.Attachment("깨진.zip", "application/zip", "a3", null, 3))));
+        UUID pdf = UUID.randomUUID();
+        UUID memo = UUID.randomUUID();
+        when(gmail.getAttachment("rt", "m1", "a1")).thenReturn(new byte[] {1, 2, 3});
+        when(gmail.getAttachment("rt", "m1", "a3")).thenThrow(new IllegalStateException("gmail"));
+        when(attachmentStore.store(projectId, memberId, "요청.pdf", "application/pdf", new byte[] {1, 2, 3})).thenReturn(pdf);
+        when(attachmentStore.store(projectId, memberId, "메모.txt", "text/plain", "hi".getBytes())).thenReturn(memo);
+
+        assertThat(service.ingest(connection, "rt", "m1")).isEqualTo(Outcome.COLLECTED);
+
+        ArgumentCaptor<ExternalMailSource> captor = ArgumentCaptor.forClass(ExternalMailSource.class);
+        verify(intake).register(eq(projectId), eq(memberId), captor.capture());
+        assertThat(captor.getValue().attachmentFileObjectIds()).containsExactly(pdf, memo);
+    }
+
+    @Test
+    void 규칙에_없는_발신자의_첨부는_저장하지_않는다() {
+        when(parser.parse(any())).thenReturn(new ParsedMail("m1", "t1", "client@example.com",
+                "Client <client@example.com>", "pm@weave.io", "결제 요청", now, "카드 결제 추가",
+                List.of(new ParsedMail.Attachment("요청.pdf", "application/pdf", "a1", null, 3))));
+
+        assertThat(service.ingest(connection, "rt", "m1")).isEqualTo(Outcome.SENDER_NOT_ALLOWED);
+        verify(gmail, never()).getAttachment(any(), any(), any());
+        verify(attachmentStore, never()).store(any(), any(), any(), any(), any());
     }
 }

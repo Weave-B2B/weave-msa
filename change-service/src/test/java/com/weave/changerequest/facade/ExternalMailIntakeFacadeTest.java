@@ -19,9 +19,11 @@ import com.weave.changerequest.dto.ExternalMailSource;
 import com.weave.changerequest.dto.SaveRequestItemsRequest;
 import com.weave.changerequest.entity.ChangeRequest;
 import com.weave.changerequest.entity.RequestItem;
+import com.weave.changerequest.entity.RequestAttachment;
 import com.weave.changerequest.entity.RequestSource;
 import com.weave.changerequest.entity.ReviewVersion;
 import com.weave.changerequest.repository.ChangeRequestRepository;
+import com.weave.changerequest.repository.RequestAttachmentRepository;
 import com.weave.changerequest.repository.RequestItemRepository;
 import com.weave.changerequest.repository.RequestSourceRepository;
 import com.weave.changerequest.service.ChangeRequestService;
@@ -45,6 +47,7 @@ class ExternalMailIntakeFacadeTest {
     private final ChangeRequestRepository crRepo = mock(ChangeRequestRepository.class);
     private final RequestSourceRepository sourceRepo = mock(RequestSourceRepository.class);
     private final RequestItemRepository itemRepo = mock(RequestItemRepository.class);
+    private final RequestAttachmentRepository attachmentRepo = mock(RequestAttachmentRepository.class);
     private final ChangeRequestService crService = mock(ChangeRequestService.class);
     private final RequestSourceService sourceService = mock(RequestSourceService.class);
     private final ReviewVersionService reviewService = mock(ReviewVersionService.class);
@@ -68,14 +71,14 @@ class ExternalMailIntakeFacadeTest {
 
     @BeforeEach
     void setUp() {
-        facade = new ExternalMailIntakeFacade(crRepo, sourceRepo, itemRepo, provider(crService), provider(sourceService),
+        facade = new ExternalMailIntakeFacade(crRepo, sourceRepo, itemRepo, attachmentRepo, provider(crService), provider(sourceService),
                 provider(reviewService), provider(itemService), projectFacade, "RECEIVED");
         when(projectFacade.hasActiveBaseline(projectId)).thenReturn(true);
     }
 
     private ExternalMailSource mail(String subject) {
         return new ExternalMailSource("GMAIL_AUTO", "m1", "t1", subject, "결제 기능을 추가해 주세요.",
-                "Client <client@example.com>", "pm@weave.io", now);
+                "Client <client@example.com>", "pm@weave.io", now, List.of());
     }
 
     /** 저장된 원문 (linkExternalMessage가 실제로 기록되는지 보기 위해 실제 엔티티 사용) */
@@ -419,5 +422,36 @@ class ExternalMailIntakeFacadeTest {
 
         assertThat(ctx.items()).extracting(i -> i.content()).containsExactly("원래 항목");
         assertThat(ctx.items().get(0).requestItemId()).isEqualTo(second.getRequestItemId());
+    }
+
+    @Test
+    @DisplayName("문서함에 저장한 첨부파일을 원문 첨부로 연결한다")
+    void linksAttachments() {
+        stubCreate();
+        RequestSource source = savedSource(mock(ChangeRequest.class));
+        UUID file = UUID.randomUUID();
+        ExternalMailSource withFile = new ExternalMailSource("GMAIL_AUTO", "m1", "t1", "요청", "결제 기능을 추가해 주세요.",
+                "Client <client@example.com>", "pm@weave.io", now, List.of(file));
+
+        facade.register(projectId, actor, withFile);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<RequestAttachment>> captor = ArgumentCaptor.forClass(List.class);
+        verify(attachmentRepo).saveAll(captor.capture());
+        assertThat(captor.getValue()).singleElement().satisfies(a -> {
+            assertThat(a.getFileObjectId()).isEqualTo(file);
+            assertThat(a.getRequestSource()).isSameAs(source);
+        });
+    }
+
+    @Test
+    @DisplayName("첨부가 없으면 원문 첨부를 만들지 않는다")
+    void noAttachments() {
+        stubCreate();
+        savedSource(mock(ChangeRequest.class));
+
+        facade.register(projectId, actor, mail("요청"));
+
+        verify(attachmentRepo, never()).saveAll(any());
     }
 }

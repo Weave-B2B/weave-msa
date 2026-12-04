@@ -10,8 +10,10 @@ import com.weave.changerequest.dto.ThreadItemChange;
 import com.weave.changerequest.dto.SaveRequestItemsRequest;
 import com.weave.changerequest.entity.ChangeRequest;
 import com.weave.changerequest.entity.RequestItem;
+import com.weave.changerequest.entity.RequestAttachment;
 import com.weave.changerequest.entity.RequestSource;
 import com.weave.changerequest.repository.ChangeRequestRepository;
+import com.weave.changerequest.repository.RequestAttachmentRepository;
 import com.weave.changerequest.repository.RequestItemRepository;
 import com.weave.changerequest.repository.RequestSourceRepository;
 import com.weave.changerequest.service.ChangeRequestService;
@@ -55,6 +57,7 @@ public class ExternalMailIntakeFacade {
     private final ChangeRequestRepository changeRequestRepository;
     private final RequestSourceRepository requestSourceRepository;
     private final RequestItemRepository requestItemRepository;
+    private final RequestAttachmentRepository requestAttachmentRepository;
     private final ObjectProvider<ChangeRequestService> changeRequestService;
     private final ObjectProvider<RequestSourceService> requestSourceService;
     private final ObjectProvider<ReviewVersionService> reviewVersionService;
@@ -66,6 +69,7 @@ public class ExternalMailIntakeFacade {
             ChangeRequestRepository changeRequestRepository,
             RequestSourceRepository requestSourceRepository,
             RequestItemRepository requestItemRepository,
+            RequestAttachmentRepository requestAttachmentRepository,
             ObjectProvider<ChangeRequestService> changeRequestService,
             ObjectProvider<RequestSourceService> requestSourceService,
             ObjectProvider<ReviewVersionService> reviewVersionService,
@@ -76,6 +80,7 @@ public class ExternalMailIntakeFacade {
         this.changeRequestRepository = changeRequestRepository;
         this.requestSourceRepository = requestSourceRepository;
         this.requestItemRepository = requestItemRepository;
+        this.requestAttachmentRepository = requestAttachmentRepository;
         this.changeRequestService = changeRequestService;
         this.requestSourceService = requestSourceService;
         this.reviewVersionService = reviewVersionService;
@@ -299,10 +304,18 @@ public class ExternalMailIntakeFacade {
         require(changeRequestId).markNeedsReanalysis();
     }
 
+    /**
+     * 원문에 외부 메시지를 연결하고 첨부파일을 붙인다.
+     * 첨부는 project-service가 이 프로젝트 문서함에 막 저장한 파일이라 별도 검증 없이 연결한다
+     */
     private void link(UUID requestSourceId, ExternalMailSource mail) {
-        requestSourceRepository.findById(requestSourceId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND))
-                .linkExternalMessage(mail.messageId(), mail.threadId());
+        RequestSource source = requestSourceRepository.findById(requestSourceId)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
+        source.linkExternalMessage(mail.messageId(), mail.threadId());
+        if (!mail.attachmentFileObjectIds().isEmpty()) {
+            requestAttachmentRepository.saveAll(mail.attachmentFileObjectIds().stream()
+                    .map(fileObjectId -> RequestAttachment.create(source, fileObjectId)).toList());
+        }
     }
 
     private ChangeRequest require(UUID changeRequestId) {

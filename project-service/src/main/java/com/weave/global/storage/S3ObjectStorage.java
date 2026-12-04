@@ -2,6 +2,7 @@ package com.weave.global.storage;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
@@ -54,6 +55,15 @@ public class S3ObjectStorage implements ObjectStorage {
                 .getObjectRequest(get)
                 .build());
         return new PresignedUrl(presigned.url().toString(), presigned.expiration());
+    }
+
+    @Override
+    public void putObject(String objectKey, byte[] content, String contentType) {
+        s3Client.putObject(PutObjectRequest.builder()
+                .bucket(properties.bucket())
+                .key(objectKey)
+                .contentType(contentType)
+                .build(), RequestBody.fromBytes(content));
     }
 
     @Override
