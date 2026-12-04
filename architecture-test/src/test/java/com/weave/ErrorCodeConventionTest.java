@@ -32,17 +32,18 @@ class ErrorCodeConventionTest {
     private static final Pattern HTTP_STATUS_IN_CODE = Pattern.compile(".*_\\d{3}(_.*)?$");
 
     /** 패키지 첫 단계 → 코드 접두어 */
-    private static final Map<String, String> PREFIXES = Map.of(
-            "global", "GLOBAL",
-            "project", "PROJECT",
-            "changerequest", "CR",
-            "scope", "SCOPE",
-            "estimate", "ESTIMATE",
-            "agreement", "AGREEMENT",
-            "billing", "BILLING",
-            "common", "COMMON",
-            "run", "RUN",
-            "mail", "MAIL"
+    private static final Map<String, String> PREFIXES = Map.ofEntries(
+            Map.entry("global", "GLOBAL"),
+            Map.entry("project", "PROJECT"),
+            Map.entry("changerequest", "CR"),
+            Map.entry("scope", "SCOPE"),
+            Map.entry("estimate", "ESTIMATE"),
+            Map.entry("agreement", "AGREEMENT"),
+            Map.entry("billing", "BILLING"),
+            Map.entry("common", "COMMON"),
+            Map.entry("run", "RUN"),
+            Map.entry("mail", "MAIL"),
+            Map.entry("integration", "INTEGRATION")
     );
 
     @Test
