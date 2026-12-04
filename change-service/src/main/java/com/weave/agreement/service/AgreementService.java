@@ -117,8 +117,15 @@ public class AgreementService {
         commonFacade.assertProjectNotReadOnly(actorId, review.projectId());
         validateProposalSource(review.reviewVersionId(), review.frozen(), review.latestFrozenVersion());
         var latest = proposalRepository.findFirstByReviewVersionIdOrderByProposalVersionNoDesc(request.reviewVersionId());
-        if (latest.isPresent() && latest.get().getFrozenAt() == null)
-            throw new BusinessException(AgreementErrorCode.PROPOSAL_DRAFT_EXISTS);
+        if (latest.isPresent() && latest.get().getFrozenAt() == null) {
+            var prior = proposalRepository.findWithLockByProposalVersionId(latest.get().getProposalVersionId())
+                    .orElseThrow(() -> new BusinessException(AgreementErrorCode.PROPOSAL_NOT_FOUND));
+            boolean approved = estimateFacade.hasApprovedContent(prior.getProposalVersionId(), prior.getProposalContentHash());
+            if (!approved) throw new BusinessException(AgreementErrorCode.PROPOSAL_DRAFT_EXISTS);
+            var current = proposalRepository.findFirstByReviewVersionIdOrderByProposalVersionNoDesc(request.reviewVersionId());
+            if (current.isEmpty() || !current.get().getProposalVersionId().equals(prior.getProposalVersionId()))
+                throw new BusinessException(AgreementErrorCode.PROPOSAL_DRAFT_EXISTS);
+        }
         int version = latest.map(p -> p.getProposalVersionNo() + 1).orElse(1);
         ProposalVersion saved = proposalRepository.save(ProposalVersion.create(request.reviewVersionId(), version,
                 request.proposalText(), money(request.proposedAmount()), request.currency(),

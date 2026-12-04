@@ -129,6 +129,11 @@ public class OrchestrationBridgeService {
             if (currentInputs.calculationContext() == null || !rateCardId.equals(currentInputs.rateCardId())) {
                 revision = applyCalculationContextUpdate(projectId, runId, actorMemberId,
                         existingRun.get().getStateRevision(), rateCardId, "현재 유효 단가표 반영");
+            } else if (existingRun.get().getStatus() == RunStatus.FAILED) {
+                // 기존 실패 실행을 시작 버튼으로 다시 요청해도 동일한 재개 검사를 통과해야 한다.
+                revision = Math.toIntExact(runCoordinationService.resumeRun(actorMemberId, runId,
+                        new com.weave.run.dto.RunCoordinationDtos.ResumeRunRequest(
+                                (long) revision, "start-resume-" + UUID.randomUUID(), actorMemberId.toString())).stateRevision());
             }
         }
 
@@ -205,7 +210,14 @@ public class OrchestrationBridgeService {
                         actorMemberId
                 )
         );
-        return (int) receipt.stateRevision();
+        // 계산 기준 갱신은 FAILED 상태를 해제하지 않는다. 명시적 재산정 요청에서는
+        // 기존 재개 규칙(질문·점유·호출 한도)을 통과한 뒤에만 워커를 실행한다.
+        if (receipt.status() == RunStatus.FAILED) {
+            receipt = runCoordinationService.resumeRun(actorMemberId, runId,
+                    new com.weave.run.dto.RunCoordinationDtos.ResumeRunRequest(
+                            receipt.stateRevision(), "recalculate-resume-" + UUID.randomUUID(), actorMemberId.toString()));
+        }
+        return Math.toIntExact(receipt.stateRevision());
     }
 
     private RateCardView resolveEffectiveRateCard(UUID projectId, String requestedRateCardId) {
@@ -474,11 +486,26 @@ public class OrchestrationBridgeService {
             });
         }
 
+        String reason = supervisor.reason();
+        if (supervisor.state() != null && "FAILED".equals(supervisor.state().status())) {
+            var failure = runResultRepository.findFirstByRunIdAndExecutionStatusOrderByCreatedAtDesc(
+                    runId, com.weave.run.entity.ResultExecutionStatus.FAILED);
+            if (failure.isPresent()) {
+                try {
+                    String code = objectMapper.readTree(failure.get().getResultPayload()).path("error").path("code").asText();
+                    if ("IMPACT_WORKBOOK_MISSING".equals(code)) {
+                        reason = "일정·공수 원본 파일이 저장소에 없습니다. 원본을 복구한 뒤 다시 시도해 주세요.";
+                    }
+                } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+                    // 알 수 없는 실패는 원래 안내를 유지한다.
+                }
+            }
+        }
         return new OrchestrationView(
                 runId,
                 displayStatus(supervisor),
                 supervisor.action(),
-                supervisor.reason(),
+                reason,
                 supervisor.state() != null ? supervisor.state().stateRevision() : 0,
                 agentStates,
                 supervisor.questions() != null ? supervisor.questions() : List.of(),

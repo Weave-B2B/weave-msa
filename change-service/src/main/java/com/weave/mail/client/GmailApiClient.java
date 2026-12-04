@@ -18,6 +18,7 @@ import com.google.api.services.gmail.model.HistoryMessageAdded;
 import com.google.api.services.gmail.model.ListHistoryResponse;
 import com.google.api.services.gmail.model.ListMessagesResponse;
 import com.google.api.services.gmail.model.Message;
+import com.google.api.services.gmail.model.Draft;
 import com.google.api.services.gmail.model.WatchRequest;
 import com.google.api.services.gmail.model.WatchResponse;
 import com.weave.mail.config.GmailProperties;
@@ -53,6 +54,16 @@ public class GmailApiClient {
     private static final JsonFactory JSON = GsonFactory.getDefaultInstance();
 
     private final GmailProperties properties;
+
+    /** 초안만 생성한다. 실제 발송 API는 호출하지 않는다. */
+    public String createDraft(String refreshToken, String rawMessage) {
+        Draft draft = call(refreshToken, gmail -> gmail.users().drafts().create(USER,
+                new Draft().setMessage(new Message().setRaw(rawMessage))).execute());
+        if (draft.getId() == null || draft.getId().isBlank()) {
+            throw new GmailApiException("Gmail 초안 식별자를 받지 못했습니다.", null);
+        }
+        return draft.getId();
+    }
 
     /** 오프라인 접근(refresh token)과 동의 화면을 강제한 인가 URL. loginHint가 있으면 그 계정을 미리 고른다(재연결) */
     public String authorizationUrl(String state, String loginHint) {
