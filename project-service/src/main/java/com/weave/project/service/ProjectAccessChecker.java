@@ -72,10 +72,12 @@ public class ProjectAccessChecker {
     /**
      * 권한: 문서·기준선 최종 화면의 기준선 변경 (#125, 정책 4) — 프로젝트를 잠가서 조회.
      * 판단 근거(BASELINE)를 바꾸는 변경은 이 프로젝트의 PM 또는 회사 관리자, 참고용만 추가하는 변경은 프로젝트 멤버도 가능.
+     * 회사 관리자도 이 프로젝트에 배정된 멤버여야 한다 (프로젝트 밖에서는 조회도 변경도 하지 않는다).
      */
     public Project getProjectForBaselineChange(UUID projectId, CurrentMember member, boolean changesJudgment) {
         Project project = getProjectForUpdate(projectId, member);
-        if (member.hasAnyRole(CompanyRole.OWNER, CompanyRole.ADMIN, CompanyRole.COMPANY_ADMIN)) {
+        if (isCompanyAdmin(member)) {
+            checkProjectMember(project, member);
             return project;
         }
         if (changesJudgment) {
@@ -88,10 +90,12 @@ public class ProjectAccessChecker {
 
     /**
      * 권한: 문서 검토 (#127, 정책 6) — 실행·후보 표시는 이 프로젝트의 PM 또는 회사 관리자, 조회는 프로젝트 멤버도 가능.
+     * 회사 관리자도 이 프로젝트에 배정된 멤버여야 한다.
      */
     public Project getProjectForDocumentReview(UUID projectId, CurrentMember member, boolean changes) {
         Project project = getProject(projectId, member);
-        if (member.hasAnyRole(CompanyRole.OWNER, CompanyRole.ADMIN, CompanyRole.COMPANY_ADMIN)) {
+        if (isCompanyAdmin(member)) {
+            checkProjectMember(project, member);
             return project;
         }
         if (changes) {
@@ -113,6 +117,10 @@ public class ProjectAccessChecker {
         Project project = getProjectForUpdate(projectId, member);
         if (!canManageProjectRates(project, member)) throw new BusinessException(GlobalErrorCode.FORBIDDEN);
         return project;
+    }
+
+    private static boolean isCompanyAdmin(CurrentMember member) {
+        return member.hasAnyRole(CompanyRole.OWNER, CompanyRole.ADMIN, CompanyRole.COMPANY_ADMIN);
     }
 
     private void checkProjectMember(Project project, CurrentMember member) {

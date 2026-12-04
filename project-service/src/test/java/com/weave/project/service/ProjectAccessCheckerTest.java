@@ -44,11 +44,22 @@ class ProjectAccessCheckerTest {
     }
 
     @Test
-    void 회사_관리자는_프로젝트_역할_없이_판단_근거를_바꿀_수_있다() {
+    void 회사_관리자는_프로젝트_멤버이면_PM이_아니어도_판단_근거를_바꿀_수_있다() {
         CurrentMember admin = member(CompanyRole.ADMIN);
 
         assertSame(project, checker.getProjectForBaselineChange(projectId, admin, true));
+        verify(commonFacade).assertProjectAccess(admin.companyMemberId(), projectId);
         verify(commonFacade, never()).getProjectRole(projectId, admin.companyMemberId());
+    }
+
+    @Test
+    void 프로젝트에_배정되지_않은_회사_관리자는_기준선과_문서_검토를_바꿀_수_없다() {
+        CurrentMember admin = member(CompanyRole.ADMIN);
+        when(projectRepository.findByProjectIdAndCompanyId(projectId, companyId)).thenReturn(Optional.of(project));
+        doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN)).when(commonFacade).assertProjectAccess(admin.companyMemberId(), projectId);
+
+        assertThrows(BusinessException.class, () -> checker.getProjectForBaselineChange(projectId, admin, true));
+        assertThrows(BusinessException.class, () -> checker.getProjectForDocumentReview(projectId, admin, true));
     }
 
     @Test
