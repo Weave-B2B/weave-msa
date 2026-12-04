@@ -11,6 +11,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Base64;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
@@ -45,7 +46,7 @@ public class MailMessageParser {
                 ? OffsetDateTime.now(ZoneOffset.UTC)
                 : Instant.ofEpochMilli(message.getInternalDate()).atOffset(ZoneOffset.UTC);
         return new ParsedMail(message.getId(), message.getThreadId(), emailOf(from), from, header(headers, "To"),
-                header(headers, "Subject"), receivedAt, stripQuoted(body));
+                header(headers, "Subject"), receivedAt, stripQuoted(body), attachments(payload));
     }
 
     static String emailOf(String fromHeader) {
@@ -93,7 +94,7 @@ public class MailMessageParser {
             return null;
         }
         if (part.getFilename() != null && !part.getFilename().isBlank()) {
-            return null;                                    // 첨부파일은 다음 PR
+            return null;                                    // 첨부파일은 본문이 아니다
         }
         if (mimeType.equalsIgnoreCase(part.getMimeType()) && part.getBody() != null && part.getBody().getData() != null) {
             return new String(Base64.getUrlDecoder().decode(part.getBody().getData()), StandardCharsets.UTF_8);
@@ -107,6 +108,34 @@ public class MailMessageParser {
             }
         }
         return null;
+    }
+
+    /** 파일 이름이 있는 파트. 본문에 끼워 넣은 이미지(inline + Content-ID, 서명 이미지 등)는 뺀다 */
+    static List<ParsedMail.Attachment> attachments(MessagePart payload) {
+        List<ParsedMail.Attachment> found = new ArrayList<>();
+        collect(payload, found);
+        return found;
+    }
+
+    private static void collect(MessagePart part, List<ParsedMail.Attachment> found) {
+        if (part == null) {
+            return;
+        }
+        if (part.getFilename() != null && !part.getFilename().isBlank() && part.getBody() != null && !embedded(part)) {
+            Integer size = part.getBody().getSize();
+            found.add(new ParsedMail.Attachment(part.getFilename().strip(), part.getMimeType(),
+                    part.getBody().getAttachmentId(), part.getBody().getData(), size == null ? 0 : size));
+        }
+        if (part.getParts() != null) {
+            part.getParts().forEach(child -> collect(child, found));
+        }
+    }
+
+    private static boolean embedded(MessagePart part) {
+        List<MessagePartHeader> headers = part.getHeaders() == null ? List.of() : part.getHeaders();
+        String disposition = header(headers, "Content-Disposition");
+        return header(headers, "Content-ID") != null
+                && (disposition == null || disposition.strip().toLowerCase(Locale.ROOT).startsWith("inline"));
     }
 
     static String htmlToText(String html) {

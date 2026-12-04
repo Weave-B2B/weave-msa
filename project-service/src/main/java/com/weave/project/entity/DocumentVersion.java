@@ -128,6 +128,21 @@ public class DocumentVersion {
         return version;
     }
 
+    /** 색인 없이 저장만 하는 버전 (메일 첨부 자동 저장). 필요하면 나중에 색인을 요청한다 */
+    public static DocumentVersion createStored(Document document, FileObject fileObject, String versionNote,
+                                               UUID createdBy) {
+        DocumentVersion version = new DocumentVersion();
+        version.versionNote = versionNote;
+        version.document = document;
+        version.fileObject = fileObject;
+        version.documentVersionNo = 1;
+        version.documentApprovalStatus = DocumentApprovalStatus.DRAFT;
+        version.createdAt = BusinessTime.now();
+        version.createdBy = createdBy;
+        version.extractionStatus = ProcessingStatus.STORED;
+        return version;
+    }
+
     public boolean isApproved() {
         return documentApprovalStatus == DocumentApprovalStatus.APPROVED;
     }

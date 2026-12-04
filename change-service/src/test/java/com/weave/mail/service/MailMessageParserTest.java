@@ -88,4 +88,27 @@ class MailMessageParserTest {
         assertThat(MailMessageParser.stripQuoted("요청입니다.\nOn Thu, Nov 20 wrote:\n> old"))
                 .isEqualTo("요청입니다.");
     }
+
+    @Test
+    void 첨부파일은_본문에서_빼고_목록으로_꺼내며_본문_삽입_이미지는_뺀다() {
+        MessagePart file = new MessagePart().setMimeType("message/rfc822").setFilename("고객요청_1028.eml")
+                .setBody(new MessagePartBody().setAttachmentId("a1").setSize(126_976));
+        MessagePart small = new MessagePart().setMimeType("text/plain").setFilename("메모.txt")
+                .setBody(new MessagePartBody().setData("aGk").setSize(2));
+        MessagePart logo = new MessagePart().setMimeType("image/png").setFilename("logo.png")
+                .setHeaders(List.of(new MessagePartHeader().setName("Content-ID").setValue("<logo>"),
+                        new MessagePartHeader().setName("Content-Disposition").setValue("inline; filename=logo.png")))
+                .setBody(new MessagePartBody().setAttachmentId("a2").setSize(10));
+        MessagePart payload = new MessagePart().setMimeType("multipart/mixed")
+                .setParts(List.of(part("text/plain", "첨부 확인 부탁드립니다."), file, small, logo));
+
+        ParsedMail mail = parser.parse(message(payload));
+
+        assertThat(mail.bodyText()).isEqualTo("첨부 확인 부탁드립니다.");
+        assertThat(mail.attachments()).extracting(ParsedMail.Attachment::filename)
+                .containsExactly("고객요청_1028.eml", "메모.txt");
+        assertThat(mail.attachments().get(0).attachmentId()).isEqualTo("a1");
+        assertThat(mail.attachments().get(0).size()).isEqualTo(126_976);
+        assertThat(mail.attachments().get(1).data()).isEqualTo("aGk");
+    }
 }

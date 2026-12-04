@@ -19,7 +19,10 @@ Gmail ─watch─> Pub/Sub ─push─> POST /api/v1/mail/gmail/webhook (OIDC 검
   - 진행 중 CR(Run 있음) → `needs_reanalysis=true`, 오케스트레이션 재실행은 PM 판단
 - 프로젝트에 ACTIVE 기준선이 없으면 원문·CR만 저장하고 분석 보류(`needs_reanalysis=true`). 기준선 등록 후 검토 버전 생성·분해를 요청하면 아래 분기가 그대로 동작
 - 재시도해도 실패하는 업무 오류 메일은 `FAILED`로 건너뜀 (뒤 메일이 막히지 않게)
-- 첨부파일: 다음 PR
+- 첨부파일(#62): 문서함 `기타·참고 > 고객 전달 자료`에 저장(형식 무관, 25MB 이하, 색인 없이 STORED) 후 원문 첨부(request_attachment)로 연결
+  - 본문 삽입 이미지(inline + Content-ID)는 제외, 같은 내용(sha256) 파일은 기존 문서 파일 재사용
+  - 저장: change-service → project-service `POST /internal/v1/projects/{id}/mail-attachments` (base64, 타임아웃 `app.project.attachment-timeout` 기본 30s)
+  - 첨부 저장 실패는 건너뛰고 메일 수집은 계속
 
 ## 스키마 (V6)
 

@@ -314,7 +314,7 @@ public class DocumentService {
     }
 
     /** 유형 앞자리 + 프로젝트 안 일련번호 3자리 (예: CTR-001). 프로젝트를 잠근 상태에서 부른다 */
-    private String issueDocumentCode(Project project, DocumentType type) {
+    String issueDocumentCode(Project project, DocumentType type) {
         String prefix = type.codePrefix() + "-";
         int max = documentRepository.findCodesStartingWith(project, prefix + "%").stream()
                 .map(code -> code.substring(prefix.length()))

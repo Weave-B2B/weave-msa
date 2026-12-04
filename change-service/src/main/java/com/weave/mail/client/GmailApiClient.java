@@ -185,6 +185,12 @@ public class GmailApiClient {
         });
     }
 
+    /** 첨부파일 내용 (messages.attachments.get) */
+    public byte[] getAttachment(String refreshToken, String messageId, String attachmentId) {
+        return call(refreshToken, gmail -> gmail.users().messages().attachments()
+                .get(USER, messageId, attachmentId).execute().decodeData());
+    }
+
     /** 현재 메일함의 최신 historyId (watch 없이 시작점을 잡을 때) */
     public long currentHistoryId(String refreshToken) {
         return call(refreshToken, gmail -> gmail.users().getProfile(USER).execute().getHistoryId().longValue());
