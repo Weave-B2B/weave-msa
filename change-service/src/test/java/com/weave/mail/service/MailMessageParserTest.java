@@ -53,6 +53,14 @@ class MailMessageParserTest {
     }
 
     @Test
+    void 줄바꿈이_보이는_html은_소스의_줄바꿈을_살린다() {
+        String html = "<div dir=\"ltr\"><span style=\"font-size:16px;white-space:break-spaces\">안녕하세요, 담당자님\r\n요청사항 전달드립니다.\r\n\r\n첫째, 검색 필터 유지.\u2028둘째, 영문 페이지 검토.</span></div>\r\n";
+
+        assertThat(MailMessageParser.htmlToText(html))
+                .isEqualTo("안녕하세요, 담당자님\n요청사항 전달드립니다.\n\n첫째, 검색 필터 유지.\n둘째, 영문 페이지 검토.");
+    }
+
+    @Test
     void html이_비어_있으면_text_plain을_쓴다() {
         MessagePart payload = new MessagePart().setMimeType("multipart/alternative")
                 .setParts(List.of(part("text/plain", "엑셀 다운로드 추가 요청"), part("text/html", "<div><br></div>")));

@@ -32,6 +32,10 @@ public class MailMessageParser {
             Pattern.compile("^-{2,}\\s*원본 메시지\\s*-{2,}\\s*$"),
             Pattern.compile("^From: .+$"));
 
+    /** 소스의 줄바꿈을 그대로 화면에 보이게 하는 html (붙여 넣은 글 등: white-space:pre*·break-spaces, <pre>) */
+    private static final Pattern PREFORMATTED =
+            Pattern.compile("(?i)white-space\\s*:\\s*(pre|pre-wrap|pre-line|break-spaces)\\b|<pre[\\s>]");
+
     public ParsedMail parse(Message message) {
         MessagePart payload = message.getPayload();
         List<MessagePartHeader> headers = payload == null || payload.getHeaders() == null ? List.of() : payload.getHeaders();
@@ -106,10 +110,13 @@ public class MailMessageParser {
     }
 
     static String htmlToText(String html) {
+        boolean preformatted = PREFORMATTED.matcher(html).find();
         String text = html
                 .replaceAll("(?is)<(script|style)[^>]*>.*?</\\1>", "")
                 .replaceAll("(?is)<blockquote[^>]*>.*?</blockquote>", "")   // 인용된 이전 메일
-                .replaceAll("\\s+", " ")                                     // 소스의 줄바꿈·들여쓰기는 화면에 안 보이는 공백
+                .replaceAll("\\r\\n?|[\\u2028\\u2029]", "\n")             // CRLF·유니코드 줄 구분자 → \n
+                // 보통 html에서 소스의 줄바꿈·들여쓰기는 화면에 안 보이는 공백. 줄바꿈이 보이는 html이면 줄바꿈은 남긴다
+                .replaceAll(preformatted ? "[ \\t\\x0B\\f]+" : "\\s+", " ")
                 .replaceAll("(?i)<br\\s*/?>", "\n")
                 .replaceAll("(?i)</(p|div|li|tr|h[1-6])>", "\n")
                 .replaceAll("(?s)<[^>]+>", "");
