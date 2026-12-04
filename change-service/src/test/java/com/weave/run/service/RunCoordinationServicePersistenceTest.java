@@ -297,6 +297,28 @@ class RunCoordinationServicePersistenceTest {
     }
 
     @Test
+    void reanalyze_canStartFirstImpactAfterCompletedScopeAndPmJudgment() {
+        long revision = 0L;
+        List<String> upstream = new ArrayList<>();
+        for (AgentType type : List.of(AgentType.AGENT1, AgentType.AGENT2)) {
+            var acquired = coordinationService.acquireExecution(actor, runId,
+                    new AcquireExecutionRequest(type, revision, "initial-acq-" + type, 600, false));
+            ObjectNode payload = mapper.createObjectNode();
+            payload.putObject("meta").put("result_id", "initial-" + type);
+            revision = coordinationService.commitExecution(actor, runId,
+                    new FencedCommitRequest(type, acquired.stateRevision(), "initial-commit-" + type, "initial-" + type,
+                            acquired.executionToken(), ResultExecutionStatus.COMPLETED, List.copyOf(upstream), payload,
+                            RunStatus.RUNNING)).stateRevision();
+            upstream.add("initial-" + type);
+        }
+        var receipt = coordinationService.reanalyze(actor, runId, revision, "initial-impact", Map.of(UUID.randomUUID(), "out_of_scope"));
+        var view = coordinationService.getCoordinatedRun(actor, runId);
+        assertThat(receipt.status()).isEqualTo(RunStatus.RUNNING);
+        assertThat(view.coordination().path("draft_ready").asBoolean(false)).isFalse();
+        assertThat(view.state().agents().get(AgentType.AGENT3.wire()).currentResultId()).isNull();
+    }
+
+    @Test
     @DisplayName("PM이 '모름'으로 답변해도 질문은 resolved되고 RUNNING 전환되며, 이후 null 필드가 포함된 saveCoordination이 정상 동작한다")
     void questionsAndAnswers_unknown_and_subsequent_saveCoordination() {
         ObjectNode coordState = mapper.createObjectNode();

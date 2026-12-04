@@ -121,13 +121,26 @@ class AgreementServiceTest {
 
     @Test
     void 수정_가능한_초안이_있으면_새_버전을_만들지_않는다() {
-        when(proposals.findFirstByReviewVersionIdOrderByProposalVersionNoDesc(reviewId))
-                .thenReturn(Optional.of(proposal()));
+        var prior = proposal();
+        when(proposals.findFirstByReviewVersionIdOrderByProposalVersionNoDesc(reviewId)).thenReturn(Optional.of(prior));
+        when(proposals.findWithLockByProposalVersionId(prior.getProposalVersionId())).thenReturn(Optional.of(prior));
 
         BusinessException exception = assertThrows(BusinessException.class, () -> service.createVersion(
                 new ProposalCreateRequest(reviewId, "새 버전", new BigDecimal("100.00"), "KRW"), actorId));
 
         assertEquals(AgreementErrorCode.PROPOSAL_DRAFT_EXISTS, exception.getErrorCode());
+    }
+
+    @Test
+    void 승인된_견적은_보존하고_새_버전을_만든다() {
+        var prior = proposal();
+        when(proposals.findFirstByReviewVersionIdOrderByProposalVersionNoDesc(reviewId)).thenReturn(Optional.of(prior));
+        when(proposals.findWithLockByProposalVersionId(prior.getProposalVersionId())).thenReturn(Optional.of(prior));
+        when(estimates.hasApprovedContent(prior.getProposalVersionId(), prior.getProposalContentHash())).thenReturn(true);
+        when(proposals.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        var created = service.createVersion(new ProposalCreateRequest(reviewId, "새 버전", new BigDecimal("100.00"), "KRW"), actorId);
+        assertEquals(prior.getProposalVersionNo() + 1, created.versionNo());
+        verify(estimates, never()).invalidateProposalApproval(any());
     }
 
     @Test

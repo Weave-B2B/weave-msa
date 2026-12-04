@@ -61,10 +61,15 @@ public class MailConnectionService {
     public AuthorizeUrlResponse authorizeUrl(UUID companyMemberId) {
         requireConfigured();
         requireMember(companyMemberId);
+        Optional<MailConnection> existing = connectionRepository.findByCompanyMemberId(companyMemberId);
+        // 활성 연결은 추가 권한 경로를 사용해 기존 수집 위치와 토큰을 보존한다.
+        if (existing.filter(MailConnection::isActive).isPresent()) {
+            return authorizeComposeUrl(companyMemberId);
+        }
         // 재연결이면 기존 계정을 미리 골라 계정 선택 단계를 줄인다
-        String loginHint = connectionRepository.findByCompanyMemberId(companyMemberId)
+        String loginHint = existing
                 .map(MailConnection::getEmailAddress).orElse(null);
-        return new AuthorizeUrlResponse(gmailApiClient.authorizationUrl(stateCodec.issue(companyMemberId), loginHint));
+        return new AuthorizeUrlResponse(gmailApiClient.authorizationUrl(stateCodec.issue(companyMemberId), loginHint, true));
     }
 
     /** 기존 연결의 초안 작성 권한만 추가로 요청한다. */
@@ -103,6 +108,16 @@ public class MailConnectionService {
             throw new BusinessException(MailErrorCode.OAUTH_STATE_INVALID, "확인된 Gmail 주소를 받지 못했습니다.");
         }
         String email = MailConnection.normalize(grant.email());
+        // 일부 권한만 허용하면 읽기 연결은 가능하지만 초안 가능 상태로 표시하지 않는다.
+        boolean composeGranted = false;
+        if (grant.hasComposeScopes()) {
+            try {
+                composeGranted = gmailApiClient.verifyComposeToken(grant.refreshToken(), email);
+            } catch (GmailApiException | GmailTokenRevokedException e) {
+                throw new BusinessException(MailErrorCode.OAUTH_SCOPE_UPGRADE_FAILED);
+            }
+            if (!composeGranted) throw new BusinessException(MailErrorCode.OAUTH_SCOPE_UPGRADE_FAILED);
+        }
         String encrypted = tokenCipher.encrypt(grant.refreshToken());
         OffsetDateTime now = now();
 
@@ -135,6 +150,8 @@ public class MailConnectionService {
                     return c;
                 })
                 .orElseGet(() -> connectionRepository.save(MailConnection.connect(memberId, email, encrypted, now)));
+
+        if (composeGranted) connection.upgradeComposePermission(encrypted, now);
 
         registerWatch(connection, grant.refreshToken());
         if (backfillDays != null && connection.isActive()) {

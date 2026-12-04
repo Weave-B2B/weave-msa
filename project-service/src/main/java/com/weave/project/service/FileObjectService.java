@@ -44,7 +44,12 @@ public class FileObjectService {
     /** A-08 업로드 URL 발급 (프로젝트 멤버) */
     @Transactional
     public FileUploadUrlResponse issueUploadUrl(UUID projectId, CurrentMember member, FileUploadUrlRequest request) {
-        Project project = accessChecker.getProjectAsMember(projectId, member);
+        // 문서함 문서(계약 문서·일정 공수 자료)는 이 프로젝트의 PM만 등록하므로 업로드 URL도 PM에게만 준다.
+        // 멤버가 받으면 업로드 뒤 등록에서 막혀 주인 없는 파일이 남는다. 요청 첨부 등 다른 용도는 멤버도 받는다.
+        boolean documentFile = request.filePurpose() == FilePurpose.CONTRACT_DOCUMENT
+                || request.filePurpose() == FilePurpose.IMPACT_WORKBOOK;
+        Project project = documentFile ? accessChecker.getProjectAsPm(projectId, member)
+                : accessChecker.getProjectAsMember(projectId, member);
         boolean impact = request.filePurpose() == FilePurpose.IMPACT_WORKBOOK;
         if (impact ? !XLSX_MIME.equals(request.mimeType())
                 || !request.originalFilename().toLowerCase(java.util.Locale.ROOT).endsWith(".xlsx")

@@ -22,6 +22,8 @@ public enum MailErrorCode implements ErrorCode {
             "Gmail 추가 권한 또는 동일 계정을 확인하지 못했습니다. 기존 연결 정보는 유지됩니다.", false),
     OAUTH_READ_SCOPE_REQUIRED(HttpStatus.FORBIDDEN, "MAIL_OAUTH_READ_SCOPE_REQUIRED",
             "Gmail 읽기 권한을 허용해 주세요.", false),
+    COMPOSE_SCOPE_REQUIRED(HttpStatus.FORBIDDEN, "MAIL_COMPOSE_SCOPE_REQUIRED",
+            "Gmail 초안 작성 권한을 연결해 주세요.", false),
     CONNECTION_NOT_FOUND(HttpStatus.NOT_FOUND, "MAIL_CONNECTION_NOT_FOUND",
             "연결된 Gmail 계정이 없습니다.", false),
     CONNECTION_EXISTS(HttpStatus.CONFLICT, "MAIL_CONNECTION_EXISTS",

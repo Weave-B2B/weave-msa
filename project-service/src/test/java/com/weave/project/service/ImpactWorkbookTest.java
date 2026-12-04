@@ -48,13 +48,24 @@ class ImpactWorkbookTest {
     @Test void 엑셀은_전용파일용도와_MIME와_크기제한을_확인한다() {
         var repo=mock(FileObjectRepository.class); var storage=mock(ObjectStorage.class); var access=mock(ProjectAccessChecker.class);
         var service=new FileObjectService(repo,storage,access,mock(com.weave.project.repository.DocumentVersionRepository.class));
-        when(access.getProjectAsMember(projectId,pm)).thenReturn(project);
+        when(access.getProjectAsPm(projectId,pm)).thenReturn(project);   // 문서함 문서(엑셀 포함)는 PM만 업로드 URL을 받는다
         when(repo.save(any())).thenAnswer(a->a.getArgument(0));
         when(storage.presignUpload(anyString(),anyString())).thenReturn(new PresignedUrl("url",Instant.now()));
         service.issueUploadUrl(projectId,pm,new FileUploadUrlRequest("a.xlsx",FileObjectService.XLSX_MIME,100L,"a".repeat(64),FilePurpose.IMPACT_WORKBOOK));
         assertThrows(BusinessException.class,()->service.issueUploadUrl(projectId,pm,new FileUploadUrlRequest("a.xlsx",FileObjectService.XLSX_MIME,100L,"a".repeat(64),FilePurpose.CONTRACT_DOCUMENT)));
         assertThrows(BusinessException.class,()->service.issueUploadUrl(projectId,pm,new FileUploadUrlRequest("a.pdf","application/pdf",100L,"a".repeat(64),FilePurpose.IMPACT_WORKBOOK)));
         assertThrows(BusinessException.class,()->service.issueUploadUrl(projectId,pm,new FileUploadUrlRequest("a.xlsx",FileObjectService.XLSX_MIME,10_485_761L,"a".repeat(64),FilePurpose.IMPACT_WORKBOOK)));
+    }
+    @Test void 문서함_문서는_PM만_업로드_URL을_받고_요청_첨부는_멤버도_받는다() {
+        var repo=mock(FileObjectRepository.class); var storage=mock(ObjectStorage.class); var access=mock(ProjectAccessChecker.class);
+        var service=new FileObjectService(repo,storage,access,mock(com.weave.project.repository.DocumentVersionRepository.class));
+        when(access.getProjectAsPm(projectId,pm)).thenThrow(new BusinessException(com.weave.global.exception.GlobalErrorCode.FORBIDDEN));
+        when(access.getProjectAsMember(projectId,pm)).thenReturn(project);
+        when(repo.save(any())).thenAnswer(a->a.getArgument(0));
+        when(storage.presignUpload(anyString(),anyString())).thenReturn(new PresignedUrl("url",Instant.now()));
+        assertThrows(BusinessException.class,()->service.issueUploadUrl(projectId,pm,new FileUploadUrlRequest("a.pdf","application/pdf",100L,"b".repeat(64),FilePurpose.CONTRACT_DOCUMENT)));
+        assertThrows(BusinessException.class,()->service.issueUploadUrl(projectId,pm,new FileUploadUrlRequest("a.xlsx",FileObjectService.XLSX_MIME,100L,"b".repeat(64),FilePurpose.IMPACT_WORKBOOK)));
+        service.issueUploadUrl(projectId,pm,new FileUploadUrlRequest("a.pdf","application/pdf",100L,null,FilePurpose.REQUEST_ATTACHMENT));
     }
     @Test void 메타데이터는_승인된_유효한_원본만_조회하고_없으면_null이다() {
         var repo=mock(DocumentVersionRepository.class); var service=new ImpactWorkbookService(repo);

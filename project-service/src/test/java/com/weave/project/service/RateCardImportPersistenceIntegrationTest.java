@@ -254,12 +254,12 @@ class RateCardImportPersistenceIntegrationTest {
         byte[] v1Bytes = exampleBytes();
         DocumentVersion docV1 = storeWorkbook(v1Bytes, "monomarket-v1.xlsx", 1);
 
-        // 1. PM은 미리보기 가능하지만 등록 권한 없음(canRegister=false) 및 confirm 시 403 차단
+        // 1. 해당 프로젝트의 PM이 아닌 구성원은 미리볼 수 있지만 등록할 수 없다.
         var pmPreview = importService.preview(project.getProjectId(), pm,
                 new PreviewRequest(docV1.getDocumentVersionId()));
         assertThat(pmPreview.status()).isEqualTo("READY");
         assertThat(pmPreview.canRegister()).isFalse();
-        assertThat(pmPreview.permissionNotice()).contains("ADMIN");
+        assertThat(pmPreview.permissionNotice()).contains("회사 관리자", "해당 프로젝트 PM");
         assertThatThrownBy(() -> importService.confirm(project.getProjectId(), pm,
                 new ConfirmRequest(docV1.getDocumentVersionId(), pmPreview.sourceSha256(),
                         pmPreview.normalizedInputHash(), null, "op-pm-1", false)))
@@ -351,5 +351,24 @@ class RateCardImportPersistenceIntegrationTest {
         assertThat(projectFacade.findCurrentRateCard(project.getProjectId()).orElseThrow().rateCardVersionId())
                 .isEqualTo(confirm2.rateCardVersionId());
 
+    }
+
+    @Test
+    @DisplayName("해당 프로젝트 PM은 단가표를 미리보고 등록할 수 있다")
+    void projectPmCanPreviewAndRegister() throws Exception {
+        given(projectIdentityGateway.getProjectRole(project.getProjectId(), pm.companyMemberId()))
+                .willReturn(Optional.of(com.weave.project.integration.ProjectIdentityGateway.ProjectRole.PM));
+        DocumentVersion workbook = storeWorkbook(exampleBytes(), "project-pm.xlsx", 1);
+
+        var preview = importService.preview(project.getProjectId(), pm,
+                new PreviewRequest(workbook.getDocumentVersionId()));
+        assertThat(preview.canRegister()).isTrue();
+        assertThat(preview.permissionNotice()).isNull();
+
+        var result = importService.confirm(project.getProjectId(), pm,
+                new ConfirmRequest(workbook.getDocumentVersionId(), preview.sourceSha256(),
+                        preview.normalizedInputHash(), null, "op-project-pm", false));
+        assertThat(result.status()).isEqualTo("REGISTERED");
+        assertThat(rateCardVersionRepository.findByProjectOrderByRateCardVersionNoDesc(project)).hasSize(1);
     }
 }
