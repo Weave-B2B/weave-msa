@@ -130,6 +130,7 @@ public class RunStateService {
     @Transactional
     public RunStateView create(UUID actorMemberId, CreateRunRequest request) {
         authorizationGateway.assertProjectAccess(actorMemberId, request.projectId());
+        validateAgent1ProjectId(request);
         CurrentReviewItems cr = changeRequestFacade.getCurrentReviewItems(request.changeRequestId());
         if (!cr.projectId().equals(request.projectId())) {
             throw new RunStateException(RunErrorCode.NOT_FOUND, "프로젝트에 속하지 않는 변경요청입니다.");
@@ -156,6 +157,20 @@ public class RunStateService {
             }
         }
         return toView(run);
+    }
+
+    private void validateAgent1ProjectId(CreateRunRequest request) {
+        if (request.agent1Input() == null) {
+            return;
+        }
+        JsonNode contextProjectId = request.agent1Input().path("context").path("project_id");
+        if (!contextProjectId.isMissingNode() && !contextProjectId.isNull()) {
+            String raw = contextProjectId.asText("").trim();
+            if (!raw.isEmpty() && !request.projectId().toString().equalsIgnoreCase(raw)) {
+                throw new BusinessException(GlobalErrorCode.INVALID_INPUT,
+                        "agent1_input.context.project_id가 요청의 project_id와 일치하지 않습니다.");
+            }
+        }
     }
 
     /** Source metadata stays inside REQUEST_INPUT; AI RunInputs DTO is unchanged. */
