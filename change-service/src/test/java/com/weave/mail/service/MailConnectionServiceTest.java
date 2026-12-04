@@ -137,13 +137,58 @@ class MailConnectionServiceTest {
     }
 
     @Test
-    void 초안_권한은_별도의_인가_URL에서만_요청한다() {
+    void 활성_연결의_초안_권한은_기존_수집_연결을_유지하며_요청한다() {
         MailConnection mine = composeConnection();
         when(stateCodec.issueCompose(me, mine.getMailConnectionId())).thenReturn("compose-state");
         service.authorizeComposeUrl(me);
         verify(gmail).authorizationUrl("compose-state", "pm@weave.io", true);
         verify(gmail, never()).exchangeCode(any());
         assertThat(mine.canCompose()).isFalse();
+    }
+
+    @Test
+    void 신규_연결은_읽기와_초안_권한을_함께_요청한다() {
+        when(stateCodec.issue(me)).thenReturn("new-state");
+        service.authorizeUrl(me);
+        verify(gmail).authorizationUrl("new-state", null, true);
+    }
+
+    @Test
+    void 신규_연결에서_두_권한과_토큰을_검증하면_초안_권한을_저장한다() {
+        other.revoke(now);
+        when(gmail.exchangeCode("code")).thenReturn(new OAuthGrant("rt", "PM@weave.io", true,
+                Set.of(GmailApiClient.READ_SCOPE, GmailApiClient.COMPOSE_SCOPE)));
+        when(gmail.verifyComposeToken("rt", "pm@weave.io")).thenReturn(true);
+        assertThat(service.completeConnection("code", "state").canCompose()).isTrue();
+    }
+
+    @Test
+    void 신규_연결에서_읽기만_허용하면_초안_권한은_설정하지_않는다() {
+        other.revoke(now);
+        assertThat(service.completeConnection("code", "state").canCompose()).isFalse();
+        verify(gmail, never()).verifyComposeToken(any(), any());
+    }
+
+    @Test
+    void 재연결에서_초안_토큰_검증이_실패하면_기존_토큰과_수집_기록을_유지한다() {
+        MailConnection mine = composeConnection();
+        mine.expire(now.minusDays(1));
+        when(gmail.verifyComposeToken("rt", "pm@weave.io")).thenReturn(false);
+        assertThatThrownBy(() -> service.completeConnection("code", "state"))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(MailErrorCode.OAUTH_SCOPE_UPGRADE_FAILED));
+        assertThat(mine.getRefreshTokenEnc()).isEqualTo("old");
+        assertThat(mine.getLastHistoryId()).isEqualTo(42L);
+        assertThat(mine.getConnectionStatus()).isEqualTo(MailConnectionStatus.EXPIRED);
+        verify(connections, never()).save(any());
+    }
+
+    @Test
+    void 활성_연결의_공통_버튼은_추가_권한_흐름으로_연결한다() {
+        MailConnection mine = composeConnection();
+        when(stateCodec.issueCompose(me, mine.getMailConnectionId())).thenReturn("compose-state");
+        service.authorizeUrl(me);
+        verify(gmail).authorizationUrl("compose-state", "pm@weave.io", true);
     }
 
     @Test
@@ -237,6 +282,7 @@ class MailConnectionServiceTest {
     @Test
     void 재연결_주소에는_기존_계정을_login_hint로_넣고_만료_예정_시각을_알려준다() {
         MailConnection mine = MailConnection.connect(me, "pm@weave.io", "old", now.minusDays(6));
+        mine.expire(now.minusDays(1));
         when(connections.findByCompanyMemberId(me)).thenReturn(Optional.of(mine));
         when(stateCodec.issue(me)).thenReturn("s");
         when(properties.refreshTokenTtlDays()).thenReturn(7);
@@ -244,8 +290,8 @@ class MailConnectionServiceTest {
         service.authorizeUrl(me);
         var view = service.getConnection(me).orElseThrow();
 
-        verify(gmail).authorizationUrl("s", "pm@weave.io");
+        verify(gmail).authorizationUrl("s", "pm@weave.io", true);
         assertThat(view.tokenExpiresAt()).isEqualTo(now.plusDays(1));
-        assertThat(MailConnectionStatus.valueOf(view.connectionStatus())).isEqualTo(MailConnectionStatus.ACTIVE);
+        assertThat(MailConnectionStatus.valueOf(view.connectionStatus())).isEqualTo(MailConnectionStatus.EXPIRED);
     }
 }

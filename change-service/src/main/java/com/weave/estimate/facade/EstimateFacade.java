@@ -90,6 +90,12 @@ public class EstimateFacade {
         estimateService.invalidateProposalApproval(proposalId);
     }
 
+    public boolean hasApprovedContent(UUID proposalId, String hash) {
+        return hash != null && internalApprovalRepository.findByProposalVersionIdIn(List.of(proposalId)).stream()
+                .anyMatch(a -> "APPROVED".equals(a.getInternalApprovalStatus())
+                        && hash.equals(a.getApprovedContentHash()));
+    }
+
     public InternalApprovalResponse getInternalApproval(UUID proposalVersionId, UUID actorMemberId) {
         return estimateService.getInternalApproval(proposalVersionId, actorMemberId);
     }

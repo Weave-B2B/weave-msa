@@ -622,12 +622,16 @@ public class RunCoordinationService {
                     if (executing) {
                         throw invalid("AI 분석이 진행 중입니다. 끝난 뒤 다시 시도해 주세요.");
                     }
-                    if (run.agent(AgentType.AGENT3).getCurrentResultId() == null) {
-                        throw invalid("아직 1차 분석 결과가 없습니다.");
+                    boolean hasImpact = run.agent(AgentType.AGENT3).getCurrentResultId() != null;
+                    if (!hasImpact && (pmJudgments.isEmpty() ||
+                            List.of(AgentType.AGENT1, AgentType.AGENT2).stream().anyMatch(type ->
+                                    run.agent(type).getStatus() != AgentStatus.COMPLETED
+                                            || run.agent(type).getCurrentResultId() == null || run.agent(type).isStale()))) {
+                        throw invalid("요청·범위 분석과 담당자 판단을 먼저 확인해 주세요.");
                     }
                     ObjectNode coordState = (ObjectNode) parse(coord.getCoordinationState());
-                    // 재분석은 1차 초안이 있어야 가능하다. AI는 이 표시가 있으면 새 질문 없이 다시 산정만 한다
-                    coordState.put("draft_ready", true);
+                    // 초안이 실제 있을 때만 표시한다. 첫 산정에서는 필요한 질문을 그대로 확인한다.
+                    if (hasImpact) coordState.put("draft_ready", true);
                     ObjectNode judgments = coordState.putObject("pm_judgments");
                     if (!pmJudgments.isEmpty() && changeRequestFacade != null) {
                         CurrentReviewItems current = changeRequestFacade.getCurrentReviewItems(run.getChangeRequestId());
