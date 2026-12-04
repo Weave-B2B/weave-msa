@@ -53,11 +53,42 @@ public class HttpProjectMembershipLookup {
     }
 
     public void assertNotReadOnly(UUID memberId, UUID projectId) {
-        if (findRole(memberId, projectId).filter("VIEWER"::equals).isPresent()) throw readOnly();
+        if (!(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes)) {
+            // HTTP 요청 밖(서버 안의 비동기 작업): 사용자 토큰이 없으므로 행위자 ID로 identity에 묻는다
+            assertNotReadOnlyByMember(memberId, projectId);
+            return;
+        }
+        assertNotReadOnly(memberId, projectId, attributes.getRequest());
     }
 
     public void assertNotReadOnly(UUID memberId, UUID projectId, HttpServletRequest request) {
+        if (!hasBearer(request) && isInternalServiceCall(request)) {
+            // 서비스 내부 API(AI 서버 → 최종 승인 등)는 사용자 Bearer 없이 내부 토큰으로 들어온다.
+            // 내부 토큰은 인터셉터가 이미 검증했으므로 행위자 ID로 identity에 읽기 전용 여부를 묻는다
+            assertNotReadOnlyByMember(memberId, projectId);
+            return;
+        }
         if (findRole(memberId, projectId, request).filter("VIEWER"::equals).isPresent()) throw readOnly();
+    }
+
+    private void assertNotReadOnlyByMember(UUID memberId, UUID projectId) {
+        if (memberId == null) {
+            throw new BusinessException(GlobalErrorCode.UNAUTHORIZED);
+        }
+        client.postNoContent("/internal/v1/auth/project-permissions/check",
+                java.util.Map.of("companyMemberId", memberId, "projectId", projectId, "permission", "WRITE"));
+    }
+
+    private static boolean hasBearer(HttpServletRequest request) {
+        String authorization = request.getHeader("Authorization");
+        return authorization != null && authorization.regionMatches(true, 0, "Bearer ", 0, 7)
+                && !authorization.substring(7).isBlank();
+    }
+
+    /** /internal/** 는 각 서비스의 내부 토큰 인터셉터가 지킨다. 그 밖의 경로에서 토큰이 없으면 지금처럼 401 */
+    private static boolean isInternalServiceCall(HttpServletRequest request) {
+        String uri = request.getRequestURI();
+        return uri != null && uri.startsWith("/internal/") && request.getHeader("X-Internal-Token") != null;
     }
 
     private JsonNode profile(HttpServletRequest request) {
