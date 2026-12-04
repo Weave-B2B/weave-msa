@@ -12,8 +12,13 @@ import java.time.YearMonth;
  * @param keyword      프로젝트명·고객사 검색 (대소문자 무시, 부분 일치)
  */
 public record ProjectListQuery(ProjectScope scope, ProjectListTab tab, String customerName, YearMonth period,
-                               String keyword) {
+                               String keyword, com.weave.project.entity.enums.ContractType contractType, ProjectListSort sort) {
+    public ProjectListQuery(ProjectScope scope, ProjectListTab tab, String customerName, YearMonth period, String keyword) {
+        this(scope, tab, customerName, period, keyword, null, null);
+    }
+
     public ProjectListQuery {
+        sort = sort == null ? ProjectListSort.RECENTLY_VIEWED : sort;
         scope = scope == null ? ProjectScope.ALL : scope;
         tab = tab == null ? ProjectListTab.ALL : tab;
         customerName = customerName == null || customerName.isBlank() ? null : customerName.trim();

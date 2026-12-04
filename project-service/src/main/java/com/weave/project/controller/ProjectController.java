@@ -64,9 +64,11 @@ public class ProjectController {
                                     @RequestParam(required = false) String customerName,
                                     @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM") YearMonth period,
                                     @RequestParam(required = false) String keyword,
+                                    @RequestParam(required = false) com.weave.project.entity.enums.ContractType contractType,
+                                    @RequestParam(required = false) com.weave.project.dto.ProjectListSort sort,
                                     @RequestParam(defaultValue = "0") int page,
                                     @RequestParam(defaultValue = "20") int size) {
-        return projectListService.list(member, new ProjectListQuery(scope, tab, customerName, period, keyword),
+        return projectListService.list(member, new ProjectListQuery(scope, tab, customerName, period, keyword, contractType, sort),
                 page, size);
     }
 
@@ -90,8 +92,10 @@ public class ProjectController {
                                          @RequestParam(required = false) ProjectListTab tab,
                                          @RequestParam(required = false) String customerName,
                                          @RequestParam(required = false) @DateTimeFormat(pattern = "yyyy-MM") YearMonth period,
-                                         @RequestParam(required = false) String keyword) {
-        byte[] body = projectListService.export(member, new ProjectListQuery(scope, tab, customerName, period, keyword));
+                                         @RequestParam(required = false) String keyword,
+                                         @RequestParam(required = false) com.weave.project.entity.enums.ContractType contractType,
+                                         @RequestParam(required = false) com.weave.project.dto.ProjectListSort sort) {
+        byte[] body = projectListService.export(member, new ProjectListQuery(scope, tab, customerName, period, keyword, contractType, sort));
         String filename = "프로젝트목록_" + BusinessTime.today().format(DateTimeFormatter.BASIC_ISO_DATE) + ".csv";
         return ResponseEntity.ok()
                 .contentType(new MediaType("text", "csv", StandardCharsets.UTF_8))
