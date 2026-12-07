@@ -59,6 +59,9 @@ subprojects {
         systemProperty 'spring.datasource.hikari.maximum-pool-size', '3'
         systemProperty 'spring.datasource.hikari.minimum-idle', '1'
         systemProperty 'repository.root', rootProject.projectDir.absolutePath
+        // DB 테스트는 WEAVE_DB_TEST 환경변수로 켜고 끈다(@EnabledIfEnvironmentVariable). Gradle은 환경변수를 입력으로 보지 않으므로
+        // 등록하지 않으면 빌드 캐시(gradle.properties)가 "DB 테스트를 건너뛴 결과"를 WEAVE_DB_TEST=true 실행에도 재사용한다
+        inputs.property('weaveDbTest', providers.environmentVariable('WEAVE_DB_TEST').orElse('false'))
     }
 
     // 모듈 사이 의존 규칙: 서비스 모듈은 shared-lib만, shared-lib는 어떤 모듈도 의존하지 않는다.

@@ -19,7 +19,8 @@
 #   <서비스>/src/test/**                       → 그 서비스 테스트만 (이미지에 들어가지 않으므로 이미지는 안 만든다)
 #   <서비스>/**                                → 그 서비스 테스트 + 이미지
 #   CI 자체(ci-cd.yml, scripts/ci/**)          → 전체
-#   shared-lib/**, 루트 Gradle 설정, .dockerignore → 전체 (모든 서비스가 shared-lib와 루트 빌드 설정을 쓴다)
+#   shared-lib/**, 루트 Gradle 설정(build.gradle, settings.gradle, gradle.properties, gradle/**, gradlew*), .dockerignore
+#                                              → 전체 (모든 서비스가 shared-lib와 루트 빌드 설정을 쓴다)
 #   architecture-test/**                       → 구조 테스트만
 #   문서(docs/**, src 밖의 *.md), 로컬 전용(compose.yaml, docker/**, scripts/**), 그 밖의 .github/**, .gitignore, .gitleaksignore
 #                                              → 없음 (시크릿 스캔은 항상 따로 돈다)
@@ -144,7 +145,7 @@ if [ -z "$MODE" ]; then
             .github/workflows/ci-cd.yml|scripts/ci/*)
                 select_all "CI 설정 변경: ${file}"; break ;;
             # 모든 서비스가 쓰는 공통 코드·빌드 설정
-            shared-lib/*|build.gradle|settings.gradle|gradle/*|gradlew|gradlew.bat|.dockerignore)
+            shared-lib/*|build.gradle|settings.gradle|gradle.properties|gradle/*|gradlew|gradlew.bat|.dockerignore)
                 select_all "공통 변경: ${file}"; break ;;
             # 문서 (src 안의 .md는 리소스일 수 있으므로 문서로 보지 않는다)
             */src/*.md) ;; # 아무것도 하지 않고 아래 서비스 규칙으로 넘긴다 (다음 줄의 *.md에 걸리지 않게)
