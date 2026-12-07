@@ -32,7 +32,7 @@ public class AppUser {
     @Column(name = "email", length = 320)
     private String email;
 
-    /** 이메일/비밀번호 계정에서만 사용한다. 평문 비밀번호는 저장하지 않는다. */
+    /** 이메일/비밀번호 로그인 자격. Google 연결 후에도 유지하며 평문은 저장하지 않는다. */
     @Column(name = "password_hash", length = 100)
     private String passwordHash;
 
@@ -59,11 +59,10 @@ public class AppUser {
     }
 
     public boolean hasPasswordCredential() {
-        return passwordHash != null && !passwordHash.isBlank() && authSubject != null
-                && authSubject.startsWith("password:");
+        return passwordHash != null && !passwordHash.isBlank();
     }
 
-    /** 비밀번호 재설정. 이메일/비밀번호 계정만 호출한다 (Google 계정은 Google에서 관리) */
+    /** 비밀번호 자격이 있는 계정만 변경한다. Google만 사용하는 계정은 제외한다. */
     public void changePassword(String newPasswordHash) {
         if (!hasPasswordCredential()) {
             throw new IllegalStateException("이메일/비밀번호 계정만 비밀번호를 바꿀 수 있습니다.");
@@ -71,7 +70,21 @@ public class AppUser {
         this.passwordHash = newPasswordHash;
     }
 
+    /** Google 연결은 사용자 ID·비밀번호·기본 프로필을 바꾸지 않는다. 호출 전 서비스에서 양쪽 자격을 검증한다. */
+    public void linkGoogleIdentity(String authSubject) {
+        if (!hasPasswordCredential() || authSubject == null || !authSubject.startsWith("google:")
+                || authSubject.length() <= 7 || authSubject.length() > 255) {
+            throw new IllegalStateException("Google 계정을 연결할 수 없습니다.");
+        }
+        if (this.authSubject != null && this.authSubject.startsWith("google:") && !this.authSubject.equals(authSubject)) {
+            throw new IllegalStateException("이미 연결된 Google 계정은 교체할 수 없습니다.");
+        }
+        this.authSubject = authSubject;
+    }
+
     public void updateGoogleProfile(String userName, String email) {
+        // 연결된 이메일 계정의 로그인 주소·이름은 Google 프로필 갱신으로 덮어쓰지 않는다.
+        if (hasPasswordCredential()) return;
         if (userName != null && !userName.isBlank()) {
             this.userName = userName;
         }

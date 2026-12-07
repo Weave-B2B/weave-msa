@@ -61,6 +61,7 @@ public class JwtSecurityConfiguration implements WebMvcConfigurer {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.POST, PUBLIC_AUTH_POST_PATHS.toArray(String[]::new)).permitAll()
+                        .requestMatchers("/api/v1/auth/google/link").authenticated()
                         // 다른 파트 API는 아직 각 컨트롤러의 인증 계약(request attribute)을 사용한다.
                         // G 인증을 전역으로 강제하면 그 계약을 사용하는 기존 API가 SecurityFilterChain에서
                         // 먼저 403으로 차단되므로, G가 소유한 엔드포인트만 JWT를 요구한다.
