@@ -120,7 +120,7 @@ jobs:
         module: ${{ fromJSON(needs.changes.outputs.modules) }}
 
     # 테스트가 @DataJpaTest(Replace.NONE), @SpringBootTest로 실제 DB를 쓰므로
-    # 로컬 compose와 같은 이미지로 PostgreSQL을 띄운다
+    # 로컬 compose와 같은 이미지로 PostgreSQL을 띄운다 (job마다 빈 DB)
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -138,11 +138,12 @@ jobs:
 
     # application.yml이 읽는 필수 환경변수 (값은 CI 전용, 실제 비밀 아님)
     env:
-      SPRING_PROFILES_ACTIVE: local          # 스키마는 Flyway(db/migration)가 만들고 앱은 validate만 한다
-      # 마이그레이션 대상 DB를 등록하지 않아 애플리케이션 컨텍스트가 여러 번 떠도 V1이 중복 실행되지 않는다
-      # (등록하면 닫힌 컨텍스트마다 Flyway가 시작되어 테이블 생성이 중복된다)
-      SPRING_FLYWAY_ENABLED: 'false'
-      SPRING_JPA_HIBERNATE_DDL_AUTO: none    # 앱 컨텍스트는 테이블을 만들지도 검사하지도 않는다
+      SPRING_PROFILES_ACTIVE: local
+      # DB 통합 테스트(@EnabledIfEnvironmentVariable(WEAVE_DB_TEST))도 돌린다
+      # 빈 DB에 Flyway가 서비스 스키마(db/<서비스>)를 만들고, 앱은 엔티티가 그 스키마와 맞는지 검사한다
+      # → 마이그레이션 SQL 오류, 엔티티·테이블 불일치, 실제 DB에서만 나는 쿼리 오류를 dev 배포 전에 잡는다
+      # (이미 적용한 마이그레이션은 Flyway 기록 테이블을 보고 건너뛰므로 테스트 컨텍스트가 여러 번 떠도 된다)
+      WEAVE_DB_TEST: 'true'
       DB_URL: jdbc:postgresql://localhost:5432/weave
       DB_USERNAME: weave
       DB_PASSWORD: weave
