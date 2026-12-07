@@ -139,6 +139,7 @@ public class CommonFacade {
 
     @Transactional(readOnly = true)
     public Set<UUID> getProjectIdsOf(UUID companyMemberId) {
+        requireActiveMember(companyMemberId);
         return projectMemberRepository.findAllByCompanyMember_CompanyMemberIdAndRemovedAtIsNull(companyMemberId).stream()
                 .map(ProjectMember::getProjectId).collect(Collectors.toCollection(LinkedHashSet::new));
     }

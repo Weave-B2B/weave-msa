@@ -58,6 +58,16 @@ public class AppUser {
         return user;
     }
 
+    public boolean isWithdrawn() { return authSubject != null && authSubject.startsWith("withdrawn:"); }
+
+    /** 업무 데이터 FK는 유지하되 로그인 식별자와 기본 계정 정보는 비식별 처리한다. */
+    public void withdraw() {
+        authSubject = "withdrawn:" + userId;
+        userName = "탈퇴한 사용자";
+        email = null;
+        passwordHash = null;
+    }
+
     public boolean hasPasswordCredential() {
         return passwordHash != null && !passwordHash.isBlank();
     }

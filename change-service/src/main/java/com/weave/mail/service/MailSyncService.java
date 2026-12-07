@@ -42,6 +42,7 @@ public class MailSyncService {
     private final MailIngestService ingestService;
     private final TokenCipher tokenCipher;
     private final Clock clock;
+    private final MailMembershipGuard membershipGuard;
 
     public record SyncSummary(UUID mailConnectionId, String result, Map<Outcome, Integer> outcomes) {
     }
@@ -53,6 +54,7 @@ public class MailSyncService {
         if (connection == null || !connection.isActive()) {
             return new SyncSummary(mailConnectionId, "SKIPPED_INACTIVE", outcomes);
         }
+        if (!membershipGuard.allow(connection)) return new SyncSummary(mailConnectionId, "SKIPPED_INACTIVE_MEMBER", outcomes);
         String refreshToken = tokenCipher.decrypt(connection.getRefreshTokenEnc());
         try {
             if (connection.getLastHistoryId() == null) {
@@ -102,6 +104,7 @@ public class MailSyncService {
         if (connection == null || !connection.isActive()) {
             return new SyncSummary(mailConnectionId, "SKIPPED_INACTIVE", outcomes);
         }
+        if (!membershipGuard.allow(connection)) return new SyncSummary(mailConnectionId, "SKIPPED_INACTIVE_MEMBER", outcomes);
         String refreshToken = tokenCipher.decrypt(connection.getRefreshTokenEnc());
         try {
             // Gmail 검색은 최신 메일부터 준다. 같은 스레드의 원래 메일이 회신보다 먼저 수집되도록 오래된 것부터 처리한다

@@ -85,7 +85,7 @@ class PasswordResetServiceTest {
         PasswordResetToken token = PasswordResetToken.issue(user.getUserId(), EmailVerificationService.sha256("raw"),
                 NOW_UTC.minusMinutes(5), NOW_UTC.plusMinutes(25));
         when(tokens.findByTokenHash(EmailVerificationService.sha256("raw"))).thenReturn(Optional.of(token));
-        when(users.findById(user.getUserId())).thenReturn(Optional.of(user));
+        when(users.findForCredentialUpdate(user.getUserId())).thenReturn(Optional.of(user));
         when(tokens.findAllByUserIdAndUsedAtIsNull(user.getUserId())).thenReturn(List.of(token));
 
         service.confirm("raw", "NewPassw0rd!2");

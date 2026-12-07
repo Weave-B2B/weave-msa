@@ -38,6 +38,7 @@ public class CurrentUserService {
     public MyProfileResponse getMyProfile(UUID userId) {
         AppUser user = appUserRepository.findById(userId)
                 .orElseThrow(() -> new BusinessException(CommonErrorCode.AUTH_USER_NOT_FOUND));
+        if (user.isWithdrawn()) throw new BusinessException(CommonErrorCode.AUTH_ACCOUNT_WITHDRAWN);
         List<CompanyMember> memberships = companyMemberRepository.findAllByUser_UserId(userId);
         List<UUID> membershipIds = memberships.stream().map(CompanyMember::getCompanyMemberId).toList();
         Map<UUID, List<GoogleLoginResponse.ProjectMembershipInfo>> projectsByMembership;

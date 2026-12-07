@@ -60,7 +60,8 @@ public class CompanyMemberService {
         Company company = requireCompany(companyId);
         CompanyMember caller = requireManagerMembership(companyId, currentUserId);
         String email = request.memberEmail().trim().toLowerCase(Locale.ROOT);
-        if (!memberRepository.findAllByCompany_CompanyIdAndMemberEmailIgnoreCase(companyId, email).isEmpty()) {
+        if (memberRepository.findAllByCompany_CompanyIdAndMemberEmailIgnoreCase(companyId, email).stream()
+                .anyMatch(existing -> !existing.hasLeft())) {
             throw new BusinessException(CommonErrorCode.COMPANY_MEMBER_EMAIL_ALREADY_EXISTS);
         }
         String normalizedRole = request.memberRole().trim().toUpperCase(Locale.ROOT);
@@ -88,6 +89,8 @@ public class CompanyMemberService {
     @Transactional
     public CompanyMemberResponse update(UUID companyId, UUID companyMemberId, UUID currentUserId,
                                         CompanyMemberUpdateRequest request) {
+        companyRepository.findForMembershipChange(companyId)
+                .orElseThrow(() -> new BusinessException(CommonErrorCode.COMPANY_NOT_FOUND));
         CompanyMember caller = requireManagerMembership(companyId, currentUserId);
         CompanyMember member = memberRepository.findByCompanyMemberIdAndCompany_CompanyId(companyMemberId, companyId)
                 .orElseThrow(() -> new BusinessException(CommonErrorCode.MEMBER_NOT_FOUND));
@@ -116,6 +119,12 @@ public class CompanyMemberService {
                         "허용 상태: " + String.join(", ", EDITABLE_STATUSES));
             }
         }
+        if (member.hasLeft() || member.getUser() != null && member.getUser().isWithdrawn())
+            throw new BusinessException(CommonErrorCode.COMPANY_MEMBER_LEFT);
+        if ("OWNER".equalsIgnoreCase(member.getMemberRole()) && !"OWNER".equalsIgnoreCase(caller.getMemberRole()))
+            throw new BusinessException(CommonErrorCode.COMPANY_MEMBER_ROLE_ASSIGNMENT_FORBIDDEN);
+        if (requestedRole != null && !"OWNER".equals(requestedRole) || status != null && !"ACTIVE".equals(status))
+            CompanyOwnershipPolicy.requireAnotherOwner(member, memberRepository.findAllByCompany_CompanyId(companyId));
         Map<String, Object> before = new LinkedHashMap<>();
         before.put("memberRole", member.getMemberRole());
         before.put("canApprove", member.getCanApprove());
