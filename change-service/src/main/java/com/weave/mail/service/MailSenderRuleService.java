@@ -36,7 +36,11 @@ public class MailSenderRuleService {
                 .stream().map(SenderRuleView::from).toList();
     }
 
-    /** 같은 발신자가 이미 있으면 프로젝트를 바꾸지 않고 다시 켠다 (발신자 1명 → 프로젝트 1개) */
+    /**
+     * 같은 발신자가 이미 있으면 새 규칙을 만들지 않는다 (발신자 1명 → 프로젝트 1개).
+     * 같은 프로젝트면 다시 켜고, 다른 프로젝트면 수집을 중지한 규칙만 그 프로젝트로 옮긴다.
+     * 수집 중인 규칙은 메일이 두 프로젝트로 나뉘지 않도록 먼저 중지해야 한다.
+     */
     @Transactional
     public SenderRuleView add(UUID memberId, SenderRuleRequest request) {
         identityGateway.assertChangeRequestPermission(memberId, request.projectId(), ChangeRequestAction.CREATE);
@@ -46,10 +50,15 @@ public class MailSenderRuleService {
                         connection.getMailConnectionId()).stream()
                 .filter(r -> r.getSenderEmail().equals(sender)).findFirst();
         if (existing.isPresent()) {
-            if (!existing.get().getProjectId().equals(request.projectId())) {
-                throw new BusinessException(GlobalErrorCode.CONFLICT, "이 발신자는 다른 프로젝트에 등록되어 있습니다.");
+            MailSenderRule rule = existing.get();
+            if (rule.getProjectId().equals(request.projectId())) {
+                rule.enable();
+            } else if (Boolean.TRUE.equals(rule.getEnabled())) {
+                throw new BusinessException(GlobalErrorCode.CONFLICT,
+                        "이 발신자는 다른 프로젝트에서 수집 중입니다. 기존 프로젝트에서 수집을 중지한 뒤 다시 등록해 주세요.");
+            } else {
+                rule.reassign(request.projectId());
             }
-            existing.get().enable();
             return SenderRuleView.from(existing.get());
         }
         return SenderRuleView.from(ruleRepository.save(

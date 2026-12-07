@@ -63,4 +63,13 @@ public class MailSenderRule {
     public void disable() {
         this.enabled = false;
     }
+
+    /** 수집을 중지한 규칙만 다른 프로젝트로 옮기고 다시 켠다. 이미 수집한 메일은 기존 프로젝트에 남는다 */
+    public void reassign(UUID projectId) {
+        if (Boolean.TRUE.equals(this.enabled)) {
+            throw new IllegalStateException("수집 중인 발신자는 프로젝트를 옮길 수 없습니다.");
+        }
+        this.projectId = projectId;
+        this.enabled = true;
+    }
 }
