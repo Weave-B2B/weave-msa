@@ -71,7 +71,7 @@ app:
     from: ${MAIL_FROM:${MAIL_USERNAME:}}
     from-name: ${MAIL_FROM_NAME:Weave}
   web:
-    # 메일 링크(비밀번호 재설정)에 쓰는 프론트 주소
+    # 메일 링크(비밀번호 재설정·워크스페이스 초대)에 쓰는 프론트 주소
     base-url: ${APP_WEB_BASE_URL:http://localhost:5173}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000}

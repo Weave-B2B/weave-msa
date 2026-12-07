@@ -145,7 +145,7 @@ public class CommonController {
         return companyMemberService.list(companyId, userId(jwt), role);
     }
 
-    /** G-19: 회사 구성원 초대 레코드 생성. MVP에서는 이메일 발송을 수행하지 않는다. */
+    /** G-19: 회사 구성원 초대 생성 및 안내 메일 발송. 발송 실패 시 초대도 롤백한다. */
     @PostMapping("/companies/{companyId}/members")
     public ResponseEntity<CompanyMemberResponse> inviteCompanyMember(@PathVariable UUID companyId,
                                                                       @Valid @RequestBody CompanyMemberCreateRequest request,

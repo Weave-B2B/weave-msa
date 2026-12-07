@@ -52,7 +52,7 @@ public class CompanyMember {
     @Column(name = "member_role", nullable = false, length = 30)
     private String memberRole;
 
-    /** Creates an invitation record. Sending an email is intentionally outside this API for MVP. */
+    /** Creates an invitation record. The application service sends the invitation email. */
     public static CompanyMember newInvitation(Company company, String memberName, String memberEmail,
                                               String memberRole, boolean canApprove, UUID createdBy) {
         CompanyMember member = new CompanyMember();

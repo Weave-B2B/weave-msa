@@ -16,7 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 /**
- * 인증번호·비밀번호 재설정 메일 발송 (SMTP, dev는 Gmail).
+ * 인증번호·비밀번호 재설정·워크스페이스 초대 메일 발송 (SMTP, dev는 Gmail).
  * SMTP 설정(MAIL_HOST)이 없으면: local 프로필은 메일 대신 로그에 남기고, 그 밖의 환경은 503으로 실패한다.
  */
 @Service
@@ -69,6 +69,29 @@ public class AuthMailService {
                 링크는 %d분 동안 한 번만 사용할 수 있어요.
                 본인이 요청하지 않았다면 이 메일을 무시해 주세요. 비밀번호는 바뀌지 않습니다.
                 """.formatted(link, validMinutes), "재설정 링크 " + link);
+    }
+
+    public void sendWorkspaceInvitation(String to, String companyName, String role, String link) {
+        String roleName = switch (role) {
+            case "OWNER" -> "소유자";
+            case "ADMIN", "COMPANY_ADMIN" -> "관리자";
+            case "PM" -> "프로젝트 매니저";
+            case "APPROVER" -> "승인자";
+            default -> "구성원";
+        };
+        send(to, "[Weave] 워크스페이스 초대 안내", """
+                %s 워크스페이스에 초대되었습니다.
+                워크스페이스 권한: %s
+
+                아래 주소에서 초대를 확인해 주세요.
+                %s
+
+                반드시 이 메일을 받은 이메일 주소로 로그인해 주세요.
+                아직 가입하지 않았다면 같은 이메일 주소로 가입한 뒤 초대를 수락할 수 있습니다.
+                링크를 여는 것만으로 참여하거나 권한이 부여되지는 않습니다.
+                로그인 후 초대 확인 화면에서 직접 수락해 주세요.
+                본인과 관계없는 초대라면 이 메일을 무시해 주세요.
+                """.formatted(companyName, roleName, link), "워크스페이스 초대 안내 " + link);
     }
 
     private void send(String to, String subject, String body, String localLogDetail) {
