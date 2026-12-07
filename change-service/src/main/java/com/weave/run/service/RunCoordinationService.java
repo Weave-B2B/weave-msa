@@ -389,13 +389,20 @@ public class RunCoordinationService {
                             break;
                         }
                     }
-                    if (targetQuestion == null || !"open".equals(targetQuestion.path("status").asText())) {
+                    boolean supplement = request.supplementOr();
+                    if (targetQuestion == null || (supplement ? !isUnknownQuestion(targetQuestion)
+                            : !"open".equals(targetQuestion.path("status").asText()))) {
                         throw invalid("Question is not open for answers");
                     }
+                    if (supplement && (run.getStatus() == RunStatus.COMPLETED || run.getStatus() == RunStatus.FAILED
+                            || run.getStatus() == RunStatus.QUEUED || !parseLeases(coord.getExecutionLeases()).isEmpty())) {
+                        throw invalid("Unknown answers can only be supplemented on an idle, unfinished run");
+                    }
+                    boolean ownsHold = supplement && ownsUnknownHold(coordState);
                     // 필수 질문은 답을 기다리는 동안(WAITING_INPUT)만 받는다. 초안 모드의 확인 필요 사항(비차단)은
                     // 초안 완료 뒤에도 답할 수 있고, 최종 승인 전까지 받는다(답은 AI 재분석 때 반영)
                     boolean blockingQuestion = targetQuestion.path("blocking").asBoolean(true);
-                    if (blockingQuestion ? run.getStatus() != RunStatus.WAITING_INPUT : run.getStatus() == RunStatus.COMPLETED) {
+                    if (!supplement && (blockingQuestion ? run.getStatus() != RunStatus.WAITING_INPUT : run.getStatus() == RunStatus.COMPLETED)) {
                         throw invalid("Question is not open for answers");
                     }
 
@@ -421,6 +428,7 @@ public class RunCoordinationService {
                     }
 
                     OffsetDateTime now = now();
+                    appendAnswerHistory(targetQuestion, coordState, answer, unknown, actorMemberId, request.operationId(), now);
                     targetQuestion.put("answer", answer);
                     targetQuestion.put("status", "resolved");
                     // AI 총괄은 '모름'으로 닫힌 필수 질문을 이 값으로 구분한다 (가정으로 진행하거나 '모름' 사유로 보류)
@@ -442,7 +450,12 @@ public class RunCoordinationService {
                     // 초안 모드의 확인 필요 사항(비차단 질문)은 답만 기록한다. 실행을 다시 돌리지 않고
                     // PM이 'AI 재분석'을 누를 때 영향 산정에 반영된다(범위 판단은 다시 하지 않는다)
                     boolean draftQuestion = !targetQuestion.path("blocking").asBoolean(true);
-                    if (!draftQuestion && !hasOpenBlockingQuestions(coordState)) {
+                    if (supplement) {
+                        reconcileUnknownHold(coordState, ownsHold);
+                        if (!unknown) retireUnknownAssumptions(coordState, targetQuestion);
+                    }
+                    if (!draftQuestion && !hasOpenBlockingQuestions(coordState)
+                            && (!supplement || unknownBlockingQuestions(coordState).isEmpty())) {
                         run.setRunStatus(RunStatus.RUNNING);
                         run.clearPendingReview(now);
                         coordState.put("segment_steps", 0);
@@ -454,6 +467,8 @@ public class RunCoordinationService {
                         if ("agent1".equals(stage)) {
                             run.markAgentStale(AgentType.AGENT1);
                             run.markAgentStale(AgentType.AGENT2);
+                            run.markAgentStale(AgentType.AGENT3);
+                        } else if ("agent3".equals(stage) && isEstimationOnlyQuestion(targetQuestion)) {
                             run.markAgentStale(AgentType.AGENT3);
                         } else {
                             run.markAgentStale(AgentType.AGENT2);
@@ -467,6 +482,94 @@ public class RunCoordinationService {
                     return new StateChangeReceipt(runId, request.operationId(), run.getStateRevision(),
                             run.getStatus(), null, null, false);
                 }, StateChangeReceipt.class);
+    }
+
+    private boolean isUnknownQuestion(JsonNode q) {
+        return "resolved".equals(q.path("status").asText()) && "unknown".equals(q.path("disposition").asText());
+    }
+
+    private List<JsonNode> unknownBlockingQuestions(JsonNode state) {
+        List<JsonNode> pending = new ArrayList<>();
+        for (JsonNode q : state.path("questions")) {
+            if (q.path("blocking").asBoolean(true) && isUnknownQuestion(q)) pending.add(q);
+        }
+        return pending;
+    }
+
+    private String unknownHoldReason(JsonNode question, boolean legacy) {
+        return "필수 확인 사항이 '모름'으로 남아 분석을 보류합니다: " + question.path("text").asText() + " "
+                + (legacy ? "담당자가 확인한 뒤 요청 내용을 보완해 다시 진행해 주세요."
+                          : "질문에 답변을 보완하면 분석을 이어갈 수 있습니다.");
+    }
+
+    private boolean ownsUnknownHold(JsonNode state) {
+        String reason = state.path("hold_reason").asText("");
+        JsonNode owner = state.path("question_hold");
+        if (owner.isObject()) return !reason.isBlank() && reason.equals(owner.path("reason").asText())
+                && owner.path("question_ids").isArray() && !owner.path("question_ids").isEmpty();
+        // Compatibility for persisted holds created before question_hold existed. Exact known text only.
+        return !reason.isBlank() && unknownBlockingQuestions(state).stream()
+                .anyMatch(q -> reason.equals(unknownHoldReason(q, true)) || reason.equals(unknownHoldReason(q, false)));
+    }
+
+    private void reconcileUnknownHold(ObjectNode state, boolean owned) {
+        List<JsonNode> remaining = unknownBlockingQuestions(state);
+        if (owned || state.path("hold_reason").asText("").isBlank()) {
+            if (remaining.isEmpty()) {
+                state.putNull("hold_reason");
+                state.putNull("question_hold");
+            } else {
+                String reason = unknownHoldReason(remaining.get(0), false);
+                state.put("hold_reason", reason);
+                ObjectNode owner = state.putObject("question_hold");
+                owner.put("reason", reason);
+                ArrayNode ids = owner.putArray("question_ids");
+                remaining.forEach(q -> ids.add(q.path("question_id").asText()));
+            }
+        }
+    }
+
+    private void appendAnswerHistory(ObjectNode question, JsonNode state, String answer, boolean unknown,
+                                    UUID actor, String operationId, OffsetDateTime now) {
+        ArrayNode history = question.path("answer_history").isArray()
+                ? (ArrayNode) question.path("answer_history") : question.putArray("answer_history");
+        if (history.isEmpty() && "resolved".equals(question.path("status").asText())) {
+            ObjectNode prior = history.addObject();
+            prior.put("answer", question.path("answer").asText());
+            prior.put("disposition", question.path("disposition").asText("provided"));
+            // Historical authors/times are unknown unless present in the stored answer event.
+            for (JsonNode event : state.path("answers")) {
+                if (question.path("question_id").asText().equals(event.path("question_id").asText())) {
+                    prior.set("answer_id", event.path("answer_id"));
+                    prior.set("answered_at", event.path("answered_at"));
+                }
+            }
+        }
+        ObjectNode event = history.addObject();
+        event.put("answer_id", "answer-" + operationId);
+        event.put("answer", answer);
+        event.put("disposition", unknown ? "unknown" : "provided");
+        event.put("answered_at", now.toString());
+        event.put("actor_member_id", actor.toString());
+    }
+
+    private void retireUnknownAssumptions(ObjectNode state, JsonNode question) {
+        if (!state.path("assumptions").isArray()) return;
+        ArrayNode kept = objectMapper.createArrayNode();
+        for (JsonNode a : state.path("assumptions")) {
+            boolean linked = false;
+            for (JsonNode gap : question.path("gap_ids")) {
+                for (JsonNode ref : a.path("gap_ids")) if (gap.equals(ref)) linked = true;
+            }
+            if (!"unknown".equals(a.path("kind").asText()) || !linked) kept.add(a);
+        }
+        state.set("assumptions", kept);
+    }
+
+    private boolean isEstimationOnlyQuestion(JsonNode question) {
+        String slot = question.path("slot").asText("");
+        if (slot.isBlank()) slot = question.path("field").asText("");
+        return slot.startsWith("effort_condition_") || slot.startsWith("rate_grade_");
     }
 
     @Transactional

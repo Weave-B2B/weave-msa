@@ -492,4 +492,120 @@ class RunCoordinationServicePersistenceTest {
         assertThat(sourceRepository.findById(replyId).orElseThrow().getTitle()).isNull();
         assertThat(sourceRepository.findListSources(List.of(cr.getChangeRequestId())).get(0).getTitle()).isEqualTo("구매자 리뷰 추가");
     }
+
+    private CoordinatedRunView prepareUnknownHold(int count, String independentReason, boolean legacy) {
+        ObjectNode state = mapper.createObjectNode();
+        ArrayNode qs = state.putArray("questions");
+        for (int i = 1; i <= count; i++) {
+            ObjectNode q = qs.addObject();
+            q.put("question_id", "unknown-" + i);
+            q.put("field", "effort_condition_source_" + i);
+            q.put("slot", "effort_condition_source_" + i);
+            q.put("stage", "agent3");
+            q.put("text", "데이터 소스 " + i + "은 무엇인가요?");
+            q.put("status", "open");
+            q.putNull("answer");
+            q.put("blocking", true);
+            q.put("allow_other", true);
+        }
+        state.putArray("answers");
+        coordinationService.saveCoordination(actor, runId, new SaveCoordinationRequest(0L, "publish", state));
+        for (int i = 1; i <= count; i++) {
+            long revision = coordinationService.getCoordinatedRun(actor, runId).state().stateRevision();
+            coordinationService.answerQuestion(actor, runId,
+                    new AnswerQuestionRequest(revision, "unknown-answer-" + i, "unknown-" + i, "모름", "pm", "unknown"));
+        }
+        CoordinatedRunView current = coordinationService.getCoordinatedRun(actor, runId);
+        ObjectNode held = (ObjectNode) current.coordination().deepCopy();
+        String reason = independentReason != null ? independentReason
+                : "필수 확인 사항이 '모름'으로 남아 분석을 보류합니다: 데이터 소스 1은 무엇인가요? "
+                    + "담당자가 확인한 뒤 요청 내용을 보완해 다시 진행해 주세요.";
+        held.put("hold_reason", reason);
+        if (!legacy) {
+            ObjectNode owner = held.putObject("question_hold");
+            owner.put("reason", "필수 확인 사항이 '모름'으로 남아 분석을 보류합니다: 원래 질문");
+            if (independentReason == null) owner.put("reason", reason);
+            ArrayNode ids = owner.putArray("question_ids");
+            for (int i = 1; i <= count; i++) ids.add("unknown-" + i);
+        }
+        coordinationService.saveCoordination(actor, runId,
+                new SaveCoordinationRequest(current.state().stateRevision(), "hold", held));
+        return coordinationService.getCoordinatedRun(actor, runId);
+    }
+
+    @Test
+    void supplementUnknownPreservesHistoryAndReplaysWithoutASecondWrite() {
+        CoordinatedRunView held = prepareUnknownHold(1, null, false);
+        AnswerQuestionRequest request = new AnswerQuestionRequest(held.state().stateRevision(), "supplement", "unknown-1", "JSON API", "pm", "provided", true);
+        StateChangeReceipt first = coordinationService.answerQuestion(actor, runId, request);
+        assertThat(first.status()).isEqualTo(RunStatus.RUNNING);
+        assertThat(coordinationService.answerQuestion(actor, runId, request).replayed()).isTrue();
+        CoordinatedRunView current = coordinationService.getCoordinatedRun(actor, runId);
+        assertThat(current.state().stateRevision()).isEqualTo(first.stateRevision());
+        assertThat(current.coordination().path("hold_reason").isNull()).isTrue();
+        assertThat(current.coordination().path("question_hold").isNull()).isTrue();
+        assertThat(current.coordination().path("answers").size()).isEqualTo(2);
+        JsonNode q = current.coordination().path("questions").get(0);
+        assertThat(q.path("answer").asText()).isEqualTo("JSON API");
+        assertThat(q.path("disposition").asText()).isEqualTo("provided");
+        assertThat(q.path("answer_history").size()).isEqualTo(2);
+        assertThat(q.path("answer_history").get(0).path("answer").asText()).isEqualTo("모름");
+        assertThat(q.path("answer_history").get(1).path("actor_member_id").asText()).isEqualTo(actor.toString());
+        assertThatThrownBy(() -> coordinationService.answerQuestion(actor, runId,
+                new AnswerQuestionRequest(first.stateRevision(), "overwrite", "unknown-1", "CSV", "pm", "provided", true)))
+                .isInstanceOf(RunStateException.class);
+    }
+
+    @Test
+    void supplementRetainsOtherUnknownBlockersUntilLastAnswer() {
+        CoordinatedRunView held = prepareUnknownHold(2, null, false);
+        coordinationService.answerQuestion(actor, runId,
+                new AnswerQuestionRequest(held.state().stateRevision(), "supplement-1", "unknown-1", "JSON API", "pm", "provided", true));
+        CoordinatedRunView partial = coordinationService.getCoordinatedRun(actor, runId);
+        assertThat(partial.coordination().path("hold_reason").asText()).contains("데이터 소스 2");
+        assertThat(partial.coordination().path("question_hold").path("question_ids").size()).isEqualTo(1);
+        coordinationService.answerQuestion(actor, runId,
+                new AnswerQuestionRequest(partial.state().stateRevision(), "supplement-2", "unknown-2", "권한 준비", "pm", "provided", true));
+        assertThat(coordinationService.getCoordinatedRun(actor, runId).coordination().path("hold_reason").isNull()).isTrue();
+    }
+
+    @Test
+    void supplementDoesNotClearAnIndependentPmHold() {
+        CoordinatedRunView held = prepareUnknownHold(1, "PM 승인 검토로 보류", false);
+        coordinationService.answerQuestion(actor, runId,
+                new AnswerQuestionRequest(held.state().stateRevision(), "supplement", "unknown-1", "JSON API", "pm", "provided", true));
+        assertThat(coordinationService.getCoordinatedRun(actor, runId).coordination().path("hold_reason").asText())
+                .isEqualTo("PM 승인 검토로 보류");
+    }
+
+    @Test
+    void supplementAcceptsExactLegacyUnknownHoldAndRejectsStaleRevision() {
+        CoordinatedRunView held = prepareUnknownHold(1, null, true);
+        assertThatThrownBy(() -> coordinationService.answerQuestion(actor, runId,
+                new AnswerQuestionRequest(held.state().stateRevision() - 1, "stale-supplement", "unknown-1", "JSON API", "pm", "provided", true)))
+                .isInstanceOf(RunStateException.class);
+        coordinationService.answerQuestion(actor, runId,
+                new AnswerQuestionRequest(held.state().stateRevision(), "supplement", "unknown-1", "JSON API", "pm", "provided", true));
+        assertThat(coordinationService.getCoordinatedRun(actor, runId).coordination().path("hold_reason").isNull()).isTrue();
+    }
+
+    @Test
+    void repeatingUnknownKeepsTheRunHeld() {
+        CoordinatedRunView held = prepareUnknownHold(1, null, false);
+        coordinationService.answerQuestion(actor, runId,
+                new AnswerQuestionRequest(held.state().stateRevision(), "still-unknown", "unknown-1", "현재 확인 불가", "pm", "provided", true));
+        CoordinatedRunView current = coordinationService.getCoordinatedRun(actor, runId);
+        assertThat(current.coordination().path("hold_reason").asText()).contains("모름");
+        assertThat(current.coordination().path("questions").get(0).path("disposition").asText()).isEqualTo("unknown");
+    }
+
+    @Test
+    void explicitHoldOwnerMismatchDoesNotUseLegacyTextFallback() {
+        String legacyText = "필수 확인 사항이 '모름'으로 남아 분석을 보류합니다: 데이터 소스 1은 무엇인가요? 담당자가 확인한 뒤 요청 내용을 보완해 다시 진행해 주세요.";
+        CoordinatedRunView held = prepareUnknownHold(1, legacyText, false);
+        coordinationService.answerQuestion(actor, runId,
+                new AnswerQuestionRequest(held.state().stateRevision(), "supplement", "unknown-1", "JSON API", "pm", "provided", true));
+        assertThat(coordinationService.getCoordinatedRun(actor, runId).coordination().path("hold_reason").asText())
+                .isEqualTo(legacyText);
+    }
 }

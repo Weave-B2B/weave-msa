@@ -104,6 +104,41 @@ class RunCoordinationWithEstimateTest {
     }
 
     @Test
+    @DisplayName("Agent 3 필수 질문 답변은 앞 단계 결과와 PM 판단을 보존하고 산정만 무효화한다")
+    void answerEstimationQuestion_preservesUpstream() {
+        AnalysisRun run = AnalysisRun.create(projectId, changeRequestId, actorId, now);
+        advanceAgent(run, AgentType.AGENT1, "a1");
+        advanceAgent(run, AgentType.AGENT2, "a2");
+        advanceAgent(run, AgentType.AGENT3, "a3");
+        UUID id = run.getRunId();
+        given(runs.findForUpdate(id)).willReturn(Optional.of(run));
+        given(operations.findByRunIdAndOperationId(any(), any())).willReturn(Optional.empty());
+        ObjectNode state = mapper.createObjectNode();
+        ObjectNode question = state.putArray("questions").addObject();
+        question.put("question_id", "material");
+        question.put("stage", "agent3");
+        question.put("field", "effort_condition_source");
+        question.put("status", "open");
+        question.put("blocking", true);
+        question.put("allow_other", true);
+        state.putArray("answers");
+        state.putObject("pm_judgments").put("item1", "out_of_scope");
+        RunCoordination coord = RunCoordination.of(id, state.toString(), "{}", null, now);
+        given(coordinations.findByRunId(id)).willReturn(Optional.of(coord));
+        run.setRunStatus(RunStatus.WAITING_INPUT);
+
+        coordinationService.answerQuestion(actorId, id,
+                new AnswerQuestionRequest(run.getStateRevision(), "answer-material", "material", "JSON API", "pm", "provided"));
+
+        assertThat(run.agent(AgentType.AGENT1).isStale()).isFalse();
+        assertThat(run.agent(AgentType.AGENT2).isStale()).isFalse();
+        assertThat(run.agent(AgentType.AGENT3).isStale()).isTrue();
+        assertThat(run.agent(AgentType.AGENT2).getCurrentResultId()).isEqualTo("a2");
+        assertThat(coord.getCoordinationState()).contains("out_of_scope");
+        assertThat(run.getStatus()).isEqualTo(RunStatus.RUNNING);
+    }
+
+    @Test
     @DisplayName("commitExecution: Agent 3 결과 커밋 시 EstimateFacade.syncEstimateLines가 호출된다")
     void commitExecution_agent3_syncsEstimate() {
         AnalysisRun run = AnalysisRun.create(projectId, changeRequestId, actorId, now);
@@ -522,4 +557,29 @@ class RunCoordinationWithEstimateTest {
         commitFullSnapshot(false, true);
     }
 
+
+    @Test
+    void unknownSupplementCannotChangeTerminatedOrBusyRun() {
+        for (RunStatus status : List.of(RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.QUEUED, RunStatus.RUNNING)) {
+            AnalysisRun run = AnalysisRun.create(projectId, changeRequestId, actorId, now);
+            run.setRunStatus(status);
+            UUID id = run.getRunId();
+            given(runs.findForUpdate(id)).willReturn(Optional.of(run));
+            given(operations.findByRunIdAndOperationId(any(), any())).willReturn(Optional.empty());
+            ObjectNode state = mapper.createObjectNode();
+            ObjectNode question = state.putArray("questions").addObject();
+            question.put("question_id", "held"); question.put("status", "resolved");
+            question.put("answer", "모름"); question.put("disposition", "unknown");
+            String lease = status == RunStatus.RUNNING
+                    ? "{\"agent3\":{\"token\":\"busy\",\"expires_at\":\"2026-11-12T11:00:00Z\",\"upstream_result_ids\":[]}}" : "{}";
+            RunCoordination coord = RunCoordination.of(id, state.toString(), lease, null, now);
+            given(coordinations.findByRunId(id)).willReturn(Optional.of(coord));
+            long revision = run.getStateRevision();
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> coordinationService.answerQuestion(actorId, id,
+                    new AnswerQuestionRequest(revision, "cannot-supplement-" + status, "held", "JSON API", "pm", "provided", true)))
+                    .isInstanceOf(com.weave.run.exception.RunStateException.class);
+            assertThat(coord.getCoordinationState()).isEqualTo(state.toString());
+            assertThat(run.getStateRevision()).isEqualTo(revision);
+        }
+    }
 }

@@ -34,12 +34,24 @@ class AiOrchestrationClientTest {
                 """;
         mockServer.expect(requestTo("http://localhost:8000/api/v2/runs/run-1/supervisor/answers"))
                 .andExpect(method(HttpMethod.POST))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath("$.supplement").doesNotExist())
                 .andExpect(header("X-Actor-Member-Id",actor.toString()))
                 .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.content().json("""
                         {"expected_state_revision":3,"operation_id":"op1","question_id":"q1","answer":"예","disposition":"provided"}
                         """))
                 .andRespond(withSuccess(response,MediaType.APPLICATION_JSON));
         client.answerSupervisor(actor,"run-1",new com.weave.run.dto.orchestration.OrchestrationDtos.SupervisorAnswerPayload(3,"op1","q1","예","provided"));
+        mockServer.verify();
+    }
+
+    @Test
+    void supplementIsSentOnlyWhenExplicitlyRequested() {
+        mockServer.expect(requestTo("http://localhost:8000/api/v2/runs/run-1/supervisor/answers"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath("$.supplement").value(true))
+                .andRespond(withSuccess("{\"status\":\"ready\",\"questions\":[],\"documents\":{}}", MediaType.APPLICATION_JSON));
+        client.answerSupervisor(actor, "run-1",
+                new com.weave.run.dto.orchestration.OrchestrationDtos.SupervisorAnswerPayload(3, "op-supplement", "q1", "API", "provided", true));
         mockServer.verify();
     }
 
