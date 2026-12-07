@@ -151,7 +151,10 @@ jobs:
           distribution: temurin
           java-version: '25'
 
-      - name: Gradle 설정 (의존성 캐시)
+      # 의존성과 빌드 캐시(gradle.properties의 org.gradle.caching)를 GitHub Actions 캐시에 보관한다
+      # 저장은 기본 브랜치(dev) 푸시에서만 하고, PR은 dev가 남긴 캐시를 읽기만 한다
+      # → 바뀌지 않은 모듈의 컴파일·테스트는 다시 하지 않고 결과를 가져온다 (로그에 FROM-CACHE)
+      - name: Gradle 설정 (의존성·빌드 캐시)
         uses: gradle/actions/setup-gradle@v4
 
       - name: JWT 테스트 키 생성 (32바이트 이상 필요)
@@ -159,13 +162,16 @@ jobs:
 
       # GRADLE_TASKS는 여러 태스크를 공백으로 나눈 값이라 일부러 따옴표 없이 펼친다
       # (scripts/ci/affected-services.sh가 만든 값이고, 수동 입력 서비스 이름도 실제 서비스인지 검사한 뒤 넣는다)
+      # 모듈 병렬 실행·빌드 캐시는 gradle.properties에서 켠다
+      # --no-daemon은 쓰지 않는다: 붙이면 JVM 설정을 맞추려고 일회용 Gradle 프로세스를 하나 더 띄운다.
+      # 남은 Gradle 프로세스는 setup-gradle이 작업 끝에 정리한다
       - name: 빌드 + 테스트
         env:
           GRADLE_TASKS: ${{ needs.changes.outputs.gradle_tasks }}
         run: |
           echo "실행할 태스크: ${GRADLE_TASKS}"
           # shellcheck disable=SC2086
-          ./gradlew ${GRADLE_TASKS} --no-daemon
+          ./gradlew ${GRADLE_TASKS}
 
       # 모든 모듈의 테스트 리포트. 새 모듈도 자동 포함
       - name: 테스트 리포트 업로드
