@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Locale;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
@@ -25,12 +26,17 @@ public class CompanyMemberService {
     private final CompanyRepository companyRepository;
     private final CompanyMemberRepository memberRepository;
     private final AuditEventService auditEventService;
+    private final AuthMailService mailService;
+    private final String invitationLink;
 
     public CompanyMemberService(CompanyRepository companyRepository, CompanyMemberRepository memberRepository,
-                                AuditEventService auditEventService) {
+                                AuditEventService auditEventService, AuthMailService mailService,
+                                @Value("${app.web.base-url:http://localhost:5173}") String webBaseUrl) {
         this.companyRepository = companyRepository;
         this.memberRepository = memberRepository;
         this.auditEventService = auditEventService;
+        this.mailService = mailService;
+        this.invitationLink = webBaseUrl.replaceAll("/+$", "") + "/?invitation=1#/onboarding-invitation";
     }
 
     @Transactional(readOnly = true)
@@ -73,6 +79,9 @@ public class CompanyMemberService {
                 "COMPANY_MEMBER_INVITED", "COMPANY_MEMBER", saved.getCompanyMemberId(),
                 Map.of("memberEmail", email, "memberRole", saved.getMemberRole(),
                         "memberStatus", saved.getMemberStatus(), "canApprove", Boolean.TRUE.equals(saved.getCanApprove())));
+        // 제약 조건·감사 기록 SQL을 먼저 확인한다. 메일 발송 오류는 런타임 예외로 전파해 초대도 롤백한다.
+        memberRepository.flush();
+        mailService.sendWorkspaceInvitation(email, company.getCompanyName(), saved.getMemberRole(), invitationLink);
         return toResponse(saved);
     }
 
