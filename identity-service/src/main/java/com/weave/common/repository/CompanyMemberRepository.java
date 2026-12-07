@@ -10,6 +10,15 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface CompanyMemberRepository extends JpaRepository<CompanyMember, UUID> {
+    List<CompanyMember> findAllByCompany_CompanyIdAndUser_UserId(UUID companyId, UUID userId);
+
+    @org.springframework.data.jpa.repository.Query("select distinct m.company.companyId from CompanyMember m where m.user.userId = :userId or (m.user is null and lower(m.memberEmail) = lower(:email) and upper(m.memberStatus) = 'INVITED')")
+    List<UUID> findDepartureCompanyIds(@org.springframework.data.repository.query.Param("userId") UUID userId,
+                                      @org.springframework.data.repository.query.Param("email") String email);
+
+    @org.springframework.data.jpa.repository.Query("select m.company.companyId from CompanyMember m where m.companyMemberId = :id")
+    Optional<UUID> findCompanyIdByMemberId(@org.springframework.data.repository.query.Param("id") UUID id);
+
 
     // 특정 사용자가 소속된 회사 구성원 정보 조회
     List<CompanyMember> findAllByUser_UserId(UUID userId);

@@ -118,6 +118,10 @@ public class MailConnection {
         this.updatedAt = now;
     }
 
+    public void revokeForInactiveMember(OffsetDateTime now) {
+        revoke(now); refreshTokenEnc = ""; composeGranted = false;
+    }
+
     public void revoke(OffsetDateTime now) {
         this.connectionStatus = MailConnectionStatus.REVOKED;
         this.watchExpiresAt = null;

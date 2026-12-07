@@ -81,6 +81,16 @@ public class CompanyMember {
         return member;
     }
 
+    public boolean hasLeft() { return "LEFT".equalsIgnoreCase(memberStatus); }
+
+    public void leave() { memberStatus = "LEFT"; canApprove = false; }
+
+    public void anonymizeWithdrawnAccount() {
+        leave();
+        memberName = "탈퇴한 사용자";
+        memberEmail = "withdrawn+" + companyMemberId + "@example.invalid";
+    }
+
     public boolean isInvited() {
         return "INVITED".equalsIgnoreCase(memberStatus);
     }

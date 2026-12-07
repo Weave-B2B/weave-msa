@@ -50,7 +50,7 @@ public class OnboardingService {
     /** 새 워크스페이스 생성 — 만든 사람이 OWNER */
     @Transactional
     public GoogleLoginResponse.CompanyMembershipInfo createWorkspace(UUID userId, WorkspaceCreateRequest request) {
-        AppUser user = requireUser(userId);
+        AppUser user = requireUserForWrite(userId);
         if (!StringUtils.hasText(user.getEmail())) {
             throw new BusinessException(CommonErrorCode.AUTH_USER_NOT_FOUND, "이메일이 없는 계정은 워크스페이스를 만들 수 없습니다.");
         }
@@ -86,8 +86,12 @@ public class OnboardingService {
     /** 초대 수락 — 내 이메일로 온 INVITED 초대만 */
     @Transactional
     public GoogleLoginResponse.CompanyMembershipInfo acceptInvitation(UUID userId, UUID companyMemberId) {
-        AppUser user = requireUser(userId);
-        CompanyMember member = companyMemberRepository.findById(companyMemberId)
+        AppUser user = requireUserForWrite(userId);
+        UUID companyId = companyMemberRepository.findCompanyIdByMemberId(companyMemberId)
+                .orElseThrow(() -> new BusinessException(CommonErrorCode.INVITATION_NOT_FOUND));
+        companyRepository.findForMembershipChange(companyId)
+                .orElseThrow(() -> new BusinessException(CommonErrorCode.COMPANY_NOT_FOUND));
+        CompanyMember member = companyMemberRepository.findByCompanyMemberId(companyMemberId)
                 .filter(CompanyMember::isInvited)
                 .filter(m -> StringUtils.hasText(user.getEmail()) && m.getMemberEmail().equalsIgnoreCase(user.getEmail().trim()))
                 .filter(m -> m.getUser() == null || m.getUser().getUserId().equals(userId))
@@ -97,6 +101,13 @@ public class OnboardingService {
                 "COMPANY_MEMBER_JOINED", "COMPANY_MEMBER", member.getCompanyMemberId(),
                 Map.of("memberEmail", member.getMemberEmail(), "memberRole", member.getMemberRole()));
         return toMembership(member);
+    }
+
+    private AppUser requireUserForWrite(UUID userId) {
+        AppUser user = appUserRepository.findForCredentialUpdate(userId)
+                .orElseThrow(() -> new BusinessException(CommonErrorCode.AUTH_USER_NOT_FOUND));
+        if (user.isWithdrawn()) throw new BusinessException(CommonErrorCode.AUTH_ACCOUNT_WITHDRAWN);
+        return user;
     }
 
     private AppUser requireUser(UUID userId) {

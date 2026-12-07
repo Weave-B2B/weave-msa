@@ -65,6 +65,8 @@ public class AuthSession {
         this.expiresAt = newExpiry;
     }
 
+    public void anonymizeUserEmail() { userEmail = null; }
+
     public void revoke() {
         if (revokedAt == null) {
             this.revokedAt = OffsetDateTime.now(ZoneOffset.UTC);

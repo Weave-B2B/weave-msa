@@ -56,6 +56,7 @@ public class MailConnectionService {
     private final TokenCipher tokenCipher;
     private final OAuthStateCodec stateCodec;
     private final Clock clock;
+    private final MailMembershipGuard membershipGuard;
     private final ApplicationEventPublisher eventPublisher;
 
     public AuthorizeUrlResponse authorizeUrl(UUID companyMemberId) {
@@ -86,6 +87,7 @@ public class MailConnectionService {
         requireConfigured();
         OAuthStateCodec.VerifiedState request = stateCodec.verifyRequest(state);
         UUID memberId = request.memberId();
+        membershipGuard.requireActive(memberId);
         if (!StringUtils.hasText(code)) {
             throw new BusinessException(MailErrorCode.OAUTH_STATE_INVALID);
         }
@@ -206,6 +208,7 @@ public class MailConnectionService {
      */
     @Transactional
     public void registerWatch(MailConnection connection, String refreshToken) {
+        if (!membershipGuard.allow(connection)) return;
         OffsetDateTime now = now();
         try {
             if (properties.watchConfigured()) {
@@ -230,7 +233,7 @@ public class MailConnectionService {
     public void renewWatch(UUID mailConnectionId) {
         connectionRepository.findForSync(mailConnectionId)
                 .filter(MailConnection::isActive)
-                .ifPresent(c -> registerWatch(c, tokenCipher.decrypt(c.getRefreshTokenEnc())));
+                .ifPresent(c -> { if (membershipGuard.allow(c)) registerWatch(c, tokenCipher.decrypt(c.getRefreshTokenEnc())); });
     }
 
     /**
@@ -253,10 +256,11 @@ public class MailConnectionService {
         }
     }
 
-    private static void requireMember(UUID companyMemberId) {
+    private void requireMember(UUID companyMemberId) {
         if (companyMemberId == null) {
             throw new BusinessException(com.weave.global.exception.GlobalErrorCode.UNAUTHORIZED);
         }
+        membershipGuard.requireActive(companyMemberId);
     }
 
     private OffsetDateTime now() {

@@ -42,6 +42,7 @@ class OnboardingServiceTest {
         when(user.getEmail()).thenReturn("Me@Weave.dev");
         when(user.getUserName()).thenReturn("이석현");
         when(appUserRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(appUserRepository.findForCredentialUpdate(userId)).thenReturn(Optional.of(user));
         when(companyRepository.save(any(Company.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(companyMemberRepository.save(any(CompanyMember.class))).thenAnswer(invocation -> invocation.getArgument(0));
     }
@@ -81,7 +82,11 @@ class OnboardingServiceTest {
         Company company = Company.create("픽셀웍스", null);
         UUID invitationId = UUID.randomUUID();
         CompanyMember invitation = CompanyMember.newInvitation(company, "me", "me@weave.dev", "ADMIN", true, null);
-        when(companyMemberRepository.findById(invitationId)).thenReturn(Optional.of(invitation));
+        UUID companyId = UUID.randomUUID();
+        org.springframework.test.util.ReflectionTestUtils.setField(company, "companyId", companyId);
+        when(companyMemberRepository.findCompanyIdByMemberId(invitationId)).thenReturn(Optional.of(companyId));
+        when(companyRepository.findForMembershipChange(companyId)).thenReturn(Optional.of(company));
+        when(companyMemberRepository.findByCompanyMemberId(invitationId)).thenReturn(Optional.of(invitation));
 
         GoogleLoginResponse.CompanyMembershipInfo joined = service.acceptInvitation(userId, invitationId);
 
@@ -96,7 +101,11 @@ class OnboardingServiceTest {
         Company company = Company.create("픽셀웍스", null);
         UUID invitationId = UUID.randomUUID();
         CompanyMember invitation = CompanyMember.newInvitation(company, "남", "other@weave.dev", "MEMBER", false, null);
-        when(companyMemberRepository.findById(invitationId)).thenReturn(Optional.of(invitation));
+        UUID companyId = UUID.randomUUID();
+        org.springframework.test.util.ReflectionTestUtils.setField(company, "companyId", companyId);
+        when(companyMemberRepository.findCompanyIdByMemberId(invitationId)).thenReturn(Optional.of(companyId));
+        when(companyRepository.findForMembershipChange(companyId)).thenReturn(Optional.of(company));
+        when(companyMemberRepository.findByCompanyMemberId(invitationId)).thenReturn(Optional.of(invitation));
 
         BusinessException error = assertThrows(BusinessException.class, () -> service.acceptInvitation(userId, invitationId));
         assertEquals(CommonErrorCode.INVITATION_NOT_FOUND, error.getErrorCode());

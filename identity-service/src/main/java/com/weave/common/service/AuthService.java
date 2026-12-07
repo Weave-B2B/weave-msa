@@ -55,7 +55,7 @@ public class AuthService {
         VerifiedGoogleIdentity identity = googleVerifier.verify(googleIdToken);
         String authSubject = "google:" + identity.subject();
 
-        AppUser user = appUserRepository.findByAuthSubject(authSubject).orElse(null);
+        AppUser user = appUserRepository.findUserIdByAuthSubject(authSubject).flatMap(appUserRepository::findForCredentialUpdate).orElse(null);
         if (user == null) {
             // 이메일만 같다는 이유로 기존 계정을 자동 병합하지 않는다.
             // 서로 다른 Google identity의 잘못된 계정 연결을 방지한다.
@@ -69,6 +69,11 @@ public class AuthService {
             }
             user = appUserRepository.save(AppUser.newGoogleUser(authSubject, displayName, identity.email()));
         } else {
+            // 탈퇴·자격 변경과 Google 로그인이 서로 과거 계정 상태를 덮어쓰지 않도록 직렬화한다.
+            user = appUserRepository.findForCredentialUpdate(user.getUserId())
+                    .orElseThrow(() -> new BusinessException(CommonErrorCode.AUTH_USER_NOT_FOUND));
+            if (user.isWithdrawn()) throw new BusinessException(CommonErrorCode.AUTH_ACCOUNT_WITHDRAWN);
+            if (!authSubject.equals(user.getAuthSubject())) throw new BusinessException(CommonErrorCode.GOOGLE_ID_TOKEN_INVALID);
             user.updateGoogleProfile(identity.name(), identity.email());
             user = appUserRepository.save(user);
         }

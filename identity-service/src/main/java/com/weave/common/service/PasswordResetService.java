@@ -82,7 +82,7 @@ public class PasswordResetService {
         PasswordResetToken resetToken = tokenRepository.findByTokenHash(EmailVerificationService.sha256(token))
                 .filter(found -> found.isUsable(now))
                 .orElseThrow(() -> new BusinessException(CommonErrorCode.AUTH_PASSWORD_RESET_TOKEN_INVALID));
-        AppUser user = appUserRepository.findById(resetToken.getUserId())
+        AppUser user = appUserRepository.findForCredentialUpdate(resetToken.getUserId())
                 .filter(AppUser::hasPasswordCredential)
                 .orElseThrow(() -> new BusinessException(CommonErrorCode.AUTH_PASSWORD_RESET_TOKEN_INVALID));
 

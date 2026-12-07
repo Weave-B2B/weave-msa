@@ -7,6 +7,7 @@ import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface EmailVerificationRepository extends JpaRepository<EmailVerification, UUID> {
+    java.util.List<EmailVerification> findAllByEmailIgnoreCase(String email);
     /** 가장 최근에 보낸 인증번호 (재발송하면 이전 번호는 쓰지 않는다) */
     Optional<EmailVerification> findFirstByEmailOrderByCreatedAtDesc(String email);
 

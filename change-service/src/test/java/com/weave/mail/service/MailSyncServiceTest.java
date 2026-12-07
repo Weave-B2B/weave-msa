@@ -30,7 +30,20 @@ class MailSyncServiceTest {
     private final GmailApiClient gmail = mock(GmailApiClient.class);
     private final MailIngestService ingest = mock(MailIngestService.class);
     private final TokenCipher cipher = mock(TokenCipher.class);
-    private final MailSyncService service = new MailSyncService(repo, gmail, ingest, cipher, Clock.systemUTC());
+    private final MailMembershipGuard guard = mock(MailMembershipGuard.class);
+    @org.junit.jupiter.api.BeforeEach void activeMember() { when(guard.allow(any())).thenReturn(true); }
+    private final MailSyncService service = new MailSyncService(repo, gmail, ingest, cipher, Clock.systemUTC(), guard);
+
+    @Test
+    void 비활성_구성원은_Gmail_조회_전에_중단한다() {
+        UUID id = UUID.randomUUID();
+        MailConnection c = MailConnection.connect(UUID.randomUUID(), "synthetic@example.invalid", "enc", OffsetDateTime.now());
+        when(repo.findForSync(id)).thenReturn(Optional.of(c));
+        when(guard.allow(c)).thenReturn(false);
+        assertThat(service.sync(id).result()).isEqualTo("SKIPPED_INACTIVE_MEMBER");
+        assertThat(service.resync(id, 3).result()).isEqualTo("SKIPPED_INACTIVE_MEMBER");
+        org.mockito.Mockito.verifyNoInteractions(gmail, cipher, ingest);
+    }
 
     @Test
     void 기간_재수집은_최근_N일_메일을_다시_훑고_historyId는_그대로_둔다() {

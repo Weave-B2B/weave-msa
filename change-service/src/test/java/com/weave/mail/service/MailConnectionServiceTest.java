@@ -41,8 +41,10 @@ class MailConnectionServiceTest {
     private final OAuthStateCodec stateCodec = mock(OAuthStateCodec.class);
     private final ApplicationEventPublisher events = mock(ApplicationEventPublisher.class);
     private final OffsetDateTime now = OffsetDateTime.parse("2026-11-24T09:00:00Z");
+    private final MailMembershipGuard guard = mock(MailMembershipGuard.class);
+    @BeforeEach void activeMember() { when(guard.allow(any())).thenReturn(true); }
     private final MailConnectionService service = new MailConnectionService(
-            connections, rules, gmail, properties, cipher, stateCodec, Clock.fixed(now.toInstant(), ZoneOffset.UTC), events);
+            connections, rules, gmail, properties, cipher, stateCodec, Clock.fixed(now.toInstant(), ZoneOffset.UTC), guard, events);
 
     private final UUID me = UUID.randomUUID();
     private final MailConnection other = MailConnection.connect(UUID.randomUUID(), "pm@weave.io", "old", OffsetDateTime.now(ZoneOffset.UTC));
