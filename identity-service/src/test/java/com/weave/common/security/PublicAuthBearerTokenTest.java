@@ -84,6 +84,14 @@ class PublicAuthBearerTokenTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    @Test
+    void googleLinkRequiresAuthenticationAndDoesNotIgnoreInvalidBearer() throws Exception {
+        mvc.perform(post("/api/v1/auth/google/link")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/v1/auth/google/link")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/v1/auth/google/link").header("Authorization", INVALID_BEARER))
+                .andExpect(status().isUnauthorized());
+    }
+
     private static String expiredAccessToken() {
         try {
             Instant issuedAt = Instant.now().minusSeconds(7200);
