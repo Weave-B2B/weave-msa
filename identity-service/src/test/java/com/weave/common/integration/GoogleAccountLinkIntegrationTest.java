@@ -24,7 +24,7 @@ import static org.mockito.Mockito.*;
 @SpringBootTest(classes = IdentityServiceApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"server.port=0", "management.server.port=0", "spring.jpa.show-sql=false",
                 "app.security.google.client-id=integration-test", "logging.level.root=WARN",
-                
+
                 "app.security.jwt.rsa.private-key=", "app.security.jwt.rsa.key-id=", "app.security.jwt.rsa.previous-public-keys="})
 class GoogleAccountLinkIntegrationTest {
     private static final String TEST_SIGNING_KEY = newTestSigningKey();
