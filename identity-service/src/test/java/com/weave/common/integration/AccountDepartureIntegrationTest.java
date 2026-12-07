@@ -24,9 +24,20 @@ import static org.mockito.Mockito.*;
 @EnabledIfEnvironmentVariable(named="WEAVE_DB_TEST", matches="true")
 @SpringBootTest(classes=IdentityServiceApplication.class, webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,
  properties={"server.port=0","management.server.port=0","spring.jpa.show-sql=false","logging.level.root=WARN",
- "app.security.google.client-id=integration-test","app.security.jwt.secret-base64=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+ "app.security.google.client-id=integration-test",
  "app.security.jwt.rsa.private-key=","app.security.jwt.rsa.key-id=","app.security.jwt.rsa.previous-public-keys="})
 class AccountDepartureIntegrationTest {
+    private static final String TEST_SIGNING_KEY = newTestSigningKey();
+    private static String newTestSigningKey() {
+        byte[] bytes = new byte[32];
+        new java.security.SecureRandom().nextBytes(bytes);
+        return java.util.Base64.getEncoder().encodeToString(bytes);
+    }
+    @org.springframework.test.context.DynamicPropertySource
+    static void testSigningKey(org.springframework.test.context.DynamicPropertyRegistry properties) {
+        properties.add("app.security.jwt.secret-base64", () -> TEST_SIGNING_KEY);
+    }
+
  @Autowired TestRestTemplate http;
  @Autowired AppUserRepository users;
  @Autowired CompanyRepository companies;
