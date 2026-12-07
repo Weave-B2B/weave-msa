@@ -25,7 +25,7 @@ class RunReviewItemSyncTest {
     final RunResultRepository results = mock(RunResultRepository.class);
     final ChangeRequestFacade changeRequests = mock(ChangeRequestFacade.class);
     final RunCoordinationService service = new RunCoordinationService(null, results, null, null, null, null,
-            changeRequests, null, null, null, mapper, Clock.systemUTC());
+            changeRequests, null, null, null, mapper, Clock.systemUTC(), mock(RunContinuationStore.class));
 
     @Test
     void mapsOrchestrationItemIdsToReviewItemsByTypeAndContent() throws Exception {

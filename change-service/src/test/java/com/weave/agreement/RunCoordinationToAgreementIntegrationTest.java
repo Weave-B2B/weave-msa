@@ -102,7 +102,7 @@ import static org.mockito.Mockito.verify;
 @org.springframework.test.context.ContextConfiguration(classes = ChangeServiceApplication.class)
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
-@Import({
+@Import({com.weave.run.service.RunContinuationStore.class,
         RunStateService.class, RunCoordinationService.class,
         EstimateService.class, EstimateFacade.class, com.weave.estimate.service.EstimateCalculationService.class,
         AgreementService.class, AgreementFacade.class,

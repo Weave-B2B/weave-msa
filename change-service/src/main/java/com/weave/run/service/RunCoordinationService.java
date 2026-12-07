@@ -95,6 +95,7 @@ public class RunCoordinationService {
     private final ObjectMapper objectMapper;
     private final ObjectMapper canonicalMapper;
     private final Clock clock;
+    private final RunContinuationStore continuationStore;
 
     public RunCoordinationService(AnalysisRunRepository runs, RunResultRepository results,
                                   RunOperationRepository operations, RunCoordinationRepository coordinations,
@@ -102,7 +103,7 @@ public class RunCoordinationService {
                                   ChangeRequestFacade changeRequestFacade,
                                   EstimateFacade estimateFacade,
                                   AgreementFacade agreementFacade,
-                                  InternalRunProperties properties, ObjectMapper objectMapper, Clock clock) {
+                                  InternalRunProperties properties, ObjectMapper objectMapper, Clock clock, RunContinuationStore continuationStore) {
         this.runs = runs;
         this.results = results;
         this.operations = operations;
@@ -118,6 +119,12 @@ public class RunCoordinationService {
                 .configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true)
                 .configure(com.fasterxml.jackson.databind.MapperFeature.SORT_PROPERTIES_ALPHABETICALLY, true);
         this.clock = clock;
+        this.continuationStore = continuationStore;
+    }
+
+    @Transactional
+    public void ensureContinuation(UUID actor, UUID runId) {
+        continuationStore.ensure(runId, actor);
     }
 
     @Transactional(readOnly = true)
@@ -498,6 +505,7 @@ public class RunCoordinationService {
                     run.touchRevision(now);
                     coord.update(serialize(coordState), coord.getExecutionLeases(), null, now);
 
+                    if (!draftQuestion && run.getStatus() == RunStatus.RUNNING) continuationStore.request(runId, actorMemberId);
                     return new StateChangeReceipt(runId, request.operationId(), run.getStateRevision(),
                             run.getStatus(), null, null, false);
                 }, StateChangeReceipt.class);
@@ -711,6 +719,7 @@ public class RunCoordinationService {
 
                     coord.update(serialize(coordState), coord.getExecutionLeases(), null, now);
 
+                    continuationStore.request(runId, actorMemberId);
                     return new StateChangeReceipt(runId, request.operationId(), run.getStateRevision(),
                             run.getStatus(), null, null, false);
                 }, StateChangeReceipt.class);
@@ -774,6 +783,7 @@ public class RunCoordinationService {
                     coordState.put("segment_steps", 0);
                     coordState.put("segment_llm_calls", 0);
                     coord.update(serialize(coordState), coord.getExecutionLeases(), null, now);
+                    continuationStore.request(runId, actorMemberId);
                     return new StateChangeReceipt(runId, operationId, run.getStateRevision(),
                             run.getStatus(), null, null, false);
                 }, StateChangeReceipt.class);

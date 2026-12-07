@@ -57,7 +57,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 @org.springframework.test.context.ContextConfiguration(classes = ChangeServiceApplication.class)
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
-@Import({RunStateService.class, RunCoordinationService.class, RunCoordinationServicePersistenceTest.Config.class})
+@Import({com.weave.run.service.RunContinuationStore.class,RunStateService.class, RunCoordinationService.class, RunCoordinationServicePersistenceTest.Config.class})
 class RunCoordinationServicePersistenceTest {
 
     @TestConfiguration
@@ -99,6 +99,7 @@ class RunCoordinationServicePersistenceTest {
     private UUID runId;
     @Autowired private com.weave.run.repository.RunInputRepository runInputs;
     @Autowired private org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @Autowired private RunContinuationStore continuationStore;
     @Autowired private com.weave.changerequest.repository.RequestSourceRepository sourceRepository;
     @Autowired private com.weave.changerequest.repository.ChangeRequestRepository changeRequests;
     @Autowired private jakarta.persistence.EntityManager entityManager;
@@ -268,6 +269,7 @@ class RunCoordinationServicePersistenceTest {
         // 재분석 전까지 실행을 다시 돌리지 않는다: 실행 단계 계수와 에이전트 결과를 건드리지 않는다
         assertThat(view.coordination().path("segment_steps").asInt()).isEqualTo(2);
         assertThat(view.state().agents().values()).noneMatch(agent -> agent.stale());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM change.run_continuation WHERE run_id=?", Integer.class, runId)).isZero();
     }
 
     @Test
@@ -554,6 +556,66 @@ class RunCoordinationServicePersistenceTest {
         assertThatThrownBy(() -> coordinationService.answerQuestion(actor, runId,
                 new AnswerQuestionRequest(first.stateRevision(), "overwrite", "unknown-1", "CSV", "pm", "provided", true)))
                 .isInstanceOf(RunStateException.class);
+    }
+
+    @Test
+    void committedAnswerRetainsIntentAndReplayDoesNotReplaceIt() {
+        var held = prepareUnknownHold(1, null, false);
+        var request = new AnswerQuestionRequest(held.state().stateRevision(), "durable-answer", "unknown-1", "JSON API", "pm", "provided", true);
+        coordinationService.answerQuestion(actor, runId, request);
+        org.springframework.test.context.transaction.TestTransaction.flagForCommit();
+        org.springframework.test.context.transaction.TestTransaction.end();
+        UUID generation = jdbc.queryForObject("SELECT generation FROM change.run_continuation WHERE run_id=?", UUID.class, runId);
+        assertThat(jdbc.queryForObject("SELECT actor_member_id FROM change.run_continuation WHERE run_id=?", UUID.class, runId)).isEqualTo(actor);
+        assertThat(coordinationService.answerQuestion(actor, runId, request).replayed()).isTrue();
+        assertThat(jdbc.queryForObject("SELECT generation FROM change.run_continuation WHERE run_id=?", UUID.class, runId)).isEqualTo(generation);
+        assertThat(coordinationService.getCoordinatedRun(actor, runId).coordination().path("questions").get(0).path("answer_history").size()).isEqualTo(2);
+    }
+
+    @Test
+    void rolledBackAnswerCannotLeaveAWakeUpIntent() {
+        prepareUnknownHold(1, null, false);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM change.run_continuation WHERE run_id=?", Integer.class, runId)).isEqualTo(1);
+        org.springframework.test.context.transaction.TestTransaction.flagForRollback();
+        org.springframework.test.context.transaction.TestTransaction.end();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM change.run_continuation WHERE run_id=?", Integer.class, runId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM change.run_operation WHERE run_id=?", Integer.class, runId)).isZero();
+    }
+
+    @Test
+    void claimIsExclusiveAndOldCompletionCannotDeleteNewIntent() {
+        continuationStore.request(runId, actor);
+        jdbc.update("UPDATE change.run_continuation SET next_attempt_at=now()-interval '1 second' WHERE run_id=?", runId);
+        var claim = continuationStore.claim(runId);
+        assertThat(claim).isNotNull();
+        assertThat(continuationStore.claim(runId)).isNull();
+        jdbc.update("UPDATE change.run_continuation SET claim_until=now()-interval '1 second' WHERE run_id=?", runId);
+        var recovered = continuationStore.claim(runId);
+        assertThat(recovered.token()).isNotEqualTo(claim.token());
+        continuationStore.finish(claim);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM change.run_continuation WHERE run_id=?", Integer.class, runId)).isEqualTo(1);
+        continuationStore.request(runId, actor);
+        continuationStore.finish(recovered);
+        continuationStore.defer(claim, 300, "old-error");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM change.run_continuation WHERE run_id=?", Integer.class, runId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT attempts FROM change.run_continuation WHERE run_id=?", Integer.class, runId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT last_error FROM change.run_continuation WHERE run_id=?", String.class, runId)).isNull();
+    }
+
+    @Test
+    void concurrentDatabaseClaimsHaveOnlyOneOwner() throws Exception {
+        continuationStore.request(runId, actor);
+        jdbc.update("UPDATE change.run_continuation SET next_attempt_at=now()-interval '1 second' WHERE run_id=?", runId);
+        org.springframework.test.context.transaction.TestTransaction.flagForCommit();
+        org.springframework.test.context.transaction.TestTransaction.end();
+        var start=new java.util.concurrent.CountDownLatch(1);
+        var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<RunContinuationStore.Claim> task=()->{start.await();return continuationStore.claim(runId);};
+            var first=pool.submit(task); var second=pool.submit(task); start.countDown();
+            var results=java.util.Arrays.asList(first.get(10,java.util.concurrent.TimeUnit.SECONDS),second.get(10,java.util.concurrent.TimeUnit.SECONDS));
+            assertThat(results.stream().filter(java.util.Objects::nonNull).count()).isEqualTo(1);
+        } finally { pool.shutdownNow(); }
     }
 
     @Test

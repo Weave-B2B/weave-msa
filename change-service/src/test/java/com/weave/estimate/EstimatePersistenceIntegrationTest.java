@@ -57,7 +57,7 @@ import static org.mockito.BDDMockito.given;
 @org.springframework.test.context.ContextConfiguration(classes = ChangeServiceApplication.class)
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
-@Import({EstimateService.class, EstimateFacade.class,
+@Import({com.weave.run.service.RunContinuationStore.class,EstimateService.class, EstimateFacade.class,
         com.weave.run.service.RunStateService.class, com.weave.run.service.RunCoordinationService.class,
         com.weave.run.service.EstimateChangedListener.class,
         EstimatePersistenceIntegrationTest.Config.class})
