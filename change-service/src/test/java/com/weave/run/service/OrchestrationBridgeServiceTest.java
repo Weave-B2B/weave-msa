@@ -434,4 +434,31 @@ class OrchestrationBridgeServiceTest {
         verify(aiOrchestrationClient).reviewSupervisor(eq(actor),eq(run.getRunId().toString()),captor.capture());
         assertThat(captor.getValue().bundle()).isEqualTo(bundle);
     }
+
+    @Test
+    void supplementRequiresTheSameRunAndReplayDoesNotDispatchAgain() {
+        var project = UUID.randomUUID(); var cr = UUID.randomUUID(); var actor = UUID.randomUUID();
+        var run = AnalysisRun.create(project, cr, actor, OffsetDateTime.now());
+        given(analysisRunRepository.findByChangeRequestId(cr)).willReturn(Optional.of(run));
+        assertThatThrownBy(() -> service.answer(project, cr, actor,
+                new com.weave.run.dto.orchestration.OrchestrationDtos.AnswerRequest(7, "supplement", "q", "API", "provided", UUID.randomUUID(), true)))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.answer(project, cr, actor,
+                new com.weave.run.dto.orchestration.OrchestrationDtos.AnswerRequest(7, "supplement", "q", "API", "provided", null, true)))
+                .isInstanceOf(BusinessException.class);
+        dispatcher.async = true;
+        var state = new SupervisorViewResponse.RunStateSnapshot(run.getRunId().toString(), 8, "RUNNING", Map.of());
+        given(aiOrchestrationClient.getSupervisorView(actor, run.getRunId().toString()))
+                .willReturn(new SupervisorViewResponse("ready", null, null, state, List.of(), Map.of(), null));
+        given(aiOrchestrationClient.answerSupervisor(eq(actor), eq(run.getRunId().toString()), any()))
+                .willReturn(new SupervisorViewResponse("ready", null, null, state, List.of(), Map.of(), null, List.of(), false))
+                .willReturn(new SupervisorViewResponse("ready", null, null, state, List.of(), Map.of(), null, List.of(), true));
+        var request = new com.weave.run.dto.orchestration.OrchestrationDtos.AnswerRequest(7, "supplement", "q", "API", "provided", run.getRunId(), true);
+        service.answer(project, cr, actor, request);
+        service.answer(project, cr, actor, request);
+        assertThat(dispatcher.sent).hasSize(1);
+        var payload = ArgumentCaptor.forClass(com.weave.run.dto.orchestration.OrchestrationDtos.SupervisorAnswerPayload.class);
+        verify(aiOrchestrationClient, org.mockito.Mockito.times(2)).answerSupervisor(eq(actor), eq(run.getRunId().toString()), payload.capture());
+        assertThat(payload.getValue().supplement()).isTrue();
+    }
 }

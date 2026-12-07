@@ -289,9 +289,13 @@ public class OrchestrationBridgeService {
     public OrchestrationView answer(UUID projectId, UUID changeRequestId, UUID actor, AnswerRequest request) {
         UUID runId = requireRun(projectId, changeRequestId, actor);
         authorizationGateway.assertCanAnalyzeChangeRequest(actor, projectId);
+        if ((request.supplementOr() && request.runId() == null)
+                || (request.runId() != null && !request.runId().equals(runId))) {
+            throw new BusinessException(GlobalErrorCode.CONFLICT, "분석 실행이 변경되었습니다. 최신 질문을 확인해 주세요.");
+        }
         var response = aiOrchestrationClient.answerSupervisor(actor, runId.toString(),
                 new SupervisorAnswerPayload(request.expectedStateRevision(), request.operationId(),
-                        request.questionId(), request.answer(), request.disposition()));
+                        request.questionId(), request.answer(), request.disposition(), request.supplementOr()));
         return buildOrchestrationView(runId, continueIfReady(actor, runId, response));
     }
 
@@ -321,7 +325,7 @@ public class OrchestrationBridgeService {
     }
 
     private SupervisorViewResponse continueIfReady(UUID actor, UUID runId, SupervisorViewResponse response) {
-        if ("ready".equals(response.status()) && response.state() != null
+        if (!Boolean.TRUE.equals(response.answerReplayed()) && "ready".equals(response.status()) && response.state() != null
                 && "RUNNING".equals(response.state().status())) {
             return execute(actor, runId, response.state().stateRevision());
         }

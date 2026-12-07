@@ -40,8 +40,13 @@ public class OrchestrationDtos {
             List<JsonNode> questions,
             Map<String, Object> documents,
             @JsonProperty("review_bundle") JsonNode reviewBundle,
-            List<JsonNode> assumptions
+            List<JsonNode> assumptions,
+            @JsonProperty("answer_replayed") Boolean answerReplayed
     ) {
+        public SupervisorViewResponse(String status, String action, String reason, RunStateSnapshot state,
+                List<JsonNode> questions, Map<String, Object> documents, JsonNode reviewBundle, List<JsonNode> assumptions) {
+            this(status, action, reason, state, questions, documents, reviewBundle, assumptions, false);
+        }
         public SupervisorViewResponse(
                 String status,
                 String action,
@@ -51,7 +56,7 @@ public class OrchestrationDtos {
                 Map<String, Object> documents,
                 JsonNode reviewBundle
         ) {
-            this(status, action, reason, state, questions, documents, reviewBundle, List.of());
+            this(status, action, reason, state, questions, documents, reviewBundle, List.of(), false);
         }
         @JsonIgnoreProperties(ignoreUnknown = true)
         public record RunStateSnapshot(
@@ -91,7 +96,12 @@ public class OrchestrationDtos {
     public record AnswerRequest(@NotNull @PositiveOrZero Integer expectedStateRevision,
             @NotBlank @Size(max=255) String operationId, @NotBlank String questionId,
             @NotBlank @Size(max=4000) String answer,
-            @NotNull @Pattern(regexp="provided|unknown") String disposition) {}
+            @NotNull @Pattern(regexp="provided|unknown") String disposition, UUID runId, Boolean supplement) {
+        public AnswerRequest(Integer revision, String operationId, String questionId, String answer, String disposition) {
+            this(revision, operationId, questionId, answer, disposition, null, false);
+        }
+        public boolean supplementOr() { return Boolean.TRUE.equals(supplement); }
+    }
 
     public record ReviewRequest(@NotNull @PositiveOrZero Integer expectedStateRevision,
             @NotBlank @Size(max=255) String operationId,
@@ -102,7 +112,11 @@ public class OrchestrationDtos {
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record SupervisorAnswerPayload(int expectedStateRevision, String operationId,
-            String questionId, String answer, String disposition) {}
+            String questionId, String answer, String disposition, boolean supplement) {
+        public SupervisorAnswerPayload(int revision, String operationId, String questionId, String answer, String disposition) {
+            this(revision, operationId, questionId, answer, disposition, false);
+        }
+    }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record SupervisorReviewPayload(int expectedStateRevision, String operationId,

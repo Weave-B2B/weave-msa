@@ -127,8 +127,15 @@ public final class RunCoordinationDtos {
             @NotBlank String questionId,
             @NotBlank String answer,
             String answeredBy,
-            String disposition
+            String disposition,
+            Boolean supplement
     ) {
+        public AnswerQuestionRequest(Long revision, String operationId, String questionId, String answer, String answeredBy, String disposition) {
+            this(revision, operationId, questionId, answer, answeredBy, disposition, false);
+        }
+
+        public boolean supplementOr() { return Boolean.TRUE.equals(supplement); }
+
         public String dispositionOr() {
             return disposition == null ? "provided" : disposition;
         }
