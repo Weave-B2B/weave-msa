@@ -1,12 +1,12 @@
 # 백엔드 CI/CD (weave-msa: 모듈)
-#   CI : [변경 범위 확인] → [시크릿 스캔] + [빌드·테스트] 동시 실행 → 둘 다 통과하면 → [바뀐 서비스의 Docker 이미지 빌드]
+#   CI : [변경 범위 확인] → [시크릿 스캔] + [빌드·테스트 (모듈마다 따로)] 동시 실행 → 모두 통과하면 → [바뀐 서비스의 Docker 이미지 빌드]
 #   CD : dev/main 머지일 때만 바뀐 서비스의 이미지를 서비스별 ECR 저장소(weave-<서비스>)에 푸시한다
 #        dev 이미지(dev-<SHA>)는 weave-infra의 Argo CD Image Updater가 찾아 태그를 커밋하고, Argo CD가 dev 클러스터에 자동 배포한다
 #        (Flyway 마이그레이션도 함께 dev DB에 적용된다. 바뀌지 않은 서비스는 이전 이미지가 그대로 떠 있다)
 #
 #   바뀐 서비스만 빌드한다. 무엇을 빌드할지는 scripts/ci/affected-services.sh가 정한다 (규칙은 그 파일 맨 위)
 #     - <서비스>/** 변경        → 그 서비스 테스트 + 이미지 (테스트 코드만 바뀌면 이미지는 만들지 않음)
-#     - shared-lib·루트 Gradle 설정·이 파일 변경 → 전체
+#     - shared-lib·루트 Gradle 설정·이 파일 변경 → 전체 (shared-lib 포함 모든 모듈)
 #     - 문서·로컬 전용 파일만 변경 → 시크릿 스캔만 실행
 #     - 서비스를 하나라도 테스트하면 architecture-test(모듈 경계·내부 API 경로 검사)도 함께 돌린다
 #   마지막 [CI 결과]가 전체 성공/실패를 하나로 모은다. 브랜치 보호의 필수 검사는 이것 하나만 건다
@@ -15,7 +15,7 @@
 #   dev/main 머지에서 어떤 서비스의 푸시가 실패하면, 그 실행에서 "Re-run failed jobs"로 다시 돌린다
 #   (같은 커밋·같은 태그로 다시 푸시된다. 다음 머지는 바뀐 서비스만 빌드하므로 실패한 서비스를 대신 올려 주지 않는다)
 #
-#   새 서비스 모듈을 추가해도 이 파일은 고치지 않는다: 빌드·테스트는 settings.gradle을,
+#   새 모듈을 추가해도 이 파일은 고치지 않는다: 빌드·테스트는 <모듈>/build.gradle이 있는 폴더를,
 #   이미지는 <서비스>-service/Dockerfile을 자동으로 따라간다
 name: Backend CI/CD
 
@@ -53,7 +53,7 @@ jobs:
     outputs:
       services: ${{ steps.affected.outputs.services }}         # 이미지를 만들 서비스 JSON 배열
       run_tests: ${{ steps.affected.outputs.run_tests }}       # 빌드·테스트를 돌릴지
-      gradle_tasks: ${{ steps.affected.outputs.gradle_tasks }} # 예: :identity-service:build :architecture-test:test
+      modules: ${{ steps.affected.outputs.modules }}           # 빌드·테스트할 모듈 JSON 배열. 예: ["identity-service","architecture-test"]
       reason: ${{ steps.affected.outputs.reason }}
     steps:
       - name: 코드 받기 (비교할 커밋 기록 포함)
@@ -102,15 +102,22 @@ jobs:
           gitleaks version
           gitleaks git --redact --verbose .
 
-  # ── CI 2) Gradle 빌드 + 테스트 (시크릿 스캔과 동시 실행) ────────────────────
-  # 바뀐 서비스 모듈과 architecture-test만 돌린다 (전체 대상이면 ./gradlew build)
+  # ── CI 2) Gradle 빌드 + 테스트 (모듈마다 따로, 시크릿 스캔과 동시 실행) ───────
+  # 바뀐 서비스 모듈과 architecture-test만 돌린다 (전체 대상이면 shared-lib까지 모든 모듈)
+  # 모듈마다 러너를 따로 받아 동시에 돌린다. 기본 러너는 CPU가 2개라 한 러너에서 모듈을 같이 돌리면
+  # 테스트끼리 CPU를 나눠 써서 모듈 수만큼 느려진다 (job마다 준비 시간 약 50초가 드는 대신 전체 시간은 가장 긴 모듈로 줄어든다)
   # 빌드할 변경이 없으면 건너뜀 → 이를 needs로 둔 이미지 작업도 자동으로 건너뜀
+  # 모듈 하나라도 실패하면 이 작업 결과가 failure가 되어 이미지 작업은 돌지 않는다
   build-and-test:
-    name: 빌드·테스트
+    name: 빌드·테스트 (${{ matrix.module }})
     needs: changes
     if: needs.changes.outputs.run_tests == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false       # 한 모듈이 실패해도 나머지 모듈 결과는 본다
+      matrix:
+        module: ${{ fromJSON(needs.changes.outputs.modules) }}
 
     # 테스트가 @DataJpaTest(Replace.NONE), @SpringBootTest로 실제 DB를 쓰므로
     # 로컬 compose와 같은 이미지로 PostgreSQL을 띄운다
@@ -153,33 +160,33 @@ jobs:
 
       # 의존성과 빌드 캐시(gradle.properties의 org.gradle.caching)를 GitHub Actions 캐시에 보관한다
       # 저장은 기본 브랜치(dev) 푸시에서만 하고, PR은 dev가 남긴 캐시를 읽기만 한다
-      # → 바뀌지 않은 모듈의 컴파일·테스트는 다시 하지 않고 결과를 가져온다 (로그에 FROM-CACHE)
+      # 캐시는 모듈 job마다 따로 둔다 (setup-gradle이 job 이름·matrix 값으로 구분)
+      # → 바뀌지 않은 컴파일·테스트는 다시 하지 않고 결과를 가져온다 (로그에 FROM-CACHE)
+      #   예: 서비스 job의 shared-lib 컴파일, architecture-test job의 서비스 4개 컴파일
       - name: Gradle 설정 (의존성·빌드 캐시)
         uses: gradle/actions/setup-gradle@v4
 
       - name: JWT 테스트 키 생성 (32바이트 이상 필요)
         run: echo "APP_JWT_SECRET_BASE64=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
 
-      # GRADLE_TASKS는 여러 태스크를 공백으로 나눈 값이라 일부러 따옴표 없이 펼친다
-      # (scripts/ci/affected-services.sh가 만든 값이고, 수동 입력 서비스 이름도 실제 서비스인지 검사한 뒤 넣는다)
-      # 모듈 병렬 실행·빌드 캐시는 gradle.properties에서 켠다
+      # 모듈 이름은 scripts/ci/affected-services.sh가 만든 값이다 (수동 입력 서비스 이름도 실제 서비스인지 검사한 뒤 넣는다)
+      # 빌드 캐시는 gradle.properties에서 켠다
       # --no-daemon은 쓰지 않는다: 붙이면 JVM 설정을 맞추려고 일회용 Gradle 프로세스를 하나 더 띄운다.
       # 남은 Gradle 프로세스는 setup-gradle이 작업 끝에 정리한다
       - name: 빌드 + 테스트
         env:
-          GRADLE_TASKS: ${{ needs.changes.outputs.gradle_tasks }}
+          MODULE: ${{ matrix.module }}
         run: |
-          echo "실행할 태스크: ${GRADLE_TASKS}"
-          # shellcheck disable=SC2086
-          ./gradlew ${GRADLE_TASKS}
+          echo "실행할 태스크: :${MODULE}:build"
+          ./gradlew ":${MODULE}:build"
 
-      # 모든 모듈의 테스트 리포트. 새 모듈도 자동 포함
+      # 이 모듈의 테스트 리포트 (artifact 이름은 모듈마다 달라야 한다)
       - name: 테스트 리포트 업로드
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-report
-          path: '**/build/reports/tests/test'
+          name: test-report-${{ matrix.module }}
+          path: ${{ matrix.module }}/build/reports/tests/test
           retention-days: 7
 
   # ── CI 3) Docker 이미지 빌드 (바뀐 서비스마다 따로) → CD) dev/main 머지일 때만 ECR 푸시 ──
@@ -289,14 +296,14 @@ jobs:
           BUILD_AND_TEST: ${{ needs.build-and-test.result }}
           IMAGE: ${{ needs.image.result }}
           SERVICES: ${{ needs.changes.outputs.services }}
-          GRADLE_TASKS: ${{ needs.changes.outputs.gradle_tasks }}
+          MODULES: ${{ needs.changes.outputs.modules }}
           REASON: ${{ needs.changes.outputs.reason }}
         run: |
           {
             echo "### CI 결과"
             echo ""
             echo "- 대상 판단: ${REASON:-알 수 없음}"
-            echo "- 테스트: \`${GRADLE_TASKS:-없음}\`"
+            echo "- 빌드·테스트 모듈: \`${MODULES:-[]}\`"
             echo "- 이미지: \`${SERVICES:-[]}\`"
             echo ""
             echo "| 작업 | 결과 |"
