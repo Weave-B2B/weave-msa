@@ -112,7 +112,9 @@ public class OrchestrationDtos {
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record SupervisorAnswerPayload(int expectedStateRevision, String operationId,
-            String questionId, String answer, String disposition, boolean supplement) {
+            String questionId, String answer, String disposition,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
+            boolean supplement) {
         public SupervisorAnswerPayload(int revision, String operationId, String questionId, String answer, String disposition) {
             this(revision, operationId, questionId, answer, disposition, false);
         }
