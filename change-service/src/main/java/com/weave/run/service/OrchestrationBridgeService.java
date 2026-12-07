@@ -337,6 +337,7 @@ public class OrchestrationBridgeService {
      * (화면은 상태 조회로 진행을 확인한다). 화면을 닫거나 백엔드 응답이 끊겨도 실행은 계속된다.
      */
     private SupervisorViewResponse execute(UUID actor, UUID runId, int revision) {
+        runCoordinationService.ensureContinuation(actor, runId);
         if (!orchestrationDispatcher.async()) {
             return aiOrchestrationClient.executeSupervisor(actor, runId.toString(), revision);
         }

@@ -93,7 +93,7 @@ class RunCoordinationWithEstimateTest {
         coordinationService = new RunCoordinationService(
                 runs, results, operations, coordinations, runStateService, authorizationGateway,
                 changeRequestFacade, estimateFacade, agreementFacade,
-                new InternalRunProperties("test-token", 1024 * 1024), mapper, clock
+                new InternalRunProperties("test-token", 1024 * 1024), mapper, clock, org.mockito.Mockito.mock(RunContinuationStore.class)
         );
     }
 

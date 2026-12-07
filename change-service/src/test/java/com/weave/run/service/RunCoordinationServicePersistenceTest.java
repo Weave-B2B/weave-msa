@@ -57,7 +57,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 @org.springframework.test.context.ContextConfiguration(classes = ChangeServiceApplication.class)
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @EnabledIfEnvironmentVariable(named = "WEAVE_DB_TEST", matches = "true")
-@Import({RunStateService.class, RunCoordinationService.class, RunCoordinationServicePersistenceTest.Config.class})
+@Import({com.weave.run.service.RunContinuationStore.class,RunStateService.class, RunCoordinationService.class, RunCoordinationServicePersistenceTest.Config.class})
 class RunCoordinationServicePersistenceTest {
 
     @TestConfiguration
@@ -99,6 +99,7 @@ class RunCoordinationServicePersistenceTest {
     private UUID runId;
     @Autowired private com.weave.run.repository.RunInputRepository runInputs;
     @Autowired private org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @Autowired private RunContinuationStore continuationStore;
     @Autowired private com.weave.changerequest.repository.RequestSourceRepository sourceRepository;
     @Autowired private com.weave.changerequest.repository.ChangeRequestRepository changeRequests;
     @Autowired private jakarta.persistence.EntityManager entityManager;
@@ -268,6 +269,7 @@ class RunCoordinationServicePersistenceTest {
         // 재분석 전까지 실행을 다시 돌리지 않는다: 실행 단계 계수와 에이전트 결과를 건드리지 않는다
         assertThat(view.coordination().path("segment_steps").asInt()).isEqualTo(2);
         assertThat(view.state().agents().values()).noneMatch(agent -> agent.stale());
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM change.run_continuation WHERE run_id=?", Integer.class, runId)).isZero();
     }
 
     @Test
@@ -554,6 +556,112 @@ class RunCoordinationServicePersistenceTest {
         assertThatThrownBy(() -> coordinationService.answerQuestion(actor, runId,
                 new AnswerQuestionRequest(first.stateRevision(), "overwrite", "unknown-1", "CSV", "pm", "provided", true)))
                 .isInstanceOf(RunStateException.class);
+    }
+
+    @Test
+    void committedAnswerRetainsIntentAndReplayDoesNotReplaceIt() {
+        var held = prepareUnknownHold(1, null, false);
+        var request = new AnswerQuestionRequest(held.state().stateRevision(), "durable-answer", "unknown-1", "JSON API", "pm", "provided", true);
+        coordinationService.answerQuestion(actor, runId, request);
+        org.springframework.test.context.transaction.TestTransaction.flagForCommit();
+        org.springframework.test.context.transaction.TestTransaction.end();
+        UUID generation = jdbc.queryForObject("SELECT generation FROM change.run_continuation WHERE run_id=?", UUID.class, runId);
+        assertThat(jdbc.queryForObject("SELECT actor_member_id FROM change.run_continuation WHERE run_id=?", UUID.class, runId)).isEqualTo(actor);
+        assertThat(coordinationService.answerQuestion(actor, runId, request).replayed()).isTrue();
+        assertThat(jdbc.queryForObject("SELECT generation FROM change.run_continuation WHERE run_id=?", UUID.class, runId)).isEqualTo(generation);
+        assertThat(coordinationService.getCoordinatedRun(actor, runId).coordination().path("questions").get(0).path("answer_history").size()).isEqualTo(2);
+    }
+
+    @Test
+    void rolledBackAnswerCannotLeaveAWakeUpIntent() {
+        prepareUnknownHold(1, null, false);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM change.run_continuation WHERE run_id=?", Integer.class, runId)).isEqualTo(1);
+        org.springframework.test.context.transaction.TestTransaction.flagForRollback();
+        org.springframework.test.context.transaction.TestTransaction.end();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM change.run_continuation WHERE run_id=?", Integer.class, runId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM change.run_operation WHERE run_id=?", Integer.class, runId)).isZero();
+    }
+
+    @Test
+    void claimIsExclusiveAndOldCompletionCannotDeleteNewIntent() {
+        continuationStore.request(runId, actor);
+        jdbc.update("UPDATE change.run_continuation SET next_attempt_at=now()-interval '1 second' WHERE run_id=?", runId);
+        var claim = continuationStore.claim(runId);
+        assertThat(claim).isNotNull();
+        assertThat(continuationStore.claim(runId)).isNull();
+        jdbc.update("UPDATE change.run_continuation SET claim_until=now()-interval '1 second' WHERE run_id=?", runId);
+        var recovered = continuationStore.claim(runId);
+        assertThat(recovered.token()).isNotEqualTo(claim.token());
+        continuationStore.finish(claim);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM change.run_continuation WHERE run_id=?", Integer.class, runId)).isEqualTo(1);
+        continuationStore.request(runId, actor);
+        continuationStore.finish(recovered);
+        continuationStore.defer(claim, 300, "old-error");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM change.run_continuation WHERE run_id=?", Integer.class, runId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT attempts FROM change.run_continuation WHERE run_id=?", Integer.class, runId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT last_error FROM change.run_continuation WHERE run_id=?", String.class, runId)).isNull();
+    }
+
+    @Test
+    void concurrentDatabaseClaimsHaveOnlyOneOwner() throws Exception {
+        continuationStore.request(runId, actor);
+        jdbc.update("UPDATE change.run_continuation SET next_attempt_at=now()-interval '1 second' WHERE run_id=?", runId);
+        org.springframework.test.context.transaction.TestTransaction.flagForCommit();
+        org.springframework.test.context.transaction.TestTransaction.end();
+        var start=new java.util.concurrent.CountDownLatch(1);
+        var pool=java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Callable<RunContinuationStore.Claim> task=()->{start.await();return continuationStore.claim(runId);};
+            var first=pool.submit(task); var second=pool.submit(task); start.countDown();
+            var results=java.util.Arrays.asList(first.get(10,java.util.concurrent.TimeUnit.SECONDS),second.get(10,java.util.concurrent.TimeUnit.SECONDS));
+            assertThat(results.stream().filter(java.util.Objects::nonNull).count()).isEqualTo(1);
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test
+    void legacyReadAndSavePreserveHiddenHistoryAndHold() throws Exception {
+        var held = prepareUnknownHold(1, null, false);
+        ObjectNode modern = (ObjectNode) held.coordination().deepCopy();
+        String modernReason = "필수 확인 사항이 '모름'으로 남아 분석을 보류합니다: 데이터 소스 1은 무엇인가요? 질문에 답변을 보완하면 분석을 이어갈 수 있습니다.";
+        modern.put("hold_reason", modernReason);
+        ((ObjectNode) modern.path("question_hold")).put("reason", modernReason);
+        coordinationService.saveCoordination(actor, runId, new SaveCoordinationRequest(held.state().stateRevision(), "modern-hold", modern));
+        held = coordinationService.getCoordinatedRun(actor, runId);
+        var legacy = RunCoordinationContract.legacyView(held);
+        assertThat(legacy.coordination().has("question_hold")).isFalse();
+        assertThat(legacy.coordination().path("questions").get(0).has("answer_history")).isFalse();
+        ObjectNode state = (ObjectNode) legacy.coordination();
+        state.put("hold_reason", "필수 확인 사항이 '모름'으로 남아 분석을 보류합니다: 데이터 소스 1은 무엇인가요? 담당자가 확인한 뒤 요청 내용을 보완해 다시 진행해 주세요.");
+        state.put("segment_steps", state.path("segment_steps").asInt()+1);
+        coordinationService.saveCoordinationLegacy(actor, runId,
+                new SaveCoordinationRequest(held.state().stateRevision(), "legacy-update", state));
+        var saved = coordinationService.getCoordinatedRun(actor, runId);
+        assertThat(saved.coordination().path("question_hold")).isEqualTo(held.coordination().path("question_hold"));
+        assertThat(saved.coordination().path("hold_reason")).isEqualTo(held.coordination().path("hold_reason"));
+        assertThat(saved.coordination().path("questions").get(0).path("answer_history"))
+                .isEqualTo(held.coordination().path("questions").get(0).path("answer_history"));
+        ObjectNode tampered = (ObjectNode) saved.coordination().deepCopy();
+        ((ObjectNode) tampered.path("questions").get(0).path("answer_history").get(0)).put("answer", "tampered");
+        assertThatThrownBy(() -> coordinationService.saveCoordination(actor, runId,
+                new SaveCoordinationRequest(saved.state().stateRevision(), "tampered", tampered))).isInstanceOf(RuntimeException.class);
+        var directory=java.nio.file.Path.of("build","audit");
+        java.nio.file.Files.createDirectories(directory);
+        java.nio.file.Files.writeString(directory.resolve("legacy-coordination.json"),mapper.writeValueAsString(RunCoordinationContract.legacyView(saved)));
+        java.nio.file.Files.writeString(directory.resolve("full-coordination.json"),mapper.writeValueAsString(saved));
+    }
+
+    @Test
+    void modernReaderAddingNullHistoryToALegacyQuestionDoesNotInvalidateIt() {
+        ObjectNode state = mapper.createObjectNode();
+        state.putArray("answers");
+        var question = state.putArray("questions").addObject();
+        question.put("question_id","legacy-open").put("field","source").put("text","소스는?").put("status","open").putNull("answer");
+        coordinationService.saveCoordination(actor,runId,new SaveCoordinationRequest(0L,"legacy-open",state));
+        var current=coordinationService.getCoordinatedRun(actor,runId);
+        ObjectNode upgraded=(ObjectNode)current.coordination().deepCopy();
+        ((ObjectNode)upgraded.path("questions").get(0)).putNull("answer_history");
+        coordinationService.saveCoordination(actor,runId,new SaveCoordinationRequest(current.state().stateRevision(),"upgraded-default",upgraded));
+        assertThat(coordinationService.getCoordinatedRun(actor,runId).coordination().path("questions").get(0).has("answer_history")).isFalse();
     }
 
     @Test

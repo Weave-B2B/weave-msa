@@ -42,6 +42,9 @@ app:
     base-url: ${AI_SERVER_BASE_URL:http://localhost:8000}
     timeout-seconds: ${AI_SERVER_TIMEOUT_SECONDS:30}
     orchestration-async: ${AI_ORCHESTRATION_ASYNC:true}
+    # Durable wake-up recovery; HTTP 202 alone does not complete an intent.
+    continuation-recovery-enabled: true
+    continuation-recovery-ms: 10000
   ai-server:
     base-url: ${AI_SERVER_BASE_URL:}
     timeout: ${AI_SERVER_TIMEOUT:5s}
