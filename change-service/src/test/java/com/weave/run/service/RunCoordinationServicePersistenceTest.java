@@ -557,6 +557,52 @@ class RunCoordinationServicePersistenceTest {
     }
 
     @Test
+    void legacyReadAndSavePreserveHiddenHistoryAndHold() throws Exception {
+        var held = prepareUnknownHold(1, null, false);
+        ObjectNode modern = (ObjectNode) held.coordination().deepCopy();
+        String modernReason = "필수 확인 사항이 '모름'으로 남아 분석을 보류합니다: 데이터 소스 1은 무엇인가요? 질문에 답변을 보완하면 분석을 이어갈 수 있습니다.";
+        modern.put("hold_reason", modernReason);
+        ((ObjectNode) modern.path("question_hold")).put("reason", modernReason);
+        coordinationService.saveCoordination(actor, runId, new SaveCoordinationRequest(held.state().stateRevision(), "modern-hold", modern));
+        held = coordinationService.getCoordinatedRun(actor, runId);
+        var legacy = RunCoordinationContract.legacyView(held);
+        assertThat(legacy.coordination().has("question_hold")).isFalse();
+        assertThat(legacy.coordination().path("questions").get(0).has("answer_history")).isFalse();
+        ObjectNode state = (ObjectNode) legacy.coordination();
+        state.put("hold_reason", "필수 확인 사항이 '모름'으로 남아 분석을 보류합니다: 데이터 소스 1은 무엇인가요? 담당자가 확인한 뒤 요청 내용을 보완해 다시 진행해 주세요.");
+        state.put("segment_steps", state.path("segment_steps").asInt()+1);
+        coordinationService.saveCoordinationLegacy(actor, runId,
+                new SaveCoordinationRequest(held.state().stateRevision(), "legacy-update", state));
+        var saved = coordinationService.getCoordinatedRun(actor, runId);
+        assertThat(saved.coordination().path("question_hold")).isEqualTo(held.coordination().path("question_hold"));
+        assertThat(saved.coordination().path("hold_reason")).isEqualTo(held.coordination().path("hold_reason"));
+        assertThat(saved.coordination().path("questions").get(0).path("answer_history"))
+                .isEqualTo(held.coordination().path("questions").get(0).path("answer_history"));
+        ObjectNode tampered = (ObjectNode) saved.coordination().deepCopy();
+        ((ObjectNode) tampered.path("questions").get(0).path("answer_history").get(0)).put("answer", "tampered");
+        assertThatThrownBy(() -> coordinationService.saveCoordination(actor, runId,
+                new SaveCoordinationRequest(saved.state().stateRevision(), "tampered", tampered))).isInstanceOf(RuntimeException.class);
+        var directory=java.nio.file.Path.of("build","audit");
+        java.nio.file.Files.createDirectories(directory);
+        java.nio.file.Files.writeString(directory.resolve("legacy-coordination.json"),mapper.writeValueAsString(RunCoordinationContract.legacyView(saved)));
+        java.nio.file.Files.writeString(directory.resolve("full-coordination.json"),mapper.writeValueAsString(saved));
+    }
+
+    @Test
+    void modernReaderAddingNullHistoryToALegacyQuestionDoesNotInvalidateIt() {
+        ObjectNode state = mapper.createObjectNode();
+        state.putArray("answers");
+        var question = state.putArray("questions").addObject();
+        question.put("question_id","legacy-open").put("field","source").put("text","소스는?").put("status","open").putNull("answer");
+        coordinationService.saveCoordination(actor,runId,new SaveCoordinationRequest(0L,"legacy-open",state));
+        var current=coordinationService.getCoordinatedRun(actor,runId);
+        ObjectNode upgraded=(ObjectNode)current.coordination().deepCopy();
+        ((ObjectNode)upgraded.path("questions").get(0)).putNull("answer_history");
+        coordinationService.saveCoordination(actor,runId,new SaveCoordinationRequest(current.state().stateRevision(),"upgraded-default",upgraded));
+        assertThat(coordinationService.getCoordinatedRun(actor,runId).coordination().path("questions").get(0).has("answer_history")).isFalse();
+    }
+
+    @Test
     void supplementRetainsOtherUnknownBlockersUntilLastAnswer() {
         CoordinatedRunView held = prepareUnknownHold(2, null, false);
         coordinationService.answerQuestion(actor, runId,

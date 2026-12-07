@@ -15,6 +15,8 @@ import com.weave.run.dto.RunCoordinationDtos.ResumeRunRequest;
 import com.weave.run.dto.RunCoordinationDtos.SaveCoordinationRequest;
 import com.weave.run.dto.RunDtos.StateChangeReceipt;
 import com.weave.run.service.RunCoordinationService;
+import com.weave.run.service.RunCoordinationContract;
+import org.springframework.http.ResponseEntity;
 import jakarta.validation.Valid;
 import java.util.UUID;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -42,9 +44,12 @@ public class InternalRunCoordinationController {
     }
 
     @GetMapping("/coordination")
-    public CoordinatedRunView getCoordinatedRun(@RequestHeader(value = ACTOR_HEADER, required = false) String actor,
+    public ResponseEntity<CoordinatedRunView> getCoordinatedRun(@RequestHeader(value = ACTOR_HEADER, required = false) String actor,
+                                                @RequestHeader(value = RunCoordinationContract.HEADER, required = false) String features,
                                                 @PathVariable UUID runId) {
-        return service.getCoordinatedRun(actor(actor), runId);
+        var view = service.getCoordinatedRun(actor(actor), runId);
+        return ResponseEntity.ok().header(RunCoordinationContract.HEADER, RunCoordinationContract.ANSWER_SUPPLEMENT)
+                .body(RunCoordinationContract.supportsSupplement(features) ? view : RunCoordinationContract.legacyView(view));
     }
 
     @PostMapping("/executions/acquire")
@@ -70,9 +75,12 @@ public class InternalRunCoordinationController {
 
     @PostMapping("/coordination")
     public StateChangeReceipt saveCoordination(@RequestHeader(value = ACTOR_HEADER, required = false) String actor,
+                                               @RequestHeader(value = RunCoordinationContract.HEADER, required = false) String features,
                                                @PathVariable UUID runId,
                                                @Valid @RequestBody SaveCoordinationRequest request) {
-        return service.saveCoordination(actor(actor), runId, request);
+        return RunCoordinationContract.supportsSupplement(features)
+                ? service.saveCoordination(actor(actor), runId, request)
+                : service.saveCoordinationLegacy(actor(actor), runId, request);
     }
 
     @PostMapping("/question-answers")

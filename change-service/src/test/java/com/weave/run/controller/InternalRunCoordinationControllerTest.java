@@ -81,6 +81,32 @@ class InternalRunCoordinationControllerTest {
     }
 
     @Test
+    void newReadersOptInWhileLegacyReadersReceiveTheOriginalShape() throws Exception {
+        var state = mapper.createObjectNode();
+        state.putObject("question_hold").put("reason", "hold").putArray("question_ids").add("q");
+        var question = state.putArray("questions").addObject().put("question_id", "q");
+        question.putArray("answer_history").addObject().put("answer", "API");
+        when(service.getCoordinatedRun(any(), any())).thenReturn(new CoordinatedRunView(
+                new RunStateView(runId, 2L, RunStatus.RUNNING, Map.of(), null), state, Map.of(), null));
+        String path = "/internal/v1/runs/"+runId+"/coordination";
+        mvc.perform(get(path).header("X-Internal-Token", TOKEN).header("X-Actor-Member-Id", actor.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.coordination.question_hold").doesNotExist())
+                .andExpect(jsonPath("$.coordination.questions[0].answer_history").doesNotExist())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("X-Run-Coordination-Features", "answer-supplement-v1"));
+        mvc.perform(get(path).header("X-Internal-Token", TOKEN).header("X-Actor-Member-Id", actor.toString())
+                        .header("X-Run-Coordination-Features", "answer-supplement-v1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.coordination.question_hold.reason").value("hold"))
+                .andExpect(jsonPath("$.coordination.questions[0].answer_history[0].answer").value("API"));
+        assertThatOriginalStateStillHasMetadata(state);
+    }
+
+    private void assertThatOriginalStateStillHasMetadata(com.fasterxml.jackson.databind.JsonNode state) {
+        org.assertj.core.api.Assertions.assertThat(state.has("question_hold")).isTrue();
+        org.assertj.core.api.Assertions.assertThat(state.path("questions").get(0).has("answer_history")).isTrue();
+    }
+
+    @Test
     @DisplayName("POST /executions/acquire 성공 시 ExecutionReceipt 반환")
     void acquireExecution_ok() throws Exception {
         ExecutionReceiptView receipt = new ExecutionReceiptView(runId, "op-1", 1L, RunStatus.RUNNING,

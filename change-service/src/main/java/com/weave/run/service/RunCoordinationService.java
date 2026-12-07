@@ -294,10 +294,29 @@ public class RunCoordinationService {
 
     @Transactional
     public StateChangeReceipt saveCoordination(UUID actorMemberId, UUID runId, SaveCoordinationRequest request) {
+        return saveCoordination(actorMemberId, runId, request, false);
+    }
+
+    @Transactional
+    public StateChangeReceipt saveCoordinationLegacy(UUID actorMemberId, UUID runId, SaveCoordinationRequest request) {
+        return saveCoordination(actorMemberId, runId, request, true);
+    }
+
+    private StateChangeReceipt saveCoordination(UUID actorMemberId, UUID runId, SaveCoordinationRequest request, boolean legacy) {
         return write(actorMemberId, runId, request.operationId(), SAVE_COORD, digest(SAVE_COORD, request),
                 request.expectedStateRevision(), (run, coord) -> {
                     ObjectNode oldState = (ObjectNode) parse(coord.getCoordinationState());
                     ObjectNode newState = (ObjectNode) request.state().deepCopy();
+                    if (legacy) {
+                        RunCoordinationContract.preserveLegacyMetadata(oldState, newState);
+                        // The old reader may rephrase an owned unknown hold using its
+                        // historical exact text; retain its authoritative ownership.
+                        if (ownsUnknownHold(oldState) && unknownBlockingQuestions(oldState).stream()
+                                .anyMatch(q -> unknownHoldReason(q, true).equals(newState.path("hold_reason").asText()))) {
+                            newState.set("hold_reason", oldState.path("hold_reason").deepCopy());
+                        }
+                    }
+                    RunCoordinationContract.normalizeAddedDefaults(oldState, newState);
                     Map<String, ExecutionLeaseView> leases = parseLeases(coord.getExecutionLeases());
                     OffsetDateTime now = now();
 
