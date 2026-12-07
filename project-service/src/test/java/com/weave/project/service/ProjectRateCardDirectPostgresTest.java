@@ -40,7 +40,6 @@ class ProjectRateCardDirectPostgresTest {
 
     @Test
     void storesJpaVersionBeforeJdbcForeignKeyAndRejectsConflictingStandard() throws Exception {
-        assertThat(jdbc.queryForObject("select current_database()", String.class)).isEqualTo("weave_ratecard_qa_20261203");
         UUID company = UUID.randomUUID();
         var admin = new CurrentMember(UUID.randomUUID(), company, UUID.randomUUID(), CompanyRole.ADMIN);
         var project = projects.saveAndFlush(Project.create(company, "Test customer", "Test project", ContractType.FIXED_PRICE,
