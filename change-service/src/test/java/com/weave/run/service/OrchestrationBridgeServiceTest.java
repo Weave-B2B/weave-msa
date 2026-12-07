@@ -63,10 +63,12 @@ class OrchestrationBridgeServiceTest {
 
     static final class RecordingDispatcher implements OrchestrationDispatcher {
         boolean async;
+        RuntimeException failure;
         final List<String> sent = new java.util.ArrayList<>();
         @Override public boolean async() { return async; }
         @Override public void dispatch(UUID actor, UUID runId, int revision) {
             sent.add(actor + ":" + runId + ":" + revision);
+            if (failure != null) throw failure;
         }
     }
 
@@ -461,4 +463,29 @@ class OrchestrationBridgeServiceTest {
         verify(aiOrchestrationClient, org.mockito.Mockito.times(2)).answerSupervisor(eq(actor), eq(run.getRunId().toString()), payload.capture());
         assertThat(payload.getValue().supplement()).isTrue();
     }
+    @Test
+    void savedAnswerWithFailedDispatchRecoversOnlyFromTheLatestIdleState() {
+        var project = UUID.randomUUID(); var cr = UUID.randomUUID(); var actor = UUID.randomUUID();
+        var run = AnalysisRun.create(project, cr, actor, OffsetDateTime.now());
+        given(analysisRunRepository.findByChangeRequestId(cr)).willReturn(Optional.of(run));
+        dispatcher.async = true;
+        dispatcher.failure = new IllegalStateException("dispatch acknowledgement lost");
+        var saved = new SupervisorViewResponse.RunStateSnapshot(run.getRunId().toString(), 8, "RUNNING", Map.of());
+        given(aiOrchestrationClient.answerSupervisor(eq(actor), eq(run.getRunId().toString()), any()))
+                .willReturn(new SupervisorViewResponse("ready", null, null, saved, List.of(), Map.of(), null, List.of(), false))
+                .willReturn(new SupervisorViewResponse("ready", null, null, saved, List.of(), Map.of(), null, List.of(), true));
+        var request = new com.weave.run.dto.orchestration.OrchestrationDtos.AnswerRequest(7, "same-answer", "q", "API", "provided");
+        assertThatThrownBy(() -> service.answer(project, cr, actor, request))
+                .isInstanceOf(IllegalStateException.class);
+        // Replaying the stored receipt must not dispatch from its old revision.
+        assertThat(service.answer(project, cr, actor, request).stateRevision()).isEqualTo(8);
+        assertThat(dispatcher.sent).containsExactly(actor + ":" + run.getRunId() + ":8");
+        dispatcher.failure = null;
+        given(aiOrchestrationClient.getSupervisorView(actor, run.getRunId().toString()))
+                .willReturn(view(run.getRunId(), "ready", 9, "RUNNING"))
+                .willReturn(view(run.getRunId(), "running", 10, "RUNNING"));
+        assertThat(service.continueRun(project, cr, actor).stateRevision()).isEqualTo(10);
+        assertThat(dispatcher.sent).containsExactly(actor + ":" + run.getRunId() + ":8", actor + ":" + run.getRunId() + ":9");
+    }
+
 }
