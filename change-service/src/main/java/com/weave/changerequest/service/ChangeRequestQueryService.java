@@ -129,6 +129,7 @@ public class ChangeRequestQueryService {
                 changeRequest.getPriority(),
                 changeRequest.getProgressStatus(),
                 changeRequest.getNeedsReanalysis(),
+                changeRequest.getAutoStartFailureReason(),
                 changeRequest.getCreatedAt(),
                 changeRequest.getCreatedBy(),
                 sourceResponses

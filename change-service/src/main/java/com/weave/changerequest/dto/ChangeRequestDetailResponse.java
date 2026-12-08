@@ -14,6 +14,8 @@ public record ChangeRequestDetailResponse(
         String priority,
         String progressStatus,
         Boolean needsReanalysis,
+        // 메일 자동 수집 CR의 AI 분석 자동 시작 실패 사유 (#90). 없으면 null
+        String autoStartFailureReason,
         OffsetDateTime createdAt,
         UUID createdBy,
         List<SourceResponse> sources
