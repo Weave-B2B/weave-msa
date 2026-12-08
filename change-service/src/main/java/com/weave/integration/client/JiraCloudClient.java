@@ -138,6 +138,23 @@ public class JiraCloudClient {
         }
     }
 
+    /** 사이트의 필드 목록 (시작일처럼 사이트마다 ID가 다른 사용자 정의 필드를 찾을 때 쓴다) */
+    public List<JsonNode> getFields(String accessToken, String cloudId) {
+        try {
+            List<JsonNode> result = restClient.get()
+                    .uri(JIRA_EX_BASE_URL + "/{cloudId}/rest/api/3/field", cloudId)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<>() {});
+            return result == null ? List.of() : result;
+        } catch (RestClientResponseException e) {
+            throw new JiraClientException(e.getStatusCode().value(), "Jira 필드 목록 조회 실패", e);
+        } catch (Exception e) {
+            throw new JiraClientException(502, "Jira 필드 목록 통신 실패", e);
+        }
+    }
+
     public List<JiraProjectItem> listProjects(String accessToken, String cloudId) {
         try {
             JiraProjectSearchResponse response = restClient.get()
