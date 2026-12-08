@@ -19,6 +19,7 @@ import com.weave.project.entity.Project;
 import com.weave.project.entity.enums.DocumentApprovalStatus;
 import com.weave.project.entity.enums.DocumentCategory;
 import com.weave.project.entity.enums.DocumentType;
+import com.weave.project.entity.enums.ProcessingStatus;
 import com.weave.project.exception.ProjectErrorCode;
 import com.weave.project.integration.ProjectIdentityGateway;
 import com.weave.project.repository.BaselineDocumentRepository;
@@ -32,13 +33,18 @@ import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -72,7 +78,8 @@ public class DocumentService {
         FileObject file = request.documentType().isImpactOnly()
                 ? fileObjectService.getImpactWorkbookFile(project, request.fileObjectId())
                 : fileObjectService.getContractDocumentFile(project, request.fileObjectId());
-        rejectDuplicateFile(project, file);
+        DocumentApprovalStatus targetApproval = approvalOrDraft(request.documentApprovalStatus());
+        rejectDuplicateFile(project, file, request.documentType(), targetApproval, request.documentEffectiveDate());
         if (request.documentSubtype() != null && request.documentSubtype().documentType() != request.documentType()) {
             throw new BusinessException(ProjectErrorCode.DOCUMENT_SUBTYPE_MISMATCH);
         }
@@ -80,7 +87,7 @@ public class DocumentService {
                 request.documentType(), request.documentSubtype(), issueDocumentCode(project, request.documentType()),
                 member.companyMemberId()));
         DocumentVersion version = documentVersionRepository.save(DocumentVersion.create(document, file, 1,
-                approvalOrDraft(request.documentApprovalStatus()), request.documentEffectiveDate(),
+                targetApproval, request.documentEffectiveDate(),
                 request.versionNote(), member.companyMemberId()));
         return afterVersionCreated(project, version, request.baselineApply(), member);
     }
@@ -94,12 +101,13 @@ public class DocumentService {
         FileObject file = document.getDocumentType().isImpactOnly()
                 ? fileObjectService.getImpactWorkbookFile(project, request.fileObjectId())
                 : fileObjectService.getContractDocumentFile(project, request.fileObjectId());
-        rejectDuplicateFile(project, file);
+        DocumentApprovalStatus targetApproval = approvalOrDraft(request.documentApprovalStatus());
+        rejectDuplicateFile(project, file, document.getDocumentType(), targetApproval, request.documentEffectiveDate());
         int versionNo = documentVersionRepository.findMaxVersionNo(document) + 1;
         // 이름이 첫 파일 이름(…-v1.0)이면 새 버전 파일 이름을 따라가게 해 화면마다 이름이 달라지지 않게 한다
         document.followVersionFilename(file.getOriginalFilename());
         DocumentVersion version = documentVersionRepository.save(DocumentVersion.create(document, file, versionNo,
-                approvalOrDraft(request.documentApprovalStatus()), request.documentEffectiveDate(),
+                targetApproval, request.documentEffectiveDate(),
                 request.versionNote(), member.companyMemberId()));
         return afterVersionCreated(project, version, request.baselineApply(), member);
     }
@@ -128,10 +136,13 @@ public class DocumentService {
                 : documentVersionRepository.findLatestByDocuments(documents.getContent()).stream()
                 .collect(Collectors.toMap(v -> v.getDocument().getDocumentId(), Function.identity()));
         Set<UUID> inCurrentBaseline = baselineService.findCurrentBaselineDocumentIds(project);
+        Map<UUID, List<DocumentSummaryResponse.SameFileDocument>> sameFilesByDocId =
+                sameFileRelations(project, latest, inCurrentBaseline);
         Map<UUID, String> names = memberNames(documents.getContent().stream().map(Document::getCreatedBy).toList());
         List<DocumentSummaryResponse> content = documents.getContent().stream()
                 .map(d -> DocumentSummaryResponse.of(d, latest.get(d.getDocumentId()),
-                        inCurrentBaseline.contains(d.getDocumentId()), names.get(d.getCreatedBy())))
+                        inCurrentBaseline.contains(d.getDocumentId()), names.get(d.getCreatedBy()),
+                        sameFilesByDocId.getOrDefault(d.getDocumentId(), List.of())))
                 .toList();
         return PageResponse.of(documents, content);
     }
@@ -267,20 +278,50 @@ public class DocumentService {
                 .orElseThrow(() -> new BusinessException(ProjectErrorCode.DOCUMENT_NOT_FOUND));
     }
 
-    /** 같은 내용의 파일(sha256)을 두 번 올리지 않게 막는다. 어느 문서·버전에 있는지 알려 준다 (휴지통이면 복원 안내) */
-    private void rejectDuplicateFile(Project project, FileObject file) {
+    /**
+     * 같은 내용의 파일(sha256)을 중복 등록하지 않게 확인한다.
+     * - 휴지통에 있는 경우: 복원 안내
+     * - 이전 등록본이 추출 실패(FAILED)인 경우: 재등록을 막지 않음
+     * - 문서 유형·승인 상태·효력일이 다른 경우: 별도 계약 맥락으로 간주해 자동 병합·차단하지 않음
+     */
+    private void rejectDuplicateFile(Project project, FileObject file, DocumentType targetType,
+                                     DocumentApprovalStatus targetApproval, LocalDate targetEffectiveDate) {
         if (file == null || file.getSha256() == null) {
             return;
         }
-        duplicateMessage(project, file.getSha256(), file.getFileObjectId()).ifPresent(message -> {
-            throw new BusinessException(ProjectErrorCode.DOCUMENT_DUPLICATE_FILE, message);
-        });
+        duplicateMessage(project, file.getSha256(), file.getFileObjectId(),
+                targetType, targetApproval, targetEffectiveDate)
+                .ifPresent(message -> {
+                    throw new BusinessException(ProjectErrorCode.DOCUMENT_DUPLICATE_FILE, message);
+                });
     }
 
     /** 같은 내용의 파일이 이 프로젝트에 있으면 안내 문구 (exceptFileObjectId는 방금 올린 자기 자신) */
-    public java.util.Optional<String> duplicateMessage(Project project, String sha256, UUID exceptFileObjectId) {
+    public Optional<String> duplicateMessage(Project project, String sha256, UUID exceptFileObjectId) {
+        return duplicateMessage(project, sha256, exceptFileObjectId, null, null, null);
+    }
+
+    public Optional<String> duplicateMessage(Project project, String sha256, UUID exceptFileObjectId,
+                                             DocumentType targetType, DocumentApprovalStatus targetApproval,
+                                             LocalDate targetEffectiveDate) {
+        boolean hasContext = targetType != null;
         return documentVersionRepository.findSameFileInProject(project, sha256).stream()
                 .filter(v -> exceptFileObjectId == null || !v.getFileObject().getFileObjectId().equals(exceptFileObjectId))
+                .filter(v -> {
+                    Document d = v.getDocument();
+                    if (d.isDeleted()) {
+                        return true;
+                    }
+                    if (v.getExtractionStatus() == ProcessingStatus.FAILED) {
+                        return false;
+                    }
+                    if (!hasContext) {
+                        return true;
+                    }
+                    return d.getDocumentType() == targetType
+                            && v.getDocumentApprovalStatus() == targetApproval
+                            && Objects.equals(v.getDocumentEffectiveDate(), targetEffectiveDate);
+                })
                 .findFirst()
                 .map(v -> {
                     Document d = v.getDocument();
@@ -292,9 +333,63 @@ public class DocumentService {
 
     /** 파일을 고른 순간 화면이 미리 확인한다 (프로젝트 멤버). 중복이 아니면 message는 null */
     public com.weave.project.dto.DuplicateFileResponse checkDuplicate(UUID projectId, CurrentMember member, String sha256) {
+        return checkDuplicate(projectId, member, sha256, null, null, null);
+    }
+
+    public com.weave.project.dto.DuplicateFileResponse checkDuplicate(UUID projectId, CurrentMember member, String sha256,
+                                                                      DocumentType documentType,
+                                                                      DocumentApprovalStatus documentApprovalStatus,
+                                                                      LocalDate documentEffectiveDate) {
         Project project = accessChecker.getProjectAsMember(projectId, member);
-        String message = sha256 == null || !sha256.matches("[0-9a-f]{64}") ? null : duplicateMessage(project, sha256, null).orElse(null);
+        String message = sha256 == null || !sha256.matches("[0-9a-f]{64}") ? null
+                : duplicateMessage(project, sha256, null, documentType, documentApprovalStatus, documentEffectiveDate)
+                        .orElse(null);
         return new com.weave.project.dto.DuplicateFileResponse(message != null, message);
+    }
+
+    private Map<UUID, List<DocumentSummaryResponse.SameFileDocument>> sameFileRelations(
+            Project project, Map<UUID, DocumentVersion> latestByDocId, Set<UUID> inCurrentBaseline) {
+        Set<String> sha256s = latestByDocId.values().stream()
+                .map(v -> v.getFileObject() == null ? null : v.getFileObject().getSha256())
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (sha256s.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<DocumentVersion>> bySha = documentVersionRepository.findActiveByProjectAndSha256In(project, sha256s)
+                .stream()
+                .collect(Collectors.groupingBy(v -> v.getFileObject().getSha256()));
+        Map<UUID, List<DocumentSummaryResponse.SameFileDocument>> result = new HashMap<>();
+        for (Map.Entry<UUID, DocumentVersion> entry : latestByDocId.entrySet()) {
+            UUID docId = entry.getKey();
+            FileObject fo = entry.getValue().getFileObject();
+            if (fo == null || fo.getSha256() == null) {
+                continue;
+            }
+            Map<UUID, DocumentSummaryResponse.SameFileDocument> others = new LinkedHashMap<>();
+            for (DocumentVersion v : bySha.getOrDefault(fo.getSha256(), List.of())) {
+                Document other = v.getDocument();
+                UUID otherId = other.getDocumentId();
+                if (otherId.equals(docId) || others.containsKey(otherId)) {
+                    continue;
+                }
+                others.put(otherId, new DocumentSummaryResponse.SameFileDocument(
+                        otherId, other.getDocumentCode(), other.getDocumentTitle(), other.getDocumentType(),
+                        v.getDocumentVersionNo(), v.getDocumentApprovalStatus(), v.getExtractionStatus(),
+                        inCurrentBaseline.contains(otherId)));
+            }
+            if (!others.isEmpty()) {
+                List<DocumentSummaryResponse.SameFileDocument> sorted = others.values().stream()
+                        .sorted(Comparator
+                                .comparing((DocumentSummaryResponse.SameFileDocument s) -> s.processingStatus() != ProcessingStatus.READY)
+                                .thenComparing(s -> !s.includedInCurrentBaseline())
+                                .thenComparing(DocumentSummaryResponse.SameFileDocument::documentCode,
+                                        Comparator.nullsLast(String::compareTo)))
+                        .toList();
+                result.put(docId, sorted);
+            }
+        }
+        return result;
     }
 
     /** 프로젝트 안의 문서 버전. 문서나 버전이 없으면 PROJECT_DOCUMENT_VERSION_NOT_FOUND */

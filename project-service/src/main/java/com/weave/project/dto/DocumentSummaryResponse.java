@@ -32,18 +32,37 @@ public record DocumentSummaryResponse(
         /** 버전 수 — 버전은 지우지 않아 최신 버전 번호와 같다 */
         int versionCount,
         /** 등록자 이름 (회사 구성원) */
-        String createdByName
+        String createdByName,
+        /** 동일 파일(SHA-256)로 등록된 프로젝트 내 다른 문서 목록 (정상본·실패본·기준선 포함 여부 구분용) */
+        java.util.List<SameFileDocument> sameFileDocuments
 ) {
     public static DocumentSummaryResponse of(Document d, DocumentVersion latest, boolean includedInCurrentBaseline) {
-        return of(d, latest, includedInCurrentBaseline, null);
+        return of(d, latest, includedInCurrentBaseline, null, java.util.List.of());
     }
     public static DocumentSummaryResponse of(Document d, DocumentVersion latest, boolean includedInCurrentBaseline,
                                              String createdByName) {
+        return of(d, latest, includedInCurrentBaseline, createdByName, java.util.List.of());
+    }
+    public static DocumentSummaryResponse of(Document d, DocumentVersion latest, boolean includedInCurrentBaseline,
+                                             String createdByName, java.util.List<SameFileDocument> sameFileDocuments) {
         DocumentSubtype subtype = d.getDocumentSubtype() != null ? d.getDocumentSubtype() : DocumentSubtype.defaultFor(d.getDocumentType());
         return new DocumentSummaryResponse(d.getDocumentId(), d.getDocumentTitle(), d.getDocumentCode(),
                 d.getDocumentType(), d.getDocumentType().category(),
                 latest == null ? null : LatestVersion.from(latest), includedInCurrentBaseline, d.getCreatedAt(),
-                subtype, subtype.group(), subtype.label(), latest == null ? 0 : latest.getDocumentVersionNo(), createdByName);
+                subtype, subtype.group(), subtype.label(), latest == null ? 0 : latest.getDocumentVersionNo(),
+                createdByName, sameFileDocuments == null ? java.util.List.of() : sameFileDocuments);
+    }
+
+    public record SameFileDocument(
+            UUID documentId,
+            String documentCode,
+            String documentTitle,
+            DocumentType documentType,
+            Integer documentVersionNo,
+            DocumentApprovalStatus documentApprovalStatus,
+            ProcessingStatus processingStatus,
+            boolean includedInCurrentBaseline
+    ) {
     }
 
     public record LatestVersion(
