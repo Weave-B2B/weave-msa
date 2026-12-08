@@ -177,6 +177,26 @@ public class JiraCloudClient {
         }
     }
 
+    public record SearchPage(List<JsonNode> issues, String nextPageToken) {}
+
+    public SearchPage searchPage(String token, String cloudId, String jql, List<String> fields, String cursor) {
+        try {
+            var payload = new java.util.LinkedHashMap<String, Object>();
+            payload.put("jql", jql); payload.put("fields", fields); payload.put("maxResults", 50);
+            if (StringUtils.hasText(cursor)) payload.put("nextPageToken", cursor);
+            JsonNode body = restClient.post().uri(JIRA_EX_BASE_URL + "/{cloudId}/rest/api/3/search/jql", cloudId)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token).contentType(MediaType.APPLICATION_JSON)
+                    .accept(MediaType.APPLICATION_JSON).body(payload).retrieve().body(JsonNode.class);
+            if (body == null || !body.path("issues").isArray()) throw new JiraClientException(502, "Jira 업무 응답 형식이 올바르지 않습니다.");
+            List<JsonNode> issues = new ArrayList<>(); body.path("issues").forEach(issues::add);
+            String next = body.path("isLast").asBoolean(false) ? null : body.path("nextPageToken").asText(null);
+            if (body.has("isLast") && !body.path("isLast").asBoolean() && !StringUtils.hasText(next)) throw new JiraClientException(502, "Jira 업무 페이지 정보가 누락되었습니다.");
+            return new SearchPage(issues, StringUtils.hasText(next) ? next : null);
+        } catch (JiraClientException e) { throw e;
+        } catch (RestClientResponseException e) { throw new JiraClientException(e.getStatusCode().value(), "Jira 업무 조회 실패", e);
+        } catch (Exception e) { throw new JiraClientException(502, "Jira 업무 조회 통신 실패", e); }
+    }
+
     public JsonNode getIssue(String accessToken, String cloudId, String issueKey, List<String> fields) {
         try {
             String fieldsParam = String.join(",", fields);

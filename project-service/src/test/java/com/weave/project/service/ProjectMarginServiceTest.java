@@ -92,6 +92,26 @@ class ProjectMarginServiceTest {
         when(estimates.isCalculationCurrent(reviewId, pricing)).thenReturn(true);
     }
 
+    @Test void projectBudgetDoesNotRequireAChangeRequest() {
+        var result = service.budget(projectId, member);
+        assertThat(result.status()).isEqualTo(Status.READY);
+        assertThat(result.beforeRatio()).isEqualByComparingTo("0.28");
+        verifyNoInteractions(requests, estimates, orchestration);
+    }
+    @Test void projectBudgetMissingBasisIsUnknownRatherThanZero() {
+        when(bases.findFirstByProjectIdOrderByRevisionDesc(projectId)).thenReturn(Optional.empty());
+        var result = service.budget(projectId, member);
+        assertThat(result.status()).isEqualTo(Status.BASIS_REQUIRED);
+        assertThat(result.beforeRatio()).isNull();
+    }
+    @Test void projectBudgetRetainsExistingPermissionChecks() {
+        doThrow(new com.weave.global.exception.BusinessException(com.weave.global.exception.GlobalErrorCode.FORBIDDEN))
+            .when(permissions).assertChangeRequestPermission(member.companyMemberId(), projectId, "ANALYZE");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.budget(projectId, member))
+            .isInstanceOf(com.weave.global.exception.BusinessException.class);
+        verifyNoInteractions(bases);
+    }
+
     @Test
     @DisplayName("프로젝트 28%에 건별 20% 견적을 반영하면 단순 평균이 아닌 27.2727%를 반환한다")
     void computesWeightedProjectMarginWithoutWritingContract() {

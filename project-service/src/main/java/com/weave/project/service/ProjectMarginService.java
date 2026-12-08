@@ -58,6 +58,22 @@ public class ProjectMarginService {
                 member.companyMemberId(), BusinessTime.now())));
     }
 
+    /** Project-level budget does not depend on the existence of a change request. */
+    @Transactional(readOnly = true)
+    public Preview budget(UUID projectId, CurrentMember member) {
+        var project = requireAccess(projectId, member);
+        var currency = project.getProjectCurrency();
+        if (!supported(project)) return preview(Status.UNSUPPORTED_CONTRACT, currency, null, List.of(), null, null);
+        var finalized = agreements.listFinalizedAmounts(projectId);
+        var stored = bases.findFirstByProjectIdOrderByRevisionDesc(projectId).orElse(null);
+        if (stored == null) return preview(Status.BASIS_REQUIRED, currency, null, finalized, null, null);
+        var basis = toBasis(stored);
+        if (!currency.equals(stored.getCurrency()) || !coversFinalized(basis.includedAgreementIds(), finalized, basis.asOf(), currency))
+            return preview(Status.BASIS_STALE, currency, basis, finalized, null, null);
+        return preview(basis.contractRevenue().signum() == 0 ? Status.ZERO_REVENUE : Status.READY, currency, basis, finalized,
+                ratio(basis.contractRevenue(), basis.expectedDirectCost()), null);
+    }
+
     @Transactional(readOnly = true)
     public Preview preview(UUID projectId, UUID requestId, CurrentMember member,
                            String estimateInputHash, boolean confirmNetChange) {
