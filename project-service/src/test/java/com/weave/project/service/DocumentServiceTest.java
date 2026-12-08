@@ -283,4 +283,55 @@ class DocumentServiceTest {
         org.junit.jupiter.api.Assertions.assertTrue(e.getMessage().contains("FSP-001"));
         org.mockito.Mockito.verify(documentRepository, org.mockito.Mockito.never()).save(any(Document.class));
     }
+
+    @Test
+    void 추출_실패한_문서와_같은_파일을_재등록할_때는_거절하지_않는다() {
+        FileObject file = mock(FileObject.class);
+        when(file.getSha256()).thenReturn("b".repeat(64));
+        when(file.getFileObjectId()).thenReturn(UUID.randomUUID());
+        when(file.getOriginalFilename()).thenReturn("FSP-TB-001-v2.0.pdf");
+        when(fileObjectService.getContractDocumentFile(project, fileId)).thenReturn(file);
+
+        Document failedDoc = Document.create(project, "FSP-TB-001-v2.0", DocumentType.FUNCTIONAL_SPEC, "FSP-001", pm.companyMemberId());
+        FileObject other = mock(FileObject.class);
+        when(other.getFileObjectId()).thenReturn(UUID.randomUUID());
+        DocumentVersion failedVer = DocumentVersion.create(failedDoc, other, 1,
+                com.weave.project.entity.enums.DocumentApprovalStatus.APPROVED, null, null, pm.companyMemberId());
+        failedVer.markProcessingFailed(com.weave.project.entity.enums.ProcessingFailedStage.EMBED, "EMBED_FAILED", "임베딩 실패", true, null);
+        when(documentVersionRepository.findSameFileInProject(project, "b".repeat(64))).thenReturn(java.util.List.of(failedVer));
+        when(documentRepository.save(any(Document.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(documentVersionRepository.save(any(DocumentVersion.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        DocumentCreateResponse res = service.create(project.getProjectId(), pm,
+                new DocumentCreateRequest("FSP-TB-001-v2.0", DocumentType.FUNCTIONAL_SPEC, fileId,
+                        com.weave.project.entity.enums.DocumentApprovalStatus.APPROVED, null, null));
+
+        org.junit.jupiter.api.Assertions.assertNotNull(res);
+        org.mockito.Mockito.verify(documentRepository).save(any(Document.class));
+    }
+
+    @Test
+    void 동일_파일이라도_문서유형_승인상태_효력일이_다르면_별도_등록을_허용한다() {
+        FileObject file = mock(FileObject.class);
+        when(file.getSha256()).thenReturn("c".repeat(64));
+        when(file.getFileObjectId()).thenReturn(UUID.randomUUID());
+        when(file.getOriginalFilename()).thenReturn("FSP-TB-001-v2.0.pdf");
+        when(fileObjectService.getContractDocumentFile(project, fileId)).thenReturn(file);
+
+        Document existing = Document.create(project, "FSP-TB-001-v2.0", DocumentType.FUNCTIONAL_SPEC, "FSP-002", pm.companyMemberId());
+        FileObject other = mock(FileObject.class);
+        when(other.getFileObjectId()).thenReturn(UUID.randomUUID());
+        DocumentVersion readyVer = DocumentVersion.create(existing, other, 1,
+                com.weave.project.entity.enums.DocumentApprovalStatus.DRAFT, java.time.LocalDate.of(2026, 7, 13), null, pm.companyMemberId());
+        when(documentVersionRepository.findSameFileInProject(project, "c".repeat(64))).thenReturn(java.util.List.of(readyVer));
+        when(documentRepository.save(any(Document.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(documentVersionRepository.save(any(DocumentVersion.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        DocumentCreateResponse res = service.create(project.getProjectId(), pm,
+                new DocumentCreateRequest("FSP-TB-001-v2.0", DocumentType.FUNCTIONAL_SPEC, fileId,
+                        com.weave.project.entity.enums.DocumentApprovalStatus.APPROVED, java.time.LocalDate.of(2026, 8, 1), null));
+
+        org.junit.jupiter.api.Assertions.assertNotNull(res);
+        org.mockito.Mockito.verify(documentRepository).save(any(Document.class));
+    }
 }
