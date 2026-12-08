@@ -3,6 +3,7 @@ package com.weave.integration.service;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.weave.global.exception.BusinessException;
+import com.weave.integration.client.AdfText;
 import com.weave.integration.client.JiraCloudClient;
 import com.weave.integration.client.JiraCloudClient.JiraClientException;
 import com.weave.integration.entity.ExternalOAuthConnection;
@@ -178,7 +179,8 @@ public class JiraQueryService {
         return new ProjectCatalogDto(components, epics);
     }
 
-    public record WorkItem(JiraIssueDto issue, String dueDate) {}
+    /** 프론트 업무 화면용. assigneeAvatarUrl은 Agent 조회 DTO(JiraIssueDto)에 넣지 않는다(ai-agent가 모르는 필드를 거부) */
+    public record WorkItem(JiraIssueDto issue, String dueDate, String assigneeAvatarUrl) {}
     public record WorkPage(JiraScopeView scope, List<WorkItem> items, String nextPageToken, java.time.Instant fetchedAt) {}
 
     @Transactional(noRollbackFor = BusinessException.class)
@@ -198,7 +200,7 @@ public class JiraQueryService {
         var fields = new ArrayList<>(SUMMARY_FIELDS); fields.add("duedate");
         var page = executeWithRefresh(mapping.getConnection().getConnectionId(), token -> jiraClient.searchPage(token, mapping.getSiteId(), search, fields, cursor));
         page.issues().forEach(raw -> assertAllowedIssueKey(raw.path("key").asText(), mapping.getExternalProjectKey()));
-        var items = page.issues().stream().map(raw -> new WorkItem(toIssueDto(raw, mapping.getSiteUrl(), false), textOrNull(raw.path("fields").path("duedate")))).toList();
+        var items = page.issues().stream().map(raw -> new WorkItem(toIssueDto(raw, mapping.getSiteUrl(), false), textOrNull(raw.path("fields").path("duedate")), assigneeAvatarUrl(raw))).toList();
         return new WorkPage(scope, items, page.nextPageToken(), java.time.Instant.now());
     }
 
@@ -207,7 +209,7 @@ public class JiraQueryService {
         var mapping = requireActiveMapping(actor, projectId); assertAllowedIssueKey(key, mapping.getExternalProjectKey());
         var fields = new ArrayList<>(DETAIL_FIELDS); fields.add("duedate");
         var raw = executeWithRefresh(mapping.getConnection().getConnectionId(), token -> jiraClient.getIssue(token, mapping.getSiteId(), key, fields));
-        return new WorkItem(toIssueDto(raw, mapping.getSiteUrl(), true), textOrNull(raw.path("fields").path("duedate")));
+        return new WorkItem(toIssueDto(raw, mapping.getSiteUrl(), true), textOrNull(raw.path("fields").path("duedate")), assigneeAvatarUrl(raw));
     }
 
     private ProjectIntegrationMapping requireActiveMapping(UUID actorMemberId, UUID projectId) {
@@ -341,7 +343,7 @@ public class JiraQueryService {
         List<String> recentComments = List.of();
 
         if (detail) {
-            String desc = adfToText(f.path("description")).trim();
+            String desc = AdfText.toText(f.path("description")).trim();
             description = desc.isEmpty() ? null : desc;
 
             Map<String, Integer> subMap = new LinkedHashMap<>();
@@ -380,7 +382,7 @@ public class JiraQueryService {
                 int start = Math.max(0, commentsNode.size() - 3);
                 List<String> cmts = new ArrayList<>();
                 for (int i = start; i < commentsNode.size(); i++) {
-                    String body = adfToText(commentsNode.get(i).path("body")).trim();
+                    String body = AdfText.toText(commentsNode.get(i).path("body")).trim();
                     if (!body.isEmpty()) {
                         cmts.add(body);
                     }
@@ -413,6 +415,18 @@ public class JiraQueryService {
         );
     }
 
+    /** 담당자 프로필 사진 주소(48px, 없으면 32px). https 주소만 돌려준다 */
+    public static String assigneeAvatarUrl(JsonNode raw) {
+        JsonNode urls = raw.path("fields").path("assignee").path("avatarUrls");
+        for (String size : List.of("48x48", "32x32")) {
+            String url = textOrNull(urls.path(size));
+            if (url != null && url.startsWith("https://")) {
+                return url;
+            }
+        }
+        return null;
+    }
+
     private static String textOrNull(JsonNode node) {
         return node.isTextual() && !node.asText().isBlank() ? node.asText() : null;
     }
@@ -422,28 +436,6 @@ public class JiraQueryService {
             return null;
         }
         return Math.round((secondsNode.asDouble() / 3600.0) * 100.0) / 100.0;
-    }
-
-    private static String adfToText(JsonNode node) {
-        if (node == null || node.isNull() || node.isMissingNode()) {
-            return "";
-        }
-        if (node.isTextual()) {
-            return node.asText();
-        }
-        if (node.isArray()) {
-            StringBuilder sb = new StringBuilder();
-            for (JsonNode child : node) {
-                sb.append(adfToText(child));
-            }
-            return sb.toString();
-        }
-        String type = node.path("type").asText("");
-        String text = "text".equals(type) ? node.path("text").asText("") : adfToText(node.path("content"));
-        if ("paragraph".equals(type) || "heading".equals(type) || "listItem".equals(type)) {
-            return text + "\n";
-        }
-        return text;
     }
 
     public record SearchRequest(
