@@ -476,4 +476,70 @@ class BaselineServiceTest {
         assertEquals(ProjectErrorCode.BASELINE_NOT_FOUND, assertThrows(BusinessException.class,
                 () -> service.getForInternal(project.getProjectId(), baseline.getBaselineId())).getErrorCode());
     }
+
+    @Test
+    void 기준선_상세는_포함_문서수와_검색가능_문서수_실패_문서수를_함께_계산한다() {
+        Baseline baseline = baseline(4);
+        DocumentVersion readyDoc = version(document("계약서", DocumentType.CONTRACT), 1, DocumentApprovalStatus.APPROVED);
+        readyDoc.markProcessingReady("v1", 10);
+        DocumentVersion failedDoc = version(document("기능명세서", DocumentType.FUNCTIONAL_SPEC), 1, DocumentApprovalStatus.APPROVED);
+        failedDoc.markProcessingFailed(com.weave.project.entity.enums.ProcessingFailedStage.EMBED, "EMBED_FAILED", "임베딩 실패", true, null);
+        when(baselineRepository.findByBaselineIdAndProject(baseline.getBaselineId(), project)).thenReturn(Optional.of(baseline));
+        when(baselineDocumentRepository.findWithVersionByBaseline(baseline)).thenReturn(List.of(
+                BaselineDocument.create(baseline, readyDoc, JudgmentRole.BASELINE),
+                BaselineDocument.create(baseline, failedDoc, JudgmentRole.BASELINE)));
+        when(documentVersionRepository.findLatestVersionNos(project)).thenReturn(List.of());
+
+        BaselineDetailResponse detail = service.getForInternal(project.getProjectId(), baseline.getBaselineId());
+        assertEquals(2, detail.totalDocumentCount());
+        assertEquals(1, detail.searchableDocumentCount());
+        assertEquals(1, detail.failedDocumentCount());
+    }
+
+    @Test
+    void 실패_중복본을_제외하고_정상본만_유지해_새_기준선_v5를_생성하면_v4는_불변으로_남는다() {
+        Baseline v4 = baseline(4);
+        DocumentVersion ctr = readyVersion("CTR-001", DocumentType.CONTRACT);
+        DocumentVersion sow = readyVersion("SOW-001", DocumentType.SOW);
+        DocumentVersion quo = readyVersion("QUO-001", DocumentType.QUOTATION);
+        DocumentVersion co = readyVersion("CO-001", DocumentType.CHANGE_ORDER);
+        DocumentVersion fsp1 = version(document("FSP-001", DocumentType.FUNCTIONAL_SPEC), 1, DocumentApprovalStatus.APPROVED);
+        fsp1.markProcessingFailed(com.weave.project.entity.enums.ProcessingFailedStage.EMBED, "EMBED_FAILED", "임베딩 실패", true, null);
+        DocumentVersion doc1 = version(document("DOC-001", DocumentType.OTHER), 1, DocumentApprovalStatus.APPROVED);
+        doc1.markProcessingFailed(com.weave.project.entity.enums.ProcessingFailedStage.EMBED, "EMBED_FAILED", "임베딩 실패", true, null);
+        DocumentVersion fsp2 = readyVersion("FSP-002", DocumentType.FUNCTIONAL_SPEC);
+
+        when(baselineRepository.findFirstByProjectAndBaselineStatus(project, com.weave.project.entity.enums.BaselineStatus.ACTIVE))
+                .thenReturn(Optional.of(v4));
+        when(baselineRepository.findMaxVersionNo(project)).thenReturn(4);
+        when(baselineDocumentRepository.findWithVersionByBaseline(v4)).thenReturn(List.of(
+                BaselineDocument.create(v4, ctr, JudgmentRole.BASELINE),
+                BaselineDocument.create(v4, sow, JudgmentRole.BASELINE),
+                BaselineDocument.create(v4, quo, JudgmentRole.BASELINE),
+                BaselineDocument.create(v4, co, JudgmentRole.BASELINE),
+                BaselineDocument.create(v4, fsp1, JudgmentRole.BASELINE),
+                BaselineDocument.create(v4, doc1, JudgmentRole.BASELINE),
+                BaselineDocument.create(v4, fsp2, JudgmentRole.BASELINE)));
+
+        List<DocumentVersion> kept = List.of(ctr, sow, quo, co, fsp2);
+        when(documentVersionRepository.findAllInProject(any(), org.mockito.ArgumentMatchers.eq(project))).thenReturn(kept);
+        when(baselineRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(changeRequestFacade.countReanalysisTargets(v4.getBaselineId())).thenReturn(0L);
+
+        List<BaselineDocumentInput> v5Inputs = kept.stream()
+                .map(v -> new BaselineDocumentInput(v.getDocumentVersionId(), JudgmentRole.BASELINE))
+                .toList();
+        BaselineCreateResponse created = service.create(project.getProjectId(), pm,
+                new BaselineCreateRequest(v5Inputs, null, null, "실패 중복본 제외", null, null, v4.getBaselineId()));
+
+        assertEquals(5, created.baselineVersionNo());
+        assertEquals(com.weave.project.entity.enums.BaselineStatus.SUPERSEDED, v4.getBaselineStatus());
+        assertTrue(created.warnings().isEmpty());
+    }
+
+    private DocumentVersion readyVersion(String title, DocumentType type) {
+        DocumentVersion v = version(document(title, type), 1, DocumentApprovalStatus.APPROVED);
+        v.markProcessingReady("v1", 10);
+        return v;
+    }
 }
