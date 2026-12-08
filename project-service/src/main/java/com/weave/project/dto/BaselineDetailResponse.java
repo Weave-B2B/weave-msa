@@ -24,12 +24,22 @@ public record BaselineDetailResponse(
         OffsetDateTime createdAt,
         UUID createdBy,
         OffsetDateTime endedAt,
-        List<BaselineDocumentResponse> documents
+        List<BaselineDocumentResponse> documents,
+        int totalDocumentCount,
+        int searchableDocumentCount,
+        int failedDocumentCount
 ) {
     public static BaselineDetailResponse of(Baseline b, List<BaselineDocumentResponse> documents) {
+        int total = documents.size();
+        int searchable = (int) documents.stream()
+                .filter(d -> d.processingStatus() == ProcessingStatus.READY)
+                .count();
+        int failed = (int) documents.stream()
+                .filter(d -> d.processingStatus() == ProcessingStatus.FAILED)
+                .count();
         return new BaselineDetailResponse(b.getBaselineId(), b.getBaselineVersionNo(), b.getBaselineStatus(),
                 b.getBaselineEffectiveDate(), b.getChangeReason(), b.getChangeAgreementId(), b.getCreatedAt(),
-                b.getCreatedBy(), b.getEndedAt(), documents);
+                b.getCreatedBy(), b.getEndedAt(), documents, total, searchable, failed);
     }
 
     /**
