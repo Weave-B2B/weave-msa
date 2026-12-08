@@ -89,6 +89,10 @@ public class ChangeRequest {
     @Column(name = "intake_review_required", nullable = false)
     private boolean intakeReviewRequired;
 
+    // 메일 자동 수집 CR의 오케스트레이션 자동 시작 실패 사유 (#90). 실패가 없거나 이후 시작에 성공하면 null
+    @Column(name = "auto_start_failure_reason", length = 500)
+    private String autoStartFailureReason;
+
     /**
      * 신규 변경 요청을 생성한다.
      *
@@ -173,6 +177,16 @@ public class ChangeRequest {
 
     public void markNeedsReanalysis() {
         needsReanalysis = true;
+    }
+
+    /** 자동 시작 실패 사유를 남긴다 (#90) */
+    public void recordAutoStartFailure(String reason) {
+        String value = reason == null || reason.isBlank() ? "AI 분석을 자동으로 시작하지 못했습니다." : reason.strip();
+        this.autoStartFailureReason = value.length() <= 500 ? value : value.substring(0, 500);
+    }
+
+    public void clearAutoStartFailure() {
+        this.autoStartFailureReason = null;
     }
 
     /** 현재 입력과 일치하는 분석의 완료를 확인한 경우에만 호출한다. */

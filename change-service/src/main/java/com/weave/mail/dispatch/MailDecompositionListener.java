@@ -3,6 +3,8 @@ package com.weave.mail.dispatch;
 import com.weave.changerequest.facade.ExternalMailIntakeFacade;
 import com.weave.common.ai.dto.DecompositionCompletedEvent;
 import com.weave.run.facade.OrchestrationFacade;
+import com.weave.global.exception.BusinessException;
+import java.util.UUID;
 import java.util.concurrent.Executor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -58,12 +60,34 @@ public class MailDecompositionListener {
                 intakeFacade.reopen(event.changeRequestId());
                 log.info("[Gmail] 종결 CR 재개. changeRequestId={}", event.changeRequestId());
             }
-            var runId = orchestrationFacade.start(event.projectId(), event.changeRequestId(), event.requestedBy());
-            log.info("[Gmail] 오케스트레이션 시작. changeRequestId={}, runId={}", event.changeRequestId(), runId);
+            startOrchestration(event);
         } catch (RuntimeException e) {
             // 항목은 저장돼 있으므로 PM이 화면에서 직접 실행할 수 있다
             log.warn("[Gmail] 분해 후속 처리 실패. changeRequestId={}, error={}",
                     event.changeRequestId(), e.getClass().getSimpleName());
         }
+    }
+
+    /** 자동 시작. 실패하면 사유를 변경 요청에 남겨 화면에서 보이게 한다 (#90) */
+    private void startOrchestration(DecompositionCompletedEvent event) {
+        UUID runId;
+        try {
+            runId = orchestrationFacade.start(event.projectId(), event.changeRequestId(), event.requestedBy());
+        } catch (RuntimeException e) {
+            intakeFacade.recordAutoStartFailure(event.changeRequestId(), failureReason(e));
+            log.warn("[Gmail] 오케스트레이션 자동 시작 실패. changeRequestId={}, error={}",
+                    event.changeRequestId(), e.getClass().getSimpleName());
+            return;
+        }
+        intakeFacade.clearAutoStartFailure(event.changeRequestId());
+        log.info("[Gmail] 오케스트레이션 시작. changeRequestId={}, runId={}", event.changeRequestId(), runId);
+    }
+
+    /** 업무 예외(단가표·기준선 없음 등)는 사용자용 메시지를 그대로 쓰고, 그 밖의 오류는 내부 내용을 노출하지 않는다 */
+    static String failureReason(RuntimeException e) {
+        if (e instanceof BusinessException && e.getMessage() != null && !e.getMessage().isBlank()) {
+            return e.getMessage() + " 원인을 해결한 뒤 화면에서 AI 분석을 시작해 주세요.";
+        }
+        return "AI 분석을 자동으로 시작하지 못했습니다. 화면에서 AI 분석을 다시 시작해 주세요.";
     }
 }
