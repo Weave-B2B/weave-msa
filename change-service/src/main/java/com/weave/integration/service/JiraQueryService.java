@@ -43,6 +43,12 @@ public class JiraQueryService {
     private static final Pattern DATE_PATTERN = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
     private static final Pattern JQL_SPECIAL_PATTERN = Pattern.compile("[+\\-&|!(){}\\[\\]^~*?\\\\:/\"']");
     private static final String DEFAULT_SPRINT_FIELD = "customfield_10020";
+    private static final java.util.Set<String> START_FIELD_NAMES = java.util.Set.of("start date", "시작일", "시작 날짜", "시작 일자");
+    private static final java.time.Duration START_FIELD_TTL = java.time.Duration.ofHours(1);
+    private static final java.time.format.DateTimeFormatter JIRA_DATE_TIME = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSXX");
+    private static final java.time.ZoneId SEOUL = java.time.ZoneId.of("Asia/Seoul");
+    private record CachedField(String id, java.time.Instant expiresAt) {}
+    private final Map<String, CachedField> startFields = new java.util.concurrent.ConcurrentHashMap<>();
 
     private static final List<String> SUMMARY_FIELDS = List.of(
             "summary", "status", "issuetype", "assignee", "parent", "labels", "components", "updated");
@@ -179,8 +185,11 @@ public class JiraQueryService {
         return new ProjectCatalogDto(components, epics);
     }
 
-    /** 프론트 업무 화면용. assigneeAvatarUrl은 Agent 조회 DTO(JiraIssueDto)에 넣지 않는다(ai-agent가 모르는 필드를 거부) */
-    public record WorkItem(JiraIssueDto issue, String dueDate, String assigneeAvatarUrl) {}
+    /**
+     * 프론트 업무 화면용. startDate·assigneeAvatarUrl은 Agent 조회 DTO(JiraIssueDto)에 넣지 않는다(ai-agent가 모르는 필드를 거부).
+     * startDate는 Jira 시작일 필드, 비어 있으면 업무 생성일(서울 날짜)이다.
+     */
+    public record WorkItem(JiraIssueDto issue, String dueDate, String startDate, String assigneeAvatarUrl) {}
     public record WorkPage(JiraScopeView scope, List<WorkItem> items, String nextPageToken, java.time.Instant fetchedAt) {}
 
     @Transactional(noRollbackFor = BusinessException.class)
@@ -197,19 +206,23 @@ public class JiraQueryService {
             else jql += " AND summary ~ \"" + clean + "\"";
         }
         final String search = jql + " ORDER BY updated DESC";
-        var fields = new ArrayList<>(SUMMARY_FIELDS); fields.add("duedate");
+        var fields = new ArrayList<>(SUMMARY_FIELDS); fields.add("duedate"); fields.add("created");
+        String startField = startDateField(mapping);
+        if (startField != null) fields.add(startField);
         var page = executeWithRefresh(mapping.getConnection().getConnectionId(), token -> jiraClient.searchPage(token, mapping.getSiteId(), search, fields, cursor));
         page.issues().forEach(raw -> assertAllowedIssueKey(raw.path("key").asText(), mapping.getExternalProjectKey()));
-        var items = page.issues().stream().map(raw -> new WorkItem(toIssueDto(raw, mapping.getSiteUrl(), false), textOrNull(raw.path("fields").path("duedate")), assigneeAvatarUrl(raw))).toList();
+        var items = page.issues().stream().map(raw -> new WorkItem(toIssueDto(raw, mapping.getSiteUrl(), false), textOrNull(raw.path("fields").path("duedate")), workStartDate(raw, startField), assigneeAvatarUrl(raw))).toList();
         return new WorkPage(scope, items, page.nextPageToken(), java.time.Instant.now());
     }
 
     @Transactional(noRollbackFor = BusinessException.class)
     public WorkItem workDetail(UUID actor, UUID projectId, String key) {
         var mapping = requireActiveMapping(actor, projectId); assertAllowedIssueKey(key, mapping.getExternalProjectKey());
-        var fields = new ArrayList<>(DETAIL_FIELDS); fields.add("duedate");
+        var fields = new ArrayList<>(DETAIL_FIELDS); fields.add("duedate"); fields.add("created");
+        String startField = startDateField(mapping);
+        if (startField != null) fields.add(startField);
         var raw = executeWithRefresh(mapping.getConnection().getConnectionId(), token -> jiraClient.getIssue(token, mapping.getSiteId(), key, fields));
-        return new WorkItem(toIssueDto(raw, mapping.getSiteUrl(), true), textOrNull(raw.path("fields").path("duedate")), assigneeAvatarUrl(raw));
+        return new WorkItem(toIssueDto(raw, mapping.getSiteUrl(), true), textOrNull(raw.path("fields").path("duedate")), workStartDate(raw, startField), assigneeAvatarUrl(raw));
     }
 
     private ProjectIntegrationMapping requireActiveMapping(UUID actorMemberId, UUID projectId) {
@@ -413,6 +426,50 @@ public class JiraQueryService {
                 spentHours,
                 recentComments
         );
+    }
+
+    /** 사이트별 시작일 필드 ID. 찾지 못하면 null(생성일로 대신한다). 필드 목록 조회는 사이트마다 1시간 캐시 */
+    private String startDateField(ProjectIntegrationMapping mapping) {
+        String site = mapping.getSiteId();
+        CachedField cached = startFields.get(site);
+        if (cached != null && cached.expiresAt().isAfter(java.time.Instant.now())) return cached.id();
+        String id = null;
+        java.time.Duration ttl = START_FIELD_TTL;
+        try {
+            id = findStartDateField(executeWithRefresh(mapping.getConnection().getConnectionId(), token -> jiraClient.getFields(token, site)));
+        } catch (RuntimeException e) {
+            // 필드 목록을 못 읽어도 업무 조회는 계속한다(생성일 사용). 짧게 캐시해 매 요청 재시도를 막는다
+            log.warn("Jira 시작일 필드 조회 실패 site={}: {}", site, e.getMessage());
+            ttl = java.time.Duration.ofMinutes(5);
+        }
+        startFields.put(site, new CachedField(id, java.time.Instant.now().plus(ttl)));
+        return id;
+    }
+
+    /** 이름이 시작일인 날짜 필드(Jira Software 기본 'Start date' 등) */
+    public static String findStartDateField(List<JsonNode> fields) {
+        if (fields == null) return null;
+        for (JsonNode field : fields) {
+            String name = field.path("name").asText("").strip().toLowerCase(java.util.Locale.ROOT);
+            if ("date".equals(field.path("schema").path("type").asText()) && START_FIELD_NAMES.contains(name)) {
+                return textOrNull(field.path("id"));
+            }
+        }
+        return null;
+    }
+
+    /** 업무 시작일: 시작일 필드(yyyy-MM-dd), 없으면 생성 시각의 서울 날짜 */
+    public static String workStartDate(JsonNode raw, String startField) {
+        JsonNode f = raw.path("fields");
+        String start = startField == null ? null : textOrNull(f.path(startField));
+        if (start != null && DATE_PATTERN.matcher(start).matches()) return start;
+        String created = textOrNull(f.path("created"));
+        if (created == null) return null;
+        try {
+            return java.time.OffsetDateTime.parse(created, JIRA_DATE_TIME).atZoneSameInstant(SEOUL).toLocalDate().toString();
+        } catch (java.time.format.DateTimeParseException e) {
+            return created.length() >= 10 && DATE_PATTERN.matcher(created.substring(0, 10)).matches() ? created.substring(0, 10) : null;
+        }
     }
 
     /** 담당자 프로필 사진 주소(48px, 없으면 32px). https 주소만 돌려준다 */
