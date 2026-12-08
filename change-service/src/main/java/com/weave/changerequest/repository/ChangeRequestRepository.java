@@ -49,6 +49,7 @@ public interface ChangeRequestRepository
             from ChangeRequest cr
             where cr.projectId in :projectIds
               and cr.deletedAt is null
+              and cr.progressStatus <> 'DISMISSED'
             group by cr.projectId
             """)
     List<ProjectCount> countByProjects(

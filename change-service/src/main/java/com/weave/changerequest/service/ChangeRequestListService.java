@@ -250,7 +250,8 @@ public class ChangeRequestListService {
                                         .toList(),
                                 toRequestItems(changeRequest, itemsByReview, summaries.get(changeRequest.getChangeRequestId())),
                                 runStatuses.get(changeRequest.getChangeRequestId()),
-                                favorites.contains(changeRequest.getChangeRequestId())
+                                favorites.contains(changeRequest.getChangeRequestId()),
+                                intakeOf(changeRequest)
                         );
                 })
                 .toList();
@@ -281,5 +282,14 @@ public class ChangeRequestListService {
         return requestSourceRepository.findListSources(changeRequestIds).stream()
                 .collect(Collectors.groupingBy(RequestSourceRepository.ListSource::getChangeRequestId,
                         LinkedHashMap::new, Collectors.toList()));
+    }
+
+    private static ChangeRequestListResponse.IntakeResponse intakeOf(ChangeRequest changeRequest) {
+        if (changeRequest.getIntakeIntent() == null && !changeRequest.isIntakeReviewRequired()) {
+            return null;
+        }
+        return new ChangeRequestListResponse.IntakeResponse(changeRequest.getIntakeIntent(),
+                changeRequest.getIntakeConfidence(), changeRequest.getIntakeReason(),
+                changeRequest.isIntakeReviewRequired());
     }
 }

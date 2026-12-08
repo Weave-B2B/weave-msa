@@ -1,5 +1,6 @@
 package com.weave.changerequest.service;
 
+import com.weave.changerequest.entity.ProgressStatuses;
 import com.weave.changerequest.repository.ChangeRequestRepository;
 import java.util.Set;
 import java.util.UUID;
@@ -11,7 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class ReanalysisMarker {
-    private static final Set<String> CLOSED_STATUSES = Set.of("CLOSED", "CANCELLED");
+    private static final Set<String> CLOSED_STATUSES = Set.copyOf(ProgressStatuses.CLOSED_STATUSES);
     private final ChangeRequestRepository repository;
 
     @Transactional

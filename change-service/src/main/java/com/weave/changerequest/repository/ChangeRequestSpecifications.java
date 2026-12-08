@@ -2,6 +2,7 @@ package com.weave.changerequest.repository;
 
 import com.weave.changerequest.dto.ChangeRequestListQuery;
 import com.weave.changerequest.entity.ChangeRequest;
+import com.weave.changerequest.entity.ProgressStatuses;
 import com.weave.changerequest.entity.RequestSource;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Root;
@@ -52,12 +53,7 @@ public final class ChangeRequestSpecifications {
                 ));
             }
 
-            if (query.progressStatus() != null) {
-                predicates.add(cb.equal(
-                        root.get("progressStatus"),
-                        query.progressStatus()
-                ));
-            }
+            predicates.add(statusFilter(root, cb, query.progressStatus()));
 
             if (query.priority() != null) {
                 predicates.add(cb.equal(
@@ -116,11 +112,17 @@ public final class ChangeRequestSpecifications {
                         cb.exists(requester)));
             }
 
-            if (progressStatus != null) {
-                predicates.add(cb.equal(root.get("progressStatus"), progressStatus));
-            }
+            predicates.add(statusFilter(root, cb, progressStatus));
 
             return cb.and(predicates.toArray(Predicate[]::new));
         };
+    }
+
+    /** 상태를 지정하지 않으면 변경요청이 아닌 메일(DISMISSED)을 뺀다 (#85) */
+    private static Predicate statusFilter(Root<ChangeRequest> root, jakarta.persistence.criteria.CriteriaBuilder cb,
+                                          String progressStatus) {
+        return progressStatus != null
+                ? cb.equal(root.get("progressStatus"), progressStatus)
+                : cb.notEqual(root.get("progressStatus"), ProgressStatuses.DISMISSED);
     }
 }
