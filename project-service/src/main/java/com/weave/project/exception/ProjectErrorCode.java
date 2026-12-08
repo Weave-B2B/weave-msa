@@ -75,7 +75,12 @@ public enum ProjectErrorCode implements ErrorCode {
     PROCESSING_NOT_RETRYABLE(HttpStatus.BAD_REQUEST, "PROJECT_PROCESSING_NOT_RETRYABLE", "재시도할 수 없는 색인 상태입니다.", false),
     INGEST_MANIFEST_INVALID(HttpStatus.BAD_REQUEST, "PROJECT_INGEST_MANIFEST_INVALID", "색인 결과 파일(manifest)이 올바르지 않습니다.", false),
     INGEST_MANIFEST_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "PROJECT_INGEST_MANIFEST_UNAVAILABLE", "색인 결과 파일(manifest)을 읽지 못했습니다. 잠시 후 다시 보내 주세요.", true),
-    EXTERNAL_NOT_CONNECTED(HttpStatus.SERVICE_UNAVAILABLE, "PROJECT_EXTERNAL_NOT_CONNECTED", "연결된 외부 서비스가 없습니다.", true);
+    EXTERNAL_NOT_CONNECTED(HttpStatus.SERVICE_UNAVAILABLE, "PROJECT_EXTERNAL_NOT_CONNECTED", "연결된 외부 서비스가 없습니다.", true),
+
+    // 작업 일정
+    SCHEDULE_ITEM_NOT_FOUND(HttpStatus.BAD_REQUEST, "PROJECT_SCHEDULE_ITEM_NOT_FOUND", "일정을 찾을 수 없습니다.", false),
+    SCHEDULE_ITEM_PERIOD_INVALID(HttpStatus.BAD_REQUEST, "PROJECT_SCHEDULE_ITEM_PERIOD_INVALID", "종료일은 시작일과 같거나 뒤여야 합니다.", false),
+    SCHEDULE_ITEM_LIMIT_EXCEEDED(HttpStatus.BAD_REQUEST, "PROJECT_SCHEDULE_ITEM_LIMIT_EXCEEDED", "일정은 프로젝트당 500개까지 등록할 수 있습니다.", false);
     
 
     private final HttpStatus status;
