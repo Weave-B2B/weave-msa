@@ -16,6 +16,7 @@ import com.weave.project.dto.AgreementBaselineCommand;
 import com.weave.project.dto.BaselineCreationResult;
 import com.weave.project.facade.ProjectFacade;
 import com.weave.project.service.BaselineService;
+import com.weave.project.service.EffectiveRateCardSnapshotService;
 import com.weave.project.service.ProjectAccessChecker;
 import com.weave.project.integration.ProjectChangeRequestGateway;
 import com.weave.project.integration.ProjectIdentityGateway;
@@ -43,6 +44,8 @@ class BaselineAgreementIdempotencyPersistenceTest {
     @Autowired ProjectFacade facade;
     @MockitoBean ProjectChangeRequestGateway changeRequestGateway;
     @MockitoBean ProjectIdentityGateway identityGateway;
+    // ProjectFacade가 의존하지만 이 테스트(기준선 저장)는 실효 단가표를 쓰지 않는다
+    @MockitoBean EffectiveRateCardSnapshotService snapshots;
 
     @Test
     @DisplayName("같은 합의 ID는 실제 DB에서 기준선 하나로 조회된다")

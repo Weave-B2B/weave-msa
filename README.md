@@ -130,7 +130,7 @@ com.weave.<module>
 | 이미지 빌드 | `docker build -f identity-service/Dockerfile -t weave-identity:local .` |
 | 이미지 빌드 | `docker build -f change-service/Dockerfile -t weave-change:local .` |
 
-이미지 명령을 포함한 모든 명령은 반드시 레포 루트에서 실행한다. JWT 키 로테이션은 [docs/jwt-key-rotation.md](docs/jwt-key-rotation.md)를 참고한다. DB 통합 테스트는 `WEAVE_DB_TEST=true`와 `DB_URL`(새 데이터베이스 권장, Flyway가 서비스 스키마를 만든다)로 켠다. DB 통합 테스트는 관리 계정(`weave`)으로 실행한다. 일부 테스트가 임시 스키마를 만들기 때문에 서비스 계정으로 실행하면 해당 테스트에서 권한 오류가 난다. 테스트 실행에서는 연결 풀을 3개로 줄인다(루트 `build.gradle`). 모듈 이동은 `python3 scripts/move-change-module.py`로 계획을 보고 필요할 때 `--apply`를 붙인다.
+이미지 명령을 포함한 모든 명령은 반드시 레포 루트에서 실행한다. JWT 키 로테이션은 [docs/jwt-key-rotation.md](docs/jwt-key-rotation.md)를 참고한다. DB 통합 테스트는 `WEAVE_DB_TEST=true`와 `DB_URL`(새 데이터베이스 권장, Flyway가 서비스 스키마를 만든다)로 켠다. CI도 같은 방식으로 job마다 빈 PostgreSQL에서 DB 통합 테스트를 돌린다(`.github/workflows/ci-cd.yml`). DB 통합 테스트는 관리 계정(`weave`)으로 실행한다. 일부 테스트가 임시 스키마를 만들기 때문에 서비스 계정으로 실행하면 해당 테스트에서 권한 오류가 난다. 테스트 실행에서는 연결 풀을 3개로 줄인다(루트 `build.gradle`). 모듈 이동은 `python3 scripts/move-change-module.py`로 계획을 보고 필요할 때 `--apply`를 붙인다.
 
 ### 청구 서비스 로컬 실행
 

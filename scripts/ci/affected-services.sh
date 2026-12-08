@@ -12,20 +12,24 @@
 # 출력 (GITHUB_OUTPUT이 있으면 거기에도 쓴다):
 #   services     이미지를 빌드할 서비스 JSON 배열   예: ["identity-service"]
 #   run_tests    빌드·테스트를 돌릴지 (true/false)
-#   gradle_tasks 실행할 Gradle 태스크               예: :identity-service:build :architecture-test:test (전체면 build)
+#   modules      빌드·테스트할 Gradle 모듈 JSON 배열 예: ["identity-service","architecture-test"]
+#                CI는 모듈마다 job을 따로 띄워 ./gradlew :<모듈>:build 를 동시에 돌린다
+#                (전체면 build.gradle이 있는 모든 최상위 폴더: shared-lib, 서비스들, architecture-test)
 #   reason       이렇게 정한 이유 (요약 표시용)
 #
 # 판단 규칙 (위에서부터 먼저 맞는 규칙을 쓴다. 규칙에 없는 경로는 안전하게 전체로 본다):
 #   <서비스>/src/test/**                       → 그 서비스 테스트만 (이미지에 들어가지 않으므로 이미지는 안 만든다)
 #   <서비스>/**                                → 그 서비스 테스트 + 이미지
 #   CI 자체(ci-cd.yml, scripts/ci/**)          → 전체
-#   shared-lib/**, 루트 Gradle 설정, .dockerignore → 전체 (모든 서비스가 shared-lib와 루트 빌드 설정을 쓴다)
+#   shared-lib/**, 루트 Gradle 설정(build.gradle, settings.gradle, gradle.properties, gradle/**, gradlew*), .dockerignore
+#                                              → 전체 (모든 서비스가 shared-lib와 루트 빌드 설정을 쓴다)
 #   architecture-test/**                       → 구조 테스트만
 #   문서(docs/**, src 밖의 *.md), 로컬 전용(compose.yaml, docker/**, scripts/**), 그 밖의 .github/**, .gitignore, .gitleaksignore
 #                                              → 없음 (시크릿 스캔은 항상 따로 돈다)
 #   서비스는 <이름>-service/Dockerfile이 있는 폴더다. 새 서비스를 추가해도 이 파일은 고치지 않는다.
 #   서비스끼리는 서로 의존할 수 없으므로(루트 build.gradle이 막는다) 경로만 보고 영향 범위를 정할 수 있다.
 #   서비스 중 하나라도 테스트하면 architecture-test(모듈 경계·내부 API 경로 검사)도 같이 돌린다.
+#   전체일 때만 shared-lib 테스트를 돌린다 (shared-lib가 바뀌면 전체가 되므로 서비스 변경만으로는 돌릴 필요가 없다).
 
 set -euo pipefail
 
@@ -69,6 +73,14 @@ fi
 is_service() {
     printf '%s\n' "$ALL_SERVICES" | grep -qxF -- "$1"
 }
+
+# ── Gradle 모듈 목록: build.gradle이 있는 최상위 폴더 (settings.gradle도 폴더가 있는 모듈만 등록한다) ──
+ALL_MODULES=""
+for buildfile in */build.gradle; do
+    [ -f "$buildfile" ] || continue
+    ALL_MODULES="${ALL_MODULES}${buildfile%%/*}"$'\n'
+done
+ALL_MODULES="$(printf '%s' "$ALL_MODULES" | sed '/^$/d' | sort -u)"
 
 # ── 결과 상태 ─────────────────────────────────────────────────────────────────
 MODE=""              # all | selected
@@ -144,7 +156,7 @@ if [ -z "$MODE" ]; then
             .github/workflows/ci-cd.yml|scripts/ci/*)
                 select_all "CI 설정 변경: ${file}"; break ;;
             # 모든 서비스가 쓰는 공통 코드·빌드 설정
-            shared-lib/*|build.gradle|settings.gradle|gradle/*|gradlew|gradlew.bat|.dockerignore)
+            shared-lib/*|build.gradle|settings.gradle|gradle.properties|gradle/*|gradlew|gradlew.bat|.dockerignore)
                 select_all "공통 변경: ${file}"; break ;;
             # 문서 (src 안의 .md는 리소스일 수 있으므로 문서로 보지 않는다)
             */src/*.md) ;; # 아무것도 하지 않고 아래 서비스 규칙으로 넘긴다 (다음 줄의 *.md에 걸리지 않게)
@@ -187,48 +199,42 @@ fi
 # ── 4) 결과 만들기 ────────────────────────────────────────────────────────────
 if [ "$MODE" = all ]; then
     IMAGE_SERVICES="$ALL_SERVICES"
-    RUN_TESTS=true
-    GRADLE_TASKS="build"
+    TEST_MODULES="$ALL_MODULES"
 else
     IMAGE_SERVICES="$(printf '%s\n' "$IMAGE_SERVICES" | sed '/^$/d' | sort -u)"
-    TEST_SERVICES="$(printf '%s\n' "$TEST_SERVICES" | sed '/^$/d' | sort -u)"
-    GRADLE_TASKS=""
-    if [ -n "$TEST_SERVICES" ]; then
-        while IFS= read -r svc; do
-            GRADLE_TASKS="${GRADLE_TASKS} :${svc}:build"
-        done <<EOF
-$TEST_SERVICES
-EOF
-    fi
+    TEST_MODULES="$(printf '%s\n' "$TEST_SERVICES" | sed '/^$/d' | sort -u)"
     if [ "$RUN_ARCH_TEST" = true ]; then
-        GRADLE_TASKS="${GRADLE_TASKS} :architecture-test:test"
+        TEST_MODULES="$(add_line "$TEST_MODULES" architecture-test | sed '/^$/d')"
     fi
-    GRADLE_TASKS="${GRADLE_TASKS# }"
-    if [ -n "$GRADLE_TASKS" ]; then RUN_TESTS=true; else RUN_TESTS=false; fi
 fi
+if [ -n "$TEST_MODULES" ]; then RUN_TESTS=true; else RUN_TESTS=false; fi
 
-SERVICES_JSON="["
-first=true
-if [ -n "$IMAGE_SERVICES" ]; then
-    while IFS= read -r svc; do
-        if [ "$first" = true ]; then first=false; else SERVICES_JSON="${SERVICES_JSON},"; fi
-        SERVICES_JSON="${SERVICES_JSON}\"${svc}\""
-    done <<EOF
-$IMAGE_SERVICES
+to_json() { # 줄바꿈으로 나눈 목록 → JSON 문자열 배열
+    local json="[" first=true item
+    if [ -n "$1" ]; then
+        while IFS= read -r item; do
+            if [ "$first" = true ]; then first=false; else json="${json},"; fi
+            json="${json}\"${item}\""
+        done <<EOF
+$1
 EOF
-fi
-SERVICES_JSON="${SERVICES_JSON}]"
+    fi
+    printf '%s]' "$json"
+}
+
+SERVICES_JSON="$(to_json "$IMAGE_SERVICES")"
+MODULES_JSON="$(to_json "$TEST_MODULES")"
 
 echo "services=${SERVICES_JSON}"
 echo "run_tests=${RUN_TESTS}"
-echo "gradle_tasks=${GRADLE_TASKS}"
+echo "modules=${MODULES_JSON}"
 echo "reason=${REASON}"
 
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
     {
         echo "services=${SERVICES_JSON}"
         echo "run_tests=${RUN_TESTS}"
-        echo "gradle_tasks=${GRADLE_TASKS}"
+        echo "modules=${MODULES_JSON}"
         echo "reason=${REASON}"
     } >> "$GITHUB_OUTPUT"
 fi

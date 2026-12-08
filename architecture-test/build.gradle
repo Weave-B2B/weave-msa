@@ -11,3 +11,14 @@ dependencies {
     testImplementation project(':billing-service')
     testImplementation project(':change-service')
 }
+
+// 이 모듈의 테스트는 컴파일된 클래스뿐 아니라 각 모듈의 소스 파일 텍스트도 직접 읽는다
+// (ModuleBoundaryTest: import 문, InternalApiPathContractTest: 내부 API 호출 경로 문자열).
+// 쓰지 않는 import를 줄 수 변화 없이 넣는 경우처럼 클래스 파일은 그대로인 변경이 있다. 소스 파일을 입력으로 등록하지 않으면
+// Gradle이 테스트를 UP-TO-DATE로 건너뛰거나 빌드 캐시 결과를 재사용해 위반을 놓친다
+// (빈 줄을 다른 모듈 service import로 바꿨을 때 등록 전에는 UP-TO-DATE로 통과, 등록 후에는 다시 실행되어 실패하는 것을 확인)
+tasks.named('test') {
+    inputs.files(fileTree(rootDir) { include '*/src/main/java/**/*.java' })
+            .withPropertyName('moduleSources')
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+}

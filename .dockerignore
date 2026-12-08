@@ -27,3 +27,7 @@ docs/
 architecture-test/
 gradlew.bat
 .gitignore
+
+# 테스트 코드. 이미지는 bootJar -x test로 만들어 테스트 소스가 필요 없다
+# 빌드 컨텍스트에 들어가면 테스트만 바뀌어도 COPY <모듈>/src 층의 캐시가 깨져 이미지를 처음부터 다시 컴파일한다
+**/src/test
