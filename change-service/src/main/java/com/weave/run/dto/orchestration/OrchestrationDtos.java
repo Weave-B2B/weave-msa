@@ -93,6 +93,11 @@ public class OrchestrationDtos {
             Boolean autoExecute
     ) {}
 
+    /** FE -> BE AI 재분석 또는 조건부 확인 질문의 별도 유상 공수·비용 산정 전환 요청 */
+    public record ReanalyzeRequest(
+            List<String> conditionalItemIds
+    ) {}
+
     public record AnswerRequest(@NotNull @PositiveOrZero Integer expectedStateRevision,
             @NotBlank @Size(max=255) String operationId, @NotBlank String questionId,
             @NotBlank @Size(max=4000) String answer,

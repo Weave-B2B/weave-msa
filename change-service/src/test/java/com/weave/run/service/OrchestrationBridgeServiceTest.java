@@ -488,4 +488,36 @@ class OrchestrationBridgeServiceTest {
         assertThat(dispatcher.sent).containsExactly(actor + ":" + run.getRunId() + ":8", actor + ":" + run.getRunId() + ":9");
     }
 
+    @Test
+    @DisplayName("conditionalItemIds 재분석 호출은 조건부 ID를 넘기고 buildOrchestrationView에 resultStatus와 conditional_item_ids를 노출한다")
+    void reanalyzeWithConditionalItemIdsDispatchesAndExposesResultStatus() {
+        dispatcher.async = true;
+        UUID project = UUID.randomUUID(), cr = UUID.randomUUID(), actor = UUID.randomUUID();
+        AnalysisRun run = AnalysisRun.create(project, cr, actor, OffsetDateTime.now());
+        UUID runId = run.getRunId();
+        given(analysisRunRepository.findByChangeRequestId(cr)).willReturn(Optional.of(run));
+        given(analysisRunRepository.findById(runId)).willReturn(Optional.of(run));
+        given(changeRequestFacade.getCurrentReviewItems(cr)).willReturn(null);
+        given(runCoordinationService.reanalyze(eq(actor), eq(runId), eq(run.getStateRevision()), any(),
+                eq(Map.of()), eq(List.of("CR-1-1")))).willReturn(
+                new StateChangeReceipt(runId, "op", 9L, RunStatus.RUNNING, null, null, false));
+        var a3Completed = new SupervisorViewResponse.AgentState("COMPLETED", "res-a3", 9, false);
+        given(aiOrchestrationClient.getSupervisorView(actor, runId.toString())).willReturn(
+                new SupervisorViewResponse("waiting_final_review", null, null,
+                        new SupervisorViewResponse.RunStateSnapshot(runId.toString(), 9, "WAITING_PM_REVIEW", Map.of("agent3", a3Completed)),
+                        List.of(), Map.of(), null));
+        given(runResultRepository.findByRunIdAndResultId(runId, "res-a3")).willReturn(Optional.of(
+                com.weave.run.entity.RunResult.of(runId, com.weave.run.entity.AgentType.AGENT3, "res-a3", 9,
+                        com.weave.run.entity.ResultExecutionStatus.COMPLETED, List.of(),
+                        "{\"status\":\"NOT_REQUIRED\",\"estimates\":[],\"source\":{\"conditional_item_ids\":[\"CR-1-1\"]}}",
+                        OffsetDateTime.now())));
+
+        var view = service.reanalyze(project, cr, actor,
+                new com.weave.run.dto.orchestration.OrchestrationDtos.ReanalyzeRequest(List.of("CR-1-1")));
+
+        assertThat(dispatcher.sent).containsExactly(actor + ":" + runId + ":9");
+        assertThat(view.estimateSummary()).containsEntry("resultStatus", "NOT_REQUIRED");
+        assertThat(view.estimateSummary().get("conditional_item_ids")).isEqualTo(List.of("CR-1-1"));
+    }
+
 }
