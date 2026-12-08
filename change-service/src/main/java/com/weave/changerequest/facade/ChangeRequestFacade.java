@@ -52,7 +52,7 @@ public class ChangeRequestFacade {
     @jakarta.persistence.PersistenceContext
     private jakarta.persistence.EntityManager entityManager;
 
-    private static final List<String> CLOSED_STATUSES = List.of("CLOSED", "CANCELLED");
+    private static final List<String> CLOSED_STATUSES = com.weave.changerequest.entity.ProgressStatuses.CLOSED_STATUSES;
 
     private final ReviewVersionRepository reviewVersionRepository;
     private final RequestItemRepository requestItemRepository;

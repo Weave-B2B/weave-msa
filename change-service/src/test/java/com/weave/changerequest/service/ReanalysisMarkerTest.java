@@ -34,6 +34,6 @@ class ReanalysisMarkerTest {
         verify(first).markNeedsReanalysis();
         verify(second).markNeedsReanalysis();
         verify(repository).findCurrentBaselineTargetsForUpdate(eq(projectId), eq(previousBaselineId),
-                eq(java.util.Set.of("CLOSED", "CANCELLED")));
+                eq(java.util.Set.of("CLOSED", "CANCELLED", "DISMISSED")));
     }
 }

@@ -111,4 +111,19 @@ class MailMessageParserTest {
         assertThat(mail.attachments().get(0).size()).isEqualTo(126_976);
         assertThat(mail.attachments().get(1).data()).isEqualTo("aGk");
     }
+
+    @Test
+    void 자동_발송_대량_메일과_noreply_발신자를_판정한다() {
+        assertThat(MailMessageParser.isAutomated(List.of(h("Auto-Submitted", "auto-replied")), "a@b.com")).isTrue();
+        assertThat(MailMessageParser.isAutomated(List.of(h("Auto-Submitted", "no")), "a@b.com")).isFalse();
+        assertThat(MailMessageParser.isAutomated(List.of(h("List-Unsubscribe", "<mailto:x@y>")), "a@b.com")).isTrue();
+        assertThat(MailMessageParser.isAutomated(List.of(h("Precedence", "Bulk")), "a@b.com")).isTrue();
+        assertThat(MailMessageParser.isAutomated(List.of(), "no-reply@b.com")).isTrue();
+        assertThat(MailMessageParser.isAutomated(List.of(), "noreplyteam@b.com")).isFalse();
+        assertThat(MailMessageParser.isAutomated(List.of(), "client@b.com")).isFalse();
+    }
+
+    private static MessagePartHeader h(String name, String value) {
+        return new MessagePartHeader().setName(name).setValue(value);
+    }
 }

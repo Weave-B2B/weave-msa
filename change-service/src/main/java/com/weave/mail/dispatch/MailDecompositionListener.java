@@ -13,9 +13,9 @@ import org.springframework.transaction.event.TransactionalEventListener;
 /**
  * 자동 수집 CR의 Agent 1 결과 분기 (#111). 항목 저장이 커밋된 뒤 별도 스레드에서 처리한다.
  * <pre>
- * function 0개 + Run 없음      → CLOSED (변경 요청 아님)
+ * function 0개                → 오케스트레이션만 생략 (CR 유지. 변경요청 여부는 수집 시 의도 분류로 정한다, #85)
  * function 있음 + Run 있음     → needs_reanalysis (진행 중 CR에 온 회신, 재실행은 PM 판단)
- * function 있음 + Run 없음     → (CLOSED였으면 재개) 오케스트레이션 시작
+ * function 있음 + Run 없음     → (이전 방식으로 CLOSED됐으면 재개) 오케스트레이션 시작
  * </pre>
  */
 @Slf4j
@@ -43,16 +43,12 @@ public class MailDecompositionListener {
             if (!intakeFacade.isExternalMailRequest(event.changeRequestId())) {
                 return;
             }
-            boolean hasRun = orchestrationFacade.hasRun(event.changeRequestId());
-            String status = intakeFacade.getProgressStatus(event.changeRequestId());
-
             if (event.functionItemCount() == 0) {
-                if (!hasRun && !ExternalMailIntakeFacade.CLOSED.equals(status)) {
-                    intakeFacade.close(event.changeRequestId());
-                    log.info("[Gmail] function 항목 없음 → CLOSED. changeRequestId={}", event.changeRequestId());
-                }
+                log.info("[Gmail] function 항목 없음 → 오케스트레이션 생략. changeRequestId={}", event.changeRequestId());
                 return;
             }
+            boolean hasRun = orchestrationFacade.hasRun(event.changeRequestId());
+            String status = intakeFacade.getProgressStatus(event.changeRequestId());
             if (hasRun) {
                 intakeFacade.markNeedsReanalysis(event.changeRequestId());
                 log.info("[Gmail] 진행 중 CR 회신 → 재분석 필요 표시. changeRequestId={}", event.changeRequestId());
