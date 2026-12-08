@@ -1,6 +1,9 @@
 package com.weave.mail.dispatch;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -8,6 +11,8 @@ import static org.mockito.Mockito.when;
 
 import com.weave.changerequest.facade.ExternalMailIntakeFacade;
 import com.weave.common.ai.dto.DecompositionCompletedEvent;
+import com.weave.global.exception.BusinessException;
+import com.weave.global.exception.GlobalErrorCode;
 import com.weave.run.facade.OrchestrationFacade;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,6 +62,28 @@ class MailDecompositionListenerTest {
 
         verify(orchestration).start(projectId, crId, memberId);
         verify(intake, never()).reopen(any());
+        verify(intake).clearAutoStartFailure(crId);
+        verify(intake, never()).recordAutoStartFailure(any(), any());
+    }
+
+    @Test
+    void 자동_시작이_업무_오류로_실패하면_사유를_남긴다() {
+        when(orchestration.start(projectId, crId, memberId))
+                .thenThrow(new BusinessException(GlobalErrorCode.CONFLICT, "프로젝트에 유효한 현재 단가표가 없습니다."));
+
+        listener.onCompleted(event(2));
+
+        verify(intake).recordAutoStartFailure(eq(crId), contains("프로젝트에 유효한 현재 단가표가 없습니다."));
+        verify(intake, never()).clearAutoStartFailure(any());
+    }
+
+    @Test
+    void 자동_시작이_예상치_못한_오류로_실패하면_내부_내용_없이_사유를_남긴다() {
+        when(orchestration.start(projectId, crId, memberId)).thenThrow(new IllegalStateException("db password=x"));
+
+        listener.onCompleted(event(2));
+
+        verify(intake).recordAutoStartFailure(eq(crId), argThat(reason -> !reason.contains("password")));
     }
 
     @Test
