@@ -30,6 +30,13 @@ public interface DocumentVersionRepository extends JpaRepository<DocumentVersion
             + "where d.project = :project and f.sha256 = :sha256 order by v.createdAt desc")
     List<DocumentVersion> findSameFileInProject(@Param("project") Project project, @Param("sha256") String sha256);
 
+    /** 같은 프로젝트의 삭제되지 않은 문서 버전 중 지정한 sha256 목록과 일치하는 버전 조회 */
+    @Query("select v from DocumentVersion v join fetch v.document d join fetch v.fileObject f "
+            + "where d.project = :project and d.deletedAt is null and f.sha256 in :sha256s "
+            + "order by v.createdAt desc, v.documentVersionNo desc")
+    List<DocumentVersion> findActiveByProjectAndSha256In(@Param("project") Project project,
+                                                        @Param("sha256s") Collection<String> sha256s);
+
     long countByFileObject(com.weave.project.entity.FileObject fileObject);
 
     List<DocumentVersion> findAllByExtractionStatus(com.weave.project.entity.enums.ProcessingStatus extractionStatus);
