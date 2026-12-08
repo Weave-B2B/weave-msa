@@ -57,7 +57,7 @@ jobs:
       reason: ${{ steps.affected.outputs.reason }}
     steps:
       - name: 코드 받기 (비교할 커밋 기록 포함)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -86,7 +86,7 @@ jobs:
       GITLEAKS_VERSION: 8.28.0
     steps:
       - name: 코드 받기 (전체 커밋 기록 포함)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -151,10 +151,10 @@ jobs:
 
     steps:
       - name: 코드 받기
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Java 25 설치
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '25'
@@ -164,8 +164,10 @@ jobs:
       # 캐시는 모듈 job마다 따로 둔다 (setup-gradle이 job 이름·matrix 값으로 구분)
       # → 바뀌지 않은 컴파일·테스트는 다시 하지 않고 결과를 가져온다 (로그에 FROM-CACHE)
       #   예: 서비스 job의 shared-lib 컴파일, architecture-test job의 서비스 4개 컴파일
+      # v6부터 캐시 기능이 오픈소스가 아닌 상용 컴포넌트로 분리되어 쓰려면 Gradle 이용약관에 동의해야 한다
+      # → MIT 라이선스이고 Node.js 24로 도는 v5를 쓴다 (v6로 올리려면 팀에서 약관 검토 후)
       - name: Gradle 설정 (의존성·빌드 캐시)
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v5
 
       - name: JWT 테스트 키 생성 (32바이트 이상 필요)
         run: echo "APP_JWT_SECRET_BASE64=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
@@ -184,7 +186,7 @@ jobs:
       # 이 모듈의 테스트 리포트 (artifact 이름은 모듈마다 달라야 한다)
       - name: 테스트 리포트 업로드
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-report-${{ matrix.module }}
           path: ${{ matrix.module }}/build/reports/tests/test
@@ -220,7 +222,7 @@ jobs:
       SHOULD_PUSH: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main') && vars.AWS_ROLE_ARN != '' }}
     steps:
       - name: 코드 받기
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # dev 머지 → dev-<SHA 7자리>, main 머지 → main-<SHA 7자리>, PR·수동 실행 → ci-<SHA 7자리>(푸시 안 함)
       - name: 이미지 태그 정하기
@@ -238,14 +240,14 @@ jobs:
       # arm64 이미지를 x86 러너에서 빌드할 때 필요
       - name: QEMU 설정
         if: contains(env.IMAGE_PLATFORM, 'arm64')
-        uses: docker/setup-qemu-action@v3
+        uses: docker/setup-qemu-action@v4
 
       - name: Buildx 설정
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: AWS 인증 (OIDC, 액세스 키 저장 없음)
         if: env.SHOULD_PUSH == 'true'
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
@@ -257,7 +259,7 @@ jobs:
 
       # 서비스 이미지도 레포 루트를 context로 빌드한다 (shared-lib와 gradlew가 필요하기 때문)
       - name: 이미지 빌드 (dev/main 머지 시 ECR 푸시)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ${{ matrix.name }}/Dockerfile
