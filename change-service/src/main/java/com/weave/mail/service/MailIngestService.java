@@ -8,6 +8,8 @@ import com.weave.common.ai.facade.Agent1Facade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.mail.client.GmailApiClient;
+import com.weave.mail.client.MailIntentClient;
+import com.weave.mail.dto.MailIntent;
 import com.weave.mail.dto.ParsedMail;
 import com.weave.mail.entity.MailConnection;
 import com.weave.mail.entity.MailSenderRule;
@@ -27,7 +29,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 /**
- * 메시지 1건 수집: 발신자 규칙 확인 → 원문 등록(새 CR 또는 회신) → Agent 1 분해 요청.
+ * 메시지 1건 수집: 발신자 규칙 확인 → 원문 등록(새 CR 또는 회신) → 의도 분류(#85) → Agent 1 분해 요청.
+ * 의도 분류는 새 CR과 제외(DISMISSED)된 CR의 회신에만 한다. 진행 중인 CR의 회신은 바로 분해한다.
  * 메시지마다 별도 트랜잭션이라 한 건이 실패해도 앞서 수집한 건은 남는다.
  */
 @Slf4j
@@ -41,7 +44,9 @@ public class MailIngestService {
     /** Gmail 첨부 한도 */
     static final long MAX_ATTACHMENT_BYTES = 25L * 1024 * 1024;
 
-    public enum Outcome { COLLECTED, COLLECTED_NO_BASELINE, DUPLICATE, NOT_FOUND, SENDER_NOT_ALLOWED, EMPTY, FAILED }
+    /** DISMISSED: 변경요청 아님(CR은 제외 상태로 남음), REVIEW_REQUIRED: 분류 확신 낮음·실패 — 사람이 판단 */
+    public enum Outcome { COLLECTED, COLLECTED_NO_BASELINE, DISMISSED, REVIEW_REQUIRED, DUPLICATE, NOT_FOUND,
+        SENDER_NOT_ALLOWED, EMPTY, FAILED }
 
     private final GmailApiClient gmailApiClient;
     private final MailMessageParser parser;
@@ -49,6 +54,7 @@ public class MailIngestService {
     private final ExternalMailIntakeFacade intakeFacade;
     private final Agent1Facade agent1Facade;
     private final MailAttachmentStore attachmentStore;
+    private final MailIntentClient intentClient;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Outcome ingest(MailConnection connection, String refreshToken, String messageId) {
@@ -77,6 +83,21 @@ public class MailIngestService {
                 connection.getCompanyMemberId(),
                 new ExternalMailSource(CHANNEL, mail.messageId(), mail.threadId(), mail.subject(), text,
                         mail.fromHeader(), mail.toHeader(), mail.receivedAt(), attachments));
+
+        if (!result.reply() || intakeFacade.isDismissed(result.changeRequestId())) {
+            MailIntent intent = classify(mail, text, result);
+            String status = intakeFacade.applyIntake(result.changeRequestId(), intent.intent(), intent.confidence(),
+                    intent.reason(), intent.reviewRequired());
+            if (ExternalMailIntakeFacade.DISMISSED.equals(status)) {
+                log.info("[Gmail] 변경요청 아님 → DISMISSED. changeRequestId={}, intent={}",
+                        result.changeRequestId(), intent.intent());
+                return Outcome.DISMISSED;
+            }
+            if (intent.reviewRequired() || intent.intent() == null) {
+                log.info("[Gmail] 분류 검토 필요. changeRequestId={}, reason={}", result.changeRequestId(), intent.reason());
+                return Outcome.REVIEW_REQUIRED;
+            }
+        }
         if (result.reviewVersionId() == null) {
             intakeFacade.markNeedsReanalysis(result.changeRequestId());
             log.info("[Gmail] 수집(기준선 없음 — 분석 보류). changeRequestId={}", result.changeRequestId());
@@ -112,6 +133,15 @@ public class MailIngestService {
             }
         }
         return List.copyOf(stored);
+    }
+
+    /** 자동 발송 메일은 모델을 부르지 않는다. 회신이면 이전 메일 요약을 함께 보낸다 */
+    private MailIntent classify(ParsedMail mail, String text, ExternalMailIntakeResult result) {
+        if (mail.automated()) {
+            return MailIntent.automated();
+        }
+        String threadSummary = result.reply() ? intakeFacade.getThreadSummary(result.changeRequestId()) : null;
+        return intentClient.classify(mail.subject(), text, mail.fromHeader(), threadSummary);
     }
 
     private void requestDecomposition(MailConnection connection, ExternalMailIntakeResult result) {

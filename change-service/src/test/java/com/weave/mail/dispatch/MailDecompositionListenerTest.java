@@ -39,16 +39,16 @@ class MailDecompositionListenerTest {
 
         listener.onCompleted(event(0));
 
-        verify(intake, never()).close(any());
         verify(orchestration, never()).start(any(), any(), any());
     }
 
     @Test
-    void function_항목이_없으면_종결한다() {
+    void function_항목이_없으면_CR은_그대로_두고_오케스트레이션만_생략한다() {
         listener.onCompleted(event(0));
 
-        verify(intake).close(crId);
         verify(orchestration, never()).start(any(), any(), any());
+        verify(intake, never()).applyIntake(any(), any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
+        verify(intake, never()).markNeedsReanalysis(any());
     }
 
     @Test
@@ -60,7 +60,7 @@ class MailDecompositionListenerTest {
     }
 
     @Test
-    void 종결된_CR에_기능_요청_회신이_오면_재개_후_시작한다() {
+    void 이전_방식으로_종결된_CR에_기능_요청_회신이_오면_재개_후_시작한다() {
         when(intake.getProgressStatus(crId)).thenReturn("CLOSED");
 
         listener.onCompleted(event(1));
@@ -80,11 +80,12 @@ class MailDecompositionListenerTest {
     }
 
     @Test
-    void 진행_중_CR에_기능_없는_회신이_와도_종결하지_않는다() {
+    void 진행_중_CR에_기능_없는_회신이_와도_상태를_바꾸지_않는다() {
         when(orchestration.hasRun(crId)).thenReturn(true);
 
         listener.onCompleted(event(0));
 
-        verify(intake, never()).close(any());
+        verify(intake, never()).markNeedsReanalysis(any());
+        verify(intake, never()).reopen(any());
     }
 }

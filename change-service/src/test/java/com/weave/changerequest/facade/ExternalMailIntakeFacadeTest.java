@@ -454,4 +454,55 @@ class ExternalMailIntakeFacadeTest {
 
         verify(attachmentRepo, never()).saveAll(any());
     }
+
+    private ChangeRequest crWithStatus(String status) {
+        ChangeRequest cr = ChangeRequest.create(projectId, null, "CR-1", "제목", "NORMAL", status, now, actor);
+        when(crRepo.findActiveById(crId)).thenReturn(Optional.of(cr));
+        return cr;
+    }
+
+    @Test
+    void 변경요청이_아니면_DISMISSED로_바꾸고_분류_결과를_남긴다() {
+        ChangeRequest cr = crWithStatus("RECEIVED");
+
+        assertThat(facade.applyIntake(crId, "INQUIRY", 0.9, "현황 문의", false)).isEqualTo("DISMISSED");
+        assertThat(cr.getIntakeIntent()).isEqualTo("INQUIRY");
+        assertThat(cr.getIntakeReason()).isEqualTo("현황 문의");
+        assertThat(cr.isIntakeReviewRequired()).isFalse();
+    }
+
+    @Test
+    void 분류_확신이_낮으면_상태를_바꾸지_않고_검토_필요로_둔다() {
+        ChangeRequest cr = crWithStatus("RECEIVED");
+
+        assertThat(facade.applyIntake(crId, "OTHER", 0.4, "애매함", true)).isEqualTo("RECEIVED");
+        assertThat(cr.isIntakeReviewRequired()).isTrue();
+    }
+
+    @Test
+    void 분류_실패도_검토_필요로_본다() {
+        ChangeRequest cr = crWithStatus("RECEIVED");
+
+        assertThat(facade.applyIntake(crId, null, null, "분류 실패", false)).isEqualTo("RECEIVED");
+        assertThat(cr.isIntakeReviewRequired()).isTrue();
+    }
+
+    @Test
+    void 제외된_CR이_변경요청으로_분류되면_초기_상태로_복원한다() {
+        crWithStatus("DISMISSED");
+
+        assertThat(facade.applyIntake(crId, "CHANGE_REQUEST", 0.95, "기능 추가", false)).isEqualTo("RECEIVED");
+    }
+
+    @Test
+    void 이전_메일_요약은_최신_원문을_빼고_요약이_없으면_원문을_쓴다() {
+        ChangeRequest cr = ChangeRequest.create(projectId, null, "CR-1", "제목", "NORMAL", "RECEIVED", now, actor);
+        RequestSource first = RequestSource.create(cr, "첫 메일 원문", null, null, "GMAIL_AUTO", now, "h1", now, actor);
+        RequestSource second = RequestSource.create(cr, "둘째 메일 원문", null, null, "GMAIL_AUTO", now, "h2", now, actor);
+        when(sourceRepo.findAllByChangeRequestId(crId)).thenReturn(List.of(first, second));
+
+        assertThat(facade.getThreadSummary(crId)).isEqualTo("첫 메일 원문");
+        when(sourceRepo.findAllByChangeRequestId(crId)).thenReturn(List.of(first));
+        assertThat(facade.getThreadSummary(crId)).isNull();
+    }
 }

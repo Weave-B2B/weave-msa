@@ -9,6 +9,7 @@ import com.weave.changerequest.dto.ExternalThreadContext;
 import com.weave.changerequest.dto.ThreadItemChange;
 import com.weave.changerequest.dto.SaveRequestItemsRequest;
 import com.weave.changerequest.entity.ChangeRequest;
+import com.weave.changerequest.entity.ProgressStatuses;
 import com.weave.changerequest.entity.RequestItem;
 import com.weave.changerequest.entity.RequestAttachment;
 import com.weave.changerequest.entity.RequestSource;
@@ -45,6 +46,9 @@ import org.springframework.transaction.annotation.Transactional;
 public class ExternalMailIntakeFacade {
 
     public static final String CLOSED = "CLOSED";
+    public static final String DISMISSED = ProgressStatuses.DISMISSED;
+    /** ai-agent 메일 의도 분류의 변경요청 값 */
+    public static final String CHANGE_REQUEST_INTENT = "CHANGE_REQUEST";
     static final String DEFAULT_PRIORITY = "NORMAL";
     static final String NO_SUBJECT = "(제목 없음)";
     /** 회신 맥락에 넣을 이전 메일 수 상한 (최근 것부터) */
@@ -287,13 +291,50 @@ public class ExternalMailIntakeFacade {
         return require(changeRequestId).getProgressStatus();
     }
 
-    /** 변경 요청이 아닌 메일: 종결 */
-    @Transactional
-    public void close(UUID changeRequestId) {
-        require(changeRequestId).changeProgressStatus(CLOSED);
+    public boolean isDismissed(UUID changeRequestId) {
+        return ProgressStatuses.DISMISSED.equals(getProgressStatus(changeRequestId));
     }
 
-    /** 종결했던 CR에 기능 요청 회신이 옴: 초기 상태로 재개 */
+    /**
+     * 수집 메일 의도 분류 결과를 반영한다 (#85).
+     * <ul>
+     *   <li>검토 필요: 결과만 기록. 제외돼 있던 CR이면 사람이 보도록 초기 상태로 되돌린다</li>
+     *   <li>변경요청: 제외돼 있던 CR이면 초기 상태로 복원</li>
+     *   <li>그 외: DISMISSED (진행 중인 CR은 바꾸지 않는다 — 호출하는 쪽이 새 CR·제외 CR에만 쓴다)</li>
+     * </ul>
+     * @param intent null이면 분류 실패 (검토 필요로 본다)
+     * @return 반영 후 진행 상태
+     */
+    @Transactional
+    public String applyIntake(UUID changeRequestId, String intent, Double confidence, String reason,
+                              boolean reviewRequired) {
+        ChangeRequest cr = require(changeRequestId);
+        boolean review = reviewRequired || intent == null;
+        cr.recordIntake(intent, confidence, reason, review);
+        boolean changeRequest = CHANGE_REQUEST_INTENT.equals(intent);
+        if (review || changeRequest) {
+            if (ProgressStatuses.DISMISSED.equals(cr.getProgressStatus())) {
+                cr.changeProgressStatus(initialProgressStatus);
+            }
+        } else {
+            cr.changeProgressStatus(ProgressStatuses.DISMISSED);
+        }
+        return cr.getProgressStatus();
+    }
+
+    /** 회신 재분류용: 최신 원문을 뺀 이전 메일 요약(최근 5통, 요약 전이면 원문). 이전 메일이 없으면 null */
+    public String getThreadSummary(UUID changeRequestId) {
+        List<RequestSource> sources = requestSourceRepository.findAllByChangeRequestId(changeRequestId);
+        if (sources.size() < 2) {
+            return null;
+        }
+        return sources.subList(Math.max(0, sources.size() - 1 - MAX_THREAD_MESSAGES), sources.size() - 1).stream()
+                .map(s -> s.getSummary() != null ? s.getSummary() : truncate(s.getRequestOriginalText(), 1000))
+                .reduce((a, b) -> a + "\n---\n" + b)
+                .orElse(null);
+    }
+
+    /** 이전 방식(#111)으로 종결했던 CR에 기능 요청 회신이 옴: 초기 상태로 재개 */
     @Transactional
     public void reopen(UUID changeRequestId) {
         require(changeRequestId).changeProgressStatus(initialProgressStatus);

@@ -14,10 +14,17 @@ public record ParsedMail(
         String subject,
         OffsetDateTime receivedAt,
         String bodyText,
-        List<Attachment> attachments
+        List<Attachment> attachments,
+        // 자동 발송·대량 메일 (Auto-Submitted·List-*·Precedence 헤더, noreply 발신자). 의도 분류 없이 제외한다 (#85)
+        boolean automated
 ) {
     public ParsedMail {
         attachments = attachments == null ? List.of() : List.copyOf(attachments);
+    }
+
+    public ParsedMail(String messageId, String threadId, String fromEmail, String fromHeader, String toHeader,
+                      String subject, OffsetDateTime receivedAt, String bodyText, List<Attachment> attachments) {
+        this(messageId, threadId, fromEmail, fromHeader, toHeader, subject, receivedAt, bodyText, attachments, false);
     }
 
     /**
