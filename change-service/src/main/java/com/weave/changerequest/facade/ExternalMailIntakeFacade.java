@@ -340,6 +340,17 @@ public class ExternalMailIntakeFacade {
         require(changeRequestId).changeProgressStatus(initialProgressStatus);
     }
 
+    /** 오케스트레이션 자동 시작 실패 사유를 남긴다 (#90). 화면은 변경 요청 조회 응답으로 본다 */
+    @Transactional
+    public void recordAutoStartFailure(UUID changeRequestId, String reason) {
+        require(changeRequestId).recordAutoStartFailure(reason);
+    }
+
+    @Transactional
+    public void clearAutoStartFailure(UUID changeRequestId) {
+        require(changeRequestId).clearAutoStartFailure();
+    }
+
     @Transactional
     public void markNeedsReanalysis(UUID changeRequestId) {
         require(changeRequestId).markNeedsReanalysis();
