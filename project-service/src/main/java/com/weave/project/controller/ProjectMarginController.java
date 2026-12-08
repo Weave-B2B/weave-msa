@@ -18,6 +18,11 @@ import org.springframework.web.bind.annotation.*;
 public class ProjectMarginController {
     private final ProjectMarginService service;
 
+    @GetMapping("/margin-basis")
+    public ResponseEntity<Preview> budget(@PathVariable UUID projectId, CurrentMember member) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.budget(projectId, member));
+    }
+
     @PostMapping("/margin-basis")
     public ResponseEntity<Basis> saveBasis(@PathVariable UUID projectId, CurrentMember member,
                                            @Valid @RequestBody SaveBasis request) {

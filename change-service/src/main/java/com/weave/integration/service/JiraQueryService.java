@@ -178,6 +178,38 @@ public class JiraQueryService {
         return new ProjectCatalogDto(components, epics);
     }
 
+    public record WorkItem(JiraIssueDto issue, String dueDate) {}
+    public record WorkPage(JiraScopeView scope, List<WorkItem> items, String nextPageToken, java.time.Instant fetchedAt) {}
+
+    @Transactional(noRollbackFor = BusinessException.class)
+    public WorkPage listWork(UUID actor, UUID projectId, String query, String cursor) {
+        JiraScopeView scope = getScope(actor, projectId);
+        if (!scope.connected()) return new WorkPage(scope, List.of(), null, java.time.Instant.now());
+        var mapping = requireActiveMapping(actor, projectId);
+        String jql = "project = " + validateProjectKey(mapping.getExternalProjectKey());
+        if (StringUtils.hasText(query)) {
+            String original = cleanQuery(query);
+            String clean = JQL_SPECIAL_PATTERN.matcher(original).replaceAll(" ").trim().replaceAll("\\s+", " ");
+            if (clean.isBlank()) throw new BusinessException(IntegrationErrorCode.INVALID_INPUT, "검색할 업무 키나 제목을 입력해 주세요.");
+            if (ISSUE_KEY_PATTERN.matcher(original).matches()) { assertAllowedIssueKey(original, mapping.getExternalProjectKey()); jql += " AND key = " + original; }
+            else jql += " AND summary ~ \"" + clean + "\"";
+        }
+        final String search = jql + " ORDER BY updated DESC";
+        var fields = new ArrayList<>(SUMMARY_FIELDS); fields.add("duedate");
+        var page = executeWithRefresh(mapping.getConnection().getConnectionId(), token -> jiraClient.searchPage(token, mapping.getSiteId(), search, fields, cursor));
+        page.issues().forEach(raw -> assertAllowedIssueKey(raw.path("key").asText(), mapping.getExternalProjectKey()));
+        var items = page.issues().stream().map(raw -> new WorkItem(toIssueDto(raw, mapping.getSiteUrl(), false), textOrNull(raw.path("fields").path("duedate")))).toList();
+        return new WorkPage(scope, items, page.nextPageToken(), java.time.Instant.now());
+    }
+
+    @Transactional(noRollbackFor = BusinessException.class)
+    public WorkItem workDetail(UUID actor, UUID projectId, String key) {
+        var mapping = requireActiveMapping(actor, projectId); assertAllowedIssueKey(key, mapping.getExternalProjectKey());
+        var fields = new ArrayList<>(DETAIL_FIELDS); fields.add("duedate");
+        var raw = executeWithRefresh(mapping.getConnection().getConnectionId(), token -> jiraClient.getIssue(token, mapping.getSiteId(), key, fields));
+        return new WorkItem(toIssueDto(raw, mapping.getSiteUrl(), true), textOrNull(raw.path("fields").path("duedate")));
+    }
+
     private ProjectIntegrationMapping requireActiveMapping(UUID actorMemberId, UUID projectId) {
         authorizationGateway.assertProjectAccess(actorMemberId, projectId);
         ProjectIntegrationMapping mapping = mappingRepository
