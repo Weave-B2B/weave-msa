@@ -12,6 +12,7 @@ import com.weave.project.dto.FileUploadUrlResponse;
 import com.weave.project.entity.FileObject;
 import com.weave.project.entity.Project;
 import com.weave.project.entity.enums.FilePurpose;
+import com.weave.project.entity.enums.ProcessingStatus;
 import com.weave.project.exception.ProjectErrorCode;
 import com.weave.project.repository.FileObjectRepository;
 import lombok.RequiredArgsConstructor;
@@ -59,8 +60,11 @@ public class FileObjectService {
         }
 
         // 문서·일정 자료는 같은 내용의 파일을 저장소에 두 번 올리지 않는다 (등록 때도 한 번 더 확인)
+        // 추출에 실패한 등록본은 다시 올릴 수 있어야 하므로 막지 않는다 (등록 시 확인과 같은 기준, #91)
         if ((impact || request.filePurpose() == FilePurpose.CONTRACT_DOCUMENT) && request.sha256() != null) {
-            documentVersionRepository.findSameFileInProject(project, request.sha256()).stream().findFirst().ifPresent(v -> {
+            documentVersionRepository.findSameFileInProject(project, request.sha256()).stream()
+                    .filter(v -> v.getDocument().isDeleted() || v.getExtractionStatus() != ProcessingStatus.FAILED)
+                    .findFirst().ifPresent(v -> {
                 var d = v.getDocument();
                 throw new BusinessException(ProjectErrorCode.DOCUMENT_DUPLICATE_FILE, d.isDeleted()
                         ? "같은 내용의 파일이 휴지통에 있는 " + d.getDocumentCode() + " 문서의 V" + v.getDocumentVersionNo() + "(" + v.getFileObject().getOriginalFilename() + ")로 올라가 있어요. 휴지통에서 복원해 주세요."
