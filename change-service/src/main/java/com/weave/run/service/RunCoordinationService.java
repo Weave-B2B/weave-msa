@@ -381,15 +381,17 @@ public class RunCoordinationService {
 
                     boolean questionsChanged = !canonicalJson(oldState.path("questions")).equals(canonicalJson(newState.path("questions")));
                     boolean quotesChanged = !canonicalJson(oldState.path("quote_links")).equals(canonicalJson(newState.path("quote_links")));
+                    boolean conditionalChanged = !canonicalArrayOrEmpty(oldState.path("conditional_item_ids"))
+                            .equals(canonicalArrayOrEmpty(newState.path("conditional_item_ids")));
                     String reviewBundle = coord.getReviewBundle();
 
-                    if (questionsChanged || quotesChanged) {
+                    if (questionsChanged || quotesChanged || conditionalChanged) {
                         reviewBundle = null;
                         if (run.hasPendingReview() && run.getStatus() == RunStatus.WAITING_PM_REVIEW) {
                             run.clearPendingReview(now);
                             run.setRunStatus(RunStatus.RUNNING);
                         }
-                        if (quotesChanged && run.agent(AgentType.AGENT3).getCurrentResultId() != null) {
+                        if ((quotesChanged || conditionalChanged) && run.agent(AgentType.AGENT3).getCurrentResultId() != null) {
                             run.markAgentStale(AgentType.AGENT3);
                         }
                     }
@@ -741,39 +743,78 @@ public class RunCoordinationService {
     @Transactional
     public StateChangeReceipt reanalyze(UUID actorMemberId, UUID runId, long expectedStateRevision, String operationId,
                                         Map<UUID, String> pmJudgments) {
-        return write(actorMemberId, runId, operationId, REANALYZE, digest(REANALYZE, java.util.Map.of(
-                        "expectedStateRevision", expectedStateRevision, "operationId", operationId)),
+        return reanalyze(actorMemberId, runId, expectedStateRevision, operationId, pmJudgments, null);
+    }
+
+    /**
+     * conditionalItemIds: 확인 질문(confirmation) 중 out_of_scope + 검증된 근거가 있는 항목을
+     * 별도 유상 공수·비용 산정(Agent 3) 대상으로 전환할 항목 ID 목록(실행 항목 ID 또는 검토 항목 UUID).
+     */
+    @Transactional
+    public StateChangeReceipt reanalyze(UUID actorMemberId, UUID runId, long expectedStateRevision, String operationId,
+                                        Map<UUID, String> pmJudgments, List<String> conditionalItemIds) {
+        Map<String, Object> digestInput = new LinkedHashMap<>();
+        digestInput.put("expectedStateRevision", expectedStateRevision);
+        digestInput.put("operationId", operationId);
+        if (conditionalItemIds != null) {
+            digestInput.put("conditionalItemIds", conditionalItemIds);
+        }
+        return write(actorMemberId, runId, operationId, REANALYZE, digest(REANALYZE, digestInput),
                 expectedStateRevision, (run, coord) -> {
                     Map<String, ExecutionLeaseView> leases = parseLeases(coord.getExecutionLeases());
                     OffsetDateTime now = now();
                     boolean executing = leases.values().stream().anyMatch(lease -> lease.expiresAt().isAfter(now));
                     if (run.getStatus() == RunStatus.COMPLETED) {
-                        throw invalid("최종 승인된 분석은 재분석할 수 없습니다.");
+                        boolean notRequiredSwitch = false;
+                        if (conditionalItemIds != null && run.agent(AgentType.AGENT3).getCurrentResultId() != null) {
+                            String a3Status = results.findByRunIdAndResultId(run.getRunId(), run.agent(AgentType.AGENT3).getCurrentResultId())
+                                    .map(RunResult::getResultPayload)
+                                    .map(this::parse)
+                                    .map(node -> node.path("status").asText(""))
+                                    .orElse("");
+                            notRequiredSwitch = "NOT_REQUIRED".equalsIgnoreCase(a3Status);
+                        }
+                        if (!notRequiredSwitch) {
+                            throw invalid("최종 승인된 분석은 재분석할 수 없습니다.");
+                        }
                     }
                     if (executing) {
                         throw invalid("AI 분석이 진행 중입니다. 끝난 뒤 다시 시도해 주세요.");
                     }
                     boolean hasImpact = run.agent(AgentType.AGENT3).getCurrentResultId() != null;
-                    if (!hasImpact && (pmJudgments.isEmpty() ||
-                            List.of(AgentType.AGENT1, AgentType.AGENT2).stream().anyMatch(type ->
-                                    run.agent(type).getStatus() != AgentStatus.COMPLETED
-                                            || run.agent(type).getCurrentResultId() == null || run.agent(type).isStale()))) {
+                    boolean hasScopeResults = List.of(AgentType.AGENT1, AgentType.AGENT2).stream().allMatch(type ->
+                            run.agent(type).getStatus() == AgentStatus.COMPLETED
+                                    && run.agent(type).getCurrentResultId() != null && !run.agent(type).isStale());
+                    if (conditionalItemIds == null && !hasImpact && (pmJudgments.isEmpty() || !hasScopeResults)) {
                         throw invalid("요청·범위 분석과 담당자 판단을 먼저 확인해 주세요.");
+                    }
+                    if (conditionalItemIds != null && !hasScopeResults) {
+                        throw invalid("요청·범위 분석이 완료된 상태에서만 별도 유상 산정으로 전환할 수 있습니다.");
                     }
                     ObjectNode coordState = (ObjectNode) parse(coord.getCoordinationState());
                     // 초안이 실제 있을 때만 표시한다. 첫 산정에서는 필요한 질문을 그대로 확인한다.
                     if (hasImpact) coordState.put("draft_ready", true);
-                    ObjectNode judgments = coordState.putObject("pm_judgments");
-                    if (!pmJudgments.isEmpty() && changeRequestFacade != null) {
-                        CurrentReviewItems current = changeRequestFacade.getCurrentReviewItems(run.getChangeRequestId());
-                        Map<String, String> runToReview = runItemToReviewItemIds(run,
-                                current == null ? null : current.reviewVersionId());
+                    ObjectNode judgments = (conditionalItemIds != null && pmJudgments.isEmpty() && coordState.path("pm_judgments").isObject())
+                            ? (ObjectNode) coordState.path("pm_judgments")
+                            : coordState.putObject("pm_judgments");
+                    CurrentReviewItems current = (changeRequestFacade != null && (!pmJudgments.isEmpty() || conditionalItemIds != null))
+                            ? changeRequestFacade.getCurrentReviewItems(run.getChangeRequestId())
+                            : null;
+                    UUID reviewVersionId = current == null ? null : current.reviewVersionId();
+                    if (!pmJudgments.isEmpty() && reviewVersionId != null) {
+                        Map<String, String> runToReview = runItemToReviewItemIds(run, reviewVersionId);
                         runToReview.forEach((runItemId, requestItemId) -> {
                             String label = pmJudgments.get(UUID.fromString(requestItemId));
                             if (label != null) {
                                 judgments.put(runItemId, label);
                             }
                         });
+                    }
+                    if (conditionalItemIds != null) {
+                        List<String> resolvedConditional = resolveAndValidateConditionalItemIds(
+                                run, reviewVersionId, conditionalItemIds, judgments);
+                        ArrayNode conditionalNode = coordState.putArray("conditional_item_ids");
+                        resolvedConditional.forEach(conditionalNode::add);
                     }
                     run.markAgentStale(AgentType.AGENT3);
                     run.setRunStatus(RunStatus.RUNNING);
@@ -937,6 +978,7 @@ public class RunCoordinationService {
         node.put("contract_version", "run-coordination/1");
         node.putArray("questions");
         node.putObject("quote_links");
+        node.putArray("conditional_item_ids");
         node.putNull("quote_source_result_id");
         node.putObject("research_attempts");
         node.put("llm_calls", 0);
@@ -1019,6 +1061,71 @@ public class RunCoordinationService {
         } catch (Exception e) {
             return node.toString();
         }
+    }
+
+    private String canonicalArrayOrEmpty(JsonNode node) {
+        return canonicalJson(node != null && node.isArray() ? node : objectMapper.createArrayNode());
+    }
+
+    private List<String> resolveAndValidateConditionalItemIds(
+            AnalysisRun run, UUID reviewVersionId, List<String> requestedIds, ObjectNode judgments) {
+        if (requestedIds.isEmpty()) {
+            throw invalid("유상 공수·비용 산정으로 전환할 항목을 선택해 주세요.");
+        }
+        JsonNode a1Payload = parse(results.findByRunIdAndResultId(run.getRunId(), run.agent(AgentType.AGENT1).getCurrentResultId())
+                .map(RunResult::getResultPayload).orElse("{}"));
+        JsonNode a2Payload = parse(results.findByRunIdAndResultId(run.getRunId(), run.agent(AgentType.AGENT2).getCurrentResultId())
+                .map(RunResult::getResultPayload).orElse("{}"));
+        Map<String, JsonNode> itemsById = new LinkedHashMap<>();
+        for (JsonNode item : a1Payload.path("items")) {
+            String itemId = item.path("item_id").asText("");
+            if (!itemId.isBlank()) {
+                itemsById.put(itemId, item);
+            }
+        }
+        Map<String, JsonNode> assessmentsById = new LinkedHashMap<>();
+        for (JsonNode assessment : a2Payload.path("assessments")) {
+            String itemId = assessment.path("item_id").asText("");
+            if (!itemId.isBlank()) {
+                assessmentsById.put(itemId, assessment);
+            }
+        }
+        Map<String, String> reviewToRun = new HashMap<>();
+        if (changeRequestFacade != null && reviewVersionId != null) {
+            runItemToReviewItemIds(run, reviewVersionId).forEach((runKey, reqVal) -> reviewToRun.put(reqVal, runKey));
+        }
+        Set<String> resolved = new java.util.LinkedHashSet<>();
+        for (String rawId : requestedIds) {
+            String id = rawId == null ? "" : rawId.trim();
+            String runItemId = itemsById.containsKey(id) ? id : reviewToRun.get(id);
+            if (id.isEmpty() || runItemId == null || !itemsById.containsKey(runItemId)) {
+                throw invalid("조건부 산정 대상 항목을 찾을 수 없습니다: " + id);
+            }
+            if (!"confirmation".equals(itemsById.get(runItemId).path("intent").asText(""))) {
+                throw invalid("확인 질문(confirmation) 항목만 별도 유상 산정으로 전환할 수 있습니다.");
+            }
+            JsonNode assessment = assessmentsById.get(runItemId);
+            String pmLabel = judgments != null ? judgments.path(runItemId).asText("") : "";
+            String effectiveLabel = !pmLabel.isBlank() ? pmLabel
+                    : (assessment != null ? assessment.path("label").asText("") : "");
+            if (!"out_of_scope".equalsIgnoreCase(effectiveLabel)) {
+                throw invalid("계약 범위 외(out_of_scope)로 판단된 항목만 별도 유상 산정으로 전환할 수 있습니다.");
+            }
+            boolean hasVerifiedEvidence = false;
+            if (assessment != null) {
+                for (JsonNode ev : assessment.path("evidence")) {
+                    if (ev.path("verified").asBoolean(false)) {
+                        hasVerifiedEvidence = true;
+                        break;
+                    }
+                }
+            }
+            if (!hasVerifiedEvidence) {
+                throw invalid("검증된 근거가 있는 항목만 별도 유상 산정으로 전환할 수 있습니다.");
+            }
+            resolved.add(runItemId);
+        }
+        return List.copyOf(resolved);
     }
 
     private String digest(String type, Object request) {

@@ -2,6 +2,7 @@ package com.weave.run.controller;
 
 import com.weave.global.auth.CurrentMember;
 import com.weave.run.dto.orchestration.OrchestrationDtos.OrchestrationView;
+import com.weave.run.dto.orchestration.OrchestrationDtos.ReanalyzeRequest;
 import com.weave.run.dto.orchestration.OrchestrationDtos.RecalculateRequest;
 import com.weave.run.dto.orchestration.OrchestrationDtos.StepRequest;
 import com.weave.run.dto.orchestration.OrchestrationDtos.TriggerRequest;
@@ -102,8 +103,11 @@ public class OrchestrationController {
     /** PM의 'AI 재분석': 1차 결과에 PM이 바꾼 내용을 반영해 영향 산정·문서 초안부터 다시 만든다 */
     @PostMapping("/reanalyze")
     public ResponseEntity<OrchestrationView> reanalyze(@PathVariable UUID projectId,
-            @PathVariable UUID changeRequestId, CurrentMember member) {
-        return ResponseEntity.ok(orchestrationBridgeService.reanalyze(projectId, changeRequestId, member.companyMemberId()));
+            @PathVariable UUID changeRequestId,
+            @RequestBody(required = false) ReanalyzeRequest request,
+            CurrentMember member) {
+        return ResponseEntity.ok(orchestrationBridgeService.reanalyze(
+                projectId, changeRequestId, member.companyMemberId(), request));
     }
 
     /** 멈춘 것처럼 보이는 실행을 다시 이어 실행한다 (사람이 할 일이 남은 상태면 아무것도 하지 않는다) */

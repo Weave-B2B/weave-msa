@@ -19,6 +19,7 @@ import com.weave.run.dto.RunDtos.StateChangeReceipt;
 import com.weave.run.dto.RunDtos.UpdateCalculationContextRequest;
 import com.weave.run.dto.orchestration.OrchestrationDtos.CreateRunPayload;
 import com.weave.run.dto.orchestration.OrchestrationDtos.OrchestrationView;
+import com.weave.run.dto.orchestration.OrchestrationDtos.ReanalyzeRequest;
 import com.weave.run.dto.orchestration.OrchestrationDtos.RecalculateRequest;
 import com.weave.run.dto.orchestration.OrchestrationDtos.SupervisorViewResponse;
 import com.weave.run.dto.orchestration.OrchestrationDtos.TriggerRequest;
@@ -352,12 +353,21 @@ public class OrchestrationBridgeService {
      */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public OrchestrationView reanalyze(UUID projectId, UUID changeRequestId, UUID actor) {
+        return reanalyze(projectId, changeRequestId, actor, null);
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public OrchestrationView reanalyze(UUID projectId, UUID changeRequestId, UUID actor, ReanalyzeRequest request) {
         UUID runId = requireRun(projectId, changeRequestId, actor);
         authorizationGateway.assertCanAnalyzeChangeRequest(actor, projectId);
         AnalysisRun run = analysisRunRepository.findById(runId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "분석 Run을 찾을 수 없습니다."));
-        var receipt = runCoordinationService.reanalyze(actor, runId, run.getStateRevision(), "reanalyze-" + UUID.randomUUID(),
-                confirmedJudgments(changeRequestId));
+        List<String> conditionalItemIds = request != null ? request.conditionalItemIds() : null;
+        Map<UUID, String> judgments = confirmedJudgments(changeRequestId);
+        var receipt = conditionalItemIds == null
+                ? runCoordinationService.reanalyze(actor, runId, run.getStateRevision(), "reanalyze-" + UUID.randomUUID(), judgments)
+                : runCoordinationService.reanalyze(actor, runId, run.getStateRevision(), "reanalyze-" + UUID.randomUUID(),
+                        judgments, conditionalItemIds);
         return buildOrchestrationView(runId, execute(actor, runId, (int) receipt.stateRevision()));
     }
 
@@ -484,6 +494,14 @@ public class OrchestrationBridgeService {
                     }
                     for (String field : List.of("pricing", "plan_detail", "impact_workbook", "work_activity")) {
                         if (node.hasNonNull(field)) estimateSummary.put(field, objectMapper.convertValue(node.get(field), Object.class));
+                    }
+                    if (node.hasNonNull("status")) {
+                        estimateSummary.put("resultStatus", node.get("status").asText());
+                    }
+                    JsonNode conditionalIds = node.path("source").path("conditional_item_ids");
+                    if (conditionalIds.isArray()) {
+                        estimateSummary.put("conditional_item_ids",
+                                objectMapper.convertValue(conditionalIds, new TypeReference<List<String>>() {}));
                     }
                 } catch (Exception e) {
                     log.warn("Agent 3 결과 파싱 실패: {}", e.getMessage());
