@@ -1,0 +1,15 @@
+# 신규 변경 요청 알림
+
+사이드바 "변경 요청" 숫자·GNB 알림·수신함 NEW 표시에 쓴다. 현재 회사 구성원 기준으로 저장한다.
+
+## 신규 기준
+- 회사 구성원이 된 뒤(identity `joined-at`) 등록되고, 아직 열지 않았고, 끝나지 않은(CLOSED·CANCELLED·DISMISSED 제외) 요청.
+- 휴지통 요청은 세지 않는다. 직접 등록(`POST /projects/{id}/change-requests`)한 요청은 등록자에게 읽음으로 저장한다(메일 수집은 해당 없음).
+
+## API
+- `PUT /api/v1/projects/{projectId}/change-requests/{changeRequestId}/view` → 204. 조회 권한 필요, 중복 저장 없음.
+- `GET /api/v1/change-requests/new-count` → `200 {"count": n}`. 참여 중인 프로젝트 전체.
+- 목록(`GET /projects/{id}/change-requests`, `GET /change-requests`) Item에 `isNew`를 추가한다.
+
+## 저장
+- `change_request_view` (V13): 구성원·요청별 읽음 시각. 요청 완전 삭제 시 함께 지운다.

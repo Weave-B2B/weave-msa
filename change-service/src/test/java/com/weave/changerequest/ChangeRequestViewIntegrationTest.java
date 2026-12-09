@@ -6,6 +6,7 @@ import static org.mockito.Mockito.when;
 import com.weave.change.integration.ChangeIdentityGateway;
 import com.weave.changerequest.entity.ChangeRequest;
 import com.weave.changerequest.repository.ChangeRequestRepository;
+import com.weave.changerequest.service.ChangeRequestTrashService;
 import com.weave.changerequest.service.ChangeRequestViewService;
 import com.weave.changeservice.ChangeServiceApplication;
 import java.util.List;
@@ -27,7 +28,9 @@ import org.springframework.transaction.annotation.Transactional;
 class ChangeRequestViewIntegrationTest {
     @Autowired private ChangeRequestRepository changeRequestRepository;
     @Autowired private ChangeRequestViewService viewService;
+    @Autowired private ChangeRequestTrashService trashService;
     @MockitoBean private ChangeIdentityGateway identity;
+    @MockitoBean private com.weave.change.integration.ChangeProjectGateway project;
 
     @Test
     void countsOnlyUnviewedOpenRequestsCreatedAfterJoining() {
@@ -49,6 +52,13 @@ class ChangeRequestViewIntegrationTest {
 
         assertThat(viewService.countNew(memberId)).isZero();
         assertThat(viewService.newIds(memberId, List.of(old, fresh, closed))).isEmpty();
+
+        // 누가 연 요청도 완전 삭제할 수 있다 (읽음 기록을 함께 지운다)
+        when(project.findMembershipContext(projectId)).thenReturn(java.util.Optional.of(
+                new com.weave.change.integration.ChangeProjectGateway.ProjectMembershipContext(projectId, UUID.randomUUID())));
+        trashService.delete(projectId, fresh.getChangeRequestId(), memberId);
+        trashService.purge(projectId, fresh.getChangeRequestId(), memberId);
+        assertThat(changeRequestRepository.findById(fresh.getChangeRequestId())).isEmpty();
     }
 
     private ChangeRequest save(UUID projectId, String number, String status, java.time.OffsetDateTime createdAt, UUID memberId) {
