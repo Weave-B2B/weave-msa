@@ -1,0 +1,142 @@
+package com.weave.mail.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.weave.change.integration.ChangeIdentityGateway;
+import com.weave.change.integration.ChangeIdentityGateway.ChangeRequestAction;
+import com.weave.changerequest.entity.ChangeRequest;
+import com.weave.changerequest.entity.RequestSource;
+import com.weave.changerequest.repository.ChangeRequestRepository;
+import com.weave.changerequest.repository.RequestSourceRepository;
+import com.weave.global.auth.CompanyRole;
+import com.weave.global.auth.CurrentMember;
+import com.weave.global.exception.BusinessException;
+import com.weave.mail.entity.ChangeRequestMailReply;
+import com.weave.mail.exception.MailErrorCode;
+import com.weave.mail.facade.GmailDraftFacade;
+import com.weave.mail.facade.GmailDraftFacade.ReplySendResult;
+import com.weave.mail.repository.ChangeRequestMailReplyRepository;
+import com.weave.mail.service.ChangeRequestMailReplyStore.Reservation;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class ChangeRequestMailServiceTest {
+
+    private final ChangeIdentityGateway identityGateway = mock(ChangeIdentityGateway.class);
+    private final ChangeRequestRepository changeRequestRepository = mock(ChangeRequestRepository.class);
+    private final RequestSourceRepository requestSourceRepository = mock(RequestSourceRepository.class);
+    private final GmailDraftFacade gmailDraftFacade = mock(GmailDraftFacade.class);
+    private final ChangeRequestMailReplyStore replyStore = mock(ChangeRequestMailReplyStore.class);
+    private final ChangeRequestMailReplyRepository replyRepository = mock(ChangeRequestMailReplyRepository.class);
+
+    private final ChangeRequestMailService service = new ChangeRequestMailService(
+            identityGateway,
+            changeRequestRepository,
+            requestSourceRepository,
+            gmailDraftFacade,
+            replyStore,
+            replyRepository
+    );
+
+    private final UUID companyId = UUID.randomUUID();
+    private final UUID memberId = UUID.randomUUID();
+    private final UUID projectId = UUID.randomUUID();
+    private final UUID changeRequestId = UUID.randomUUID();
+    private final CurrentMember member = new CurrentMember(UUID.randomUUID(), companyId, memberId, CompanyRole.PM);
+
+    @BeforeEach
+    void setUp() {
+        var cr = mock(ChangeRequest.class);
+        when(cr.getProjectId()).thenReturn(projectId);
+        when(changeRequestRepository.findActiveById(changeRequestId)).thenReturn(Optional.of(cr));
+    }
+
+    @Test
+    void sendReplySucceedsAndRecordsSentStatus() {
+        var source = mock(RequestSource.class);
+        when(source.getExternalThreadId()).thenReturn("thread-abc");
+        when(source.getReceivedAt()).thenReturn(OffsetDateTime.now());
+        when(requestSourceRepository.findAllByChangeRequestId(changeRequestId)).thenReturn(List.of(source));
+
+        UUID replyId = UUID.randomUUID();
+        when(replyStore.reserve(projectId, changeRequestId, memberId, "key-1", "client@example.com", "회신 제목"))
+                .thenReturn(new Reservation.Reserved(replyId));
+        when(gmailDraftFacade.sendReply(memberId, "client@example.com", "회신 제목", "회신 본문", "thread-abc"))
+                .thenReturn(new ReplySendResult("msg-100", "thread-abc", "pm@weave.test"));
+        OffsetDateTime sentAt = OffsetDateTime.now();
+        when(replyStore.markSent(replyId, "pm@weave.test", "msg-100", "thread-abc")).thenReturn(sentAt);
+
+        var result = service.sendReply(member, projectId, changeRequestId,
+                " client@example.com ", " 회신 제목 ", "회신 본문", "key-1");
+
+        verify(identityGateway).assertChangeRequestPermission(memberId, projectId, ChangeRequestAction.UPDATE);
+        verify(gmailDraftFacade).requireCompose(memberId);
+        assertThat(result.messageId()).isEqualTo("msg-100");
+        assertThat(result.threadId()).isEqualTo("thread-abc");
+        assertThat(result.fromEmail()).isEqualTo("pm@weave.test");
+        assertThat(result.alreadySent()).isFalse();
+        assertThat(result.sentAt()).isEqualTo(sentAt);
+    }
+
+    @Test
+    void duplicateIdempotencyKeyReturnsAlreadySentWithoutCallingGmail() {
+        var existing = ChangeRequestMailReply.startSending(
+                projectId, changeRequestId, memberId, "key-dup", "client@example.com", "제목", OffsetDateTime.now());
+        OffsetDateTime sentAt = OffsetDateTime.now();
+        existing.markSent("pm@weave.test", "msg-prev", "thread-prev", sentAt);
+        when(replyStore.reserve(projectId, changeRequestId, memberId, "key-dup", "client@example.com", "제목"))
+                .thenReturn(new Reservation.AlreadySent(existing));
+
+        var result = service.sendReply(member, projectId, changeRequestId,
+                "client@example.com", "제목", "본문", "key-dup");
+
+        assertThat(result.alreadySent()).isTrue();
+        assertThat(result.messageId()).isEqualTo("msg-prev");
+        verify(gmailDraftFacade, never()).sendReply(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void gmailFailureMarksReplyFailedAndRethrows() {
+        when(requestSourceRepository.findAllByChangeRequestId(changeRequestId)).thenReturn(List.of());
+        UUID replyId = UUID.randomUUID();
+        when(replyStore.reserve(projectId, changeRequestId, memberId, "key-fail", "client@example.com", "제목"))
+                .thenReturn(new Reservation.Reserved(replyId));
+        when(gmailDraftFacade.sendReply(eq(memberId), eq("client@example.com"), eq("제목"), eq("본문"), eq(null)))
+                .thenThrow(new BusinessException(MailErrorCode.GMAIL_UNAVAILABLE));
+
+        assertThatThrownBy(() -> service.sendReply(member, projectId, changeRequestId,
+                "client@example.com", "제목", "본문", "key-fail"))
+                .isInstanceOf(BusinessException.class)
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(MailErrorCode.GMAIL_UNAVAILABLE);
+
+        verify(replyStore).markFailed(replyId, "MAIL_GMAIL_UNAVAILABLE");
+    }
+
+    @Test
+    void createDraftUsesLatestExternalThreadId() {
+        var source = mock(RequestSource.class);
+        when(source.getExternalThreadId()).thenReturn("thread-draft");
+        when(source.getReceivedAt()).thenReturn(OffsetDateTime.now());
+        when(requestSourceRepository.findAllByChangeRequestId(changeRequestId)).thenReturn(List.of(source));
+        when(gmailDraftFacade.createReplyDraft(memberId, "client@example.com", "제목", "본문", "thread-draft"))
+                .thenReturn("draft-55");
+
+        var result = service.createDraft(member, projectId, changeRequestId,
+                "client@example.com", "제목", "본문");
+
+        assertThat(result.draftId()).isEqualTo("draft-55");
+        assertThat(result.threadId()).isEqualTo("thread-draft");
+    }
+}

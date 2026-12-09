@@ -24,6 +24,7 @@ import com.google.api.services.gmail.model.WatchResponse;
 import com.weave.mail.config.GmailProperties;
 import com.weave.mail.exception.GmailApiException;
 import com.weave.mail.exception.GmailHistoryExpiredException;
+import com.weave.mail.exception.GmailInsufficientScopeException;
 import com.weave.mail.exception.GmailTokenRevokedException;
 import java.io.IOException;
 import java.math.BigInteger;
@@ -57,12 +58,34 @@ public class GmailApiClient {
 
     /** 초안만 생성한다. 실제 발송 API는 호출하지 않는다. */
     public String createDraft(String refreshToken, String rawMessage) {
+        return createDraft(refreshToken, rawMessage, null);
+    }
+
+    /** 스레드 연결이 있는 경우 threadId를 포함해 초안을 생성한다. */
+    public String createDraft(String refreshToken, String rawMessage, String threadId) {
+        Message message = new Message().setRaw(rawMessage);
+        if (threadId != null && !threadId.isBlank()) {
+            message.setThreadId(threadId.strip());
+        }
         Draft draft = call(refreshToken, gmail -> gmail.users().drafts().create(USER,
-                new Draft().setMessage(new Message().setRaw(rawMessage))).execute());
+                new Draft().setMessage(message)).execute());
         if (draft.getId() == null || draft.getId().isBlank()) {
             throw new GmailApiException("Gmail 초안 식별자를 받지 못했습니다.", null);
         }
         return draft.getId();
+    }
+
+    /** Gmail API(users.messages.send)로 메일을 실제 발송한다. */
+    public SentMessageResult sendMessage(String refreshToken, String rawMessage, String threadId) {
+        Message message = new Message().setRaw(rawMessage);
+        if (threadId != null && !threadId.isBlank()) {
+            message.setThreadId(threadId.strip());
+        }
+        Message sent = call(refreshToken, gmail -> gmail.users().messages().send(USER, message).execute());
+        if (sent.getId() == null || sent.getId().isBlank()) {
+            throw new GmailApiException("Gmail 발송 메시지 식별자를 받지 못했습니다.", null);
+        }
+        return new SentMessageResult(sent.getId(), sent.getThreadId());
     }
 
     /** 오프라인 접근(refresh token)과 동의 화면을 강제한 인가 URL. loginHint가 있으면 그 계정을 미리 고른다(재연결) */
@@ -215,6 +238,9 @@ public class GmailApiClient {
             if (e.getStatusCode() == 401) {
                 throw new GmailTokenRevokedException("Gmail 접근 거부(401)");
             }
+            if (e.getStatusCode() == 403 && isInsufficientScope(e)) {
+                throw new GmailInsufficientScopeException("Gmail 권한 부족(403)", e);
+            }
             throw new GmailApiException("Gmail API 오류 status=" + e.getStatusCode(), e);
         } catch (IOException e) {
             throw new GmailApiException("Gmail API 통신 실패", e);
@@ -258,6 +284,18 @@ public class GmailApiClient {
         }
     }
 
+    private static boolean isInsufficientScope(GoogleJsonResponseException e) {
+        if (e.getDetails() != null && e.getDetails().getErrors() != null) {
+            boolean matched = e.getDetails().getErrors().stream()
+                    .anyMatch(err -> "insufficientPermissions".equalsIgnoreCase(err.getReason()));
+            if (matched) {
+                return true;
+            }
+        }
+        String msg = e.getMessage();
+        return msg != null && (msg.contains("insufficientPermissions") || msg.contains("Insufficient Permission"));
+    }
+
     private Gmail gmail(String accessToken) {
         return new Gmail.Builder(TRANSPORT, JSON,
                 request -> request.getHeaders().setAuthorization("Bearer " + accessToken))
@@ -284,5 +322,8 @@ public class GmailApiClient {
     }
 
     public record HistoryResult(List<String> messageIds, long latestHistoryId) {
+    }
+
+    public record SentMessageResult(String messageId, String threadId) {
     }
 }
