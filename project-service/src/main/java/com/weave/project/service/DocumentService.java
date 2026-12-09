@@ -75,6 +75,7 @@ public class DocumentService {
     @Transactional
     public DocumentCreateResponse create(UUID projectId, CurrentMember member, DocumentCreateRequest request) {
         Project project = accessChecker.getProjectAsPmForUpdate(projectId, member);
+        rejectImmediateBaselineApply(request.documentType(), request.baselineApply());
         FileObject file = request.documentType().isImpactOnly()
                 ? fileObjectService.getImpactWorkbookFile(project, request.fileObjectId())
                 : fileObjectService.getContractDocumentFile(project, request.fileObjectId());
@@ -89,7 +90,7 @@ public class DocumentService {
         DocumentVersion version = documentVersionRepository.save(DocumentVersion.create(document, file, 1,
                 targetApproval, request.documentEffectiveDate(),
                 request.versionNote(), member.companyMemberId()));
-        return afterVersionCreated(project, version, request.baselineApply(), member);
+        return afterVersionCreated(version);
     }
 
     /** A-13 새 버전 등록 (이 프로젝트의 PM) */
@@ -98,6 +99,7 @@ public class DocumentService {
                                              DocumentVersionCreateRequest request) {
         Project project = accessChecker.getProjectAsPmForUpdate(projectId, member);
         Document document = getDocument(project, documentId);
+        rejectImmediateBaselineApply(document.getDocumentType(), request.baselineApply());
         FileObject file = document.getDocumentType().isImpactOnly()
                 ? fileObjectService.getImpactWorkbookFile(project, request.fileObjectId())
                 : fileObjectService.getContractDocumentFile(project, request.fileObjectId());
@@ -109,7 +111,7 @@ public class DocumentService {
         DocumentVersion version = documentVersionRepository.save(DocumentVersion.create(document, file, versionNo,
                 targetApproval, request.documentEffectiveDate(),
                 request.versionNote(), member.companyMemberId()));
-        return afterVersionCreated(project, version, request.baselineApply(), member);
+        return afterVersionCreated(version);
     }
 
     /**
@@ -419,20 +421,23 @@ public class DocumentService {
         return prefix + String.format("%03d", max + 1);
     }
 
-    private DocumentCreateResponse afterVersionCreated(Project project, DocumentVersion version,
-                                                       BaselineApplyRequest apply, CurrentMember member) {
-        UUID createdBaselineId = null;
-        if (version.getDocument().getDocumentType().isImpactOnly()) {
-            if (apply != null) throw new BusinessException(com.weave.global.exception.GlobalErrorCode.INVALID_INPUT,
+    private void rejectImmediateBaselineApply(DocumentType type, BaselineApplyRequest apply) {
+        if (apply == null) {
+            return;
+        }
+        if (type.isImpactOnly()) {
+            throw new BusinessException(com.weave.global.exception.GlobalErrorCode.INVALID_INPUT,
                     "일정·공수 자료는 계약 판단 기준선에 포함할 수 없습니다.");
-            return DocumentCreateResponse.of(version, null);
         }
-        if (apply != null) {
-            createdBaselineId = baselineService.createWithNewVersion(project, version, apply.roleOrDefault(),
-                    apply.baselineEffectiveDate(), apply.changeReason(), member.companyMemberId()).baselineId();
+        throw new BusinessException(ProjectErrorCode.BASELINE_DOCUMENT_NOT_READY,
+                "문서를 먼저 등록하고 색인이 완료된 후 기준선에 추가해 주세요.");
+    }
+
+    private DocumentCreateResponse afterVersionCreated(DocumentVersion version) {
+        if (!version.getDocument().getDocumentType().isImpactOnly()) {
+            ingestRequester.request(version);   // 커밋 후 처리됨 (DocumentIngestEventListener)
         }
-        ingestRequester.request(version);   // 커밋 후 처리됨 (DocumentIngestEventListener)
-        return DocumentCreateResponse.of(version, createdBaselineId);
+        return DocumentCreateResponse.of(version, null);
     }
 
     private List<DocumentVersionResponse> toVersionResponses(List<DocumentVersion> versions) {

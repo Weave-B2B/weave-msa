@@ -102,7 +102,7 @@ public class BaselineService {
         }
         Set<UUID> carried = findActive(project).map(current -> baselineDocumentRepository.findWithVersionByBaseline(current).stream()
                 .map(bd -> bd.getDocumentVersion().getDocumentVersionId()).collect(Collectors.toSet())).orElse(Set.of());
-        rejectFailedExtraction(project, request.resolvedDocuments(), carried);
+        requireReadyForNewDocuments(project, request.resolvedDocuments(), carried);
         if (request.confirms()) {
             confirmBaselineVersions(project, request.resolvedDocuments());
         }
@@ -130,6 +130,7 @@ public class BaselineService {
     @Transactional
     public BaselineCreateResponse createWithNewVersion(Project project, DocumentVersion newVersion, JudgmentRole role,
                                                        LocalDate effectiveDate, String changeReason, UUID createdBy) {
+        requireReady(List.of(newVersion));
         UUID documentId = newVersion.getDocument().getDocumentId();
         List<BaselineDocumentInput> inputs = new ArrayList<>();
         findActive(project).ifPresent(current -> baselineDocumentRepository.findWithVersionByBaseline(current).stream()
@@ -143,6 +144,7 @@ public class BaselineService {
     @Transactional
     public BaselineCreateResponse createWithNewVersionFromAgreement(Project project, DocumentVersion version,
             BaselineChangeRequest change, UUID createdBy) {
+        requireReady(List.of(version));
         UUID documentId = version.getDocument().getDocumentId();
         List<BaselineDocumentInput> inputs = new ArrayList<>();
         findActive(project).ifPresent(current -> baselineDocumentRepository.findWithVersionByBaseline(current).stream()
@@ -173,7 +175,7 @@ public class BaselineService {
                         documents.stream().anyMatch(d -> d.roleOrDefault() == JudgmentRole.BASELINE))
                 : accessChecker.getProjectAsPmForUpdate(projectId, member);
         Baseline current = getCurrentBaseline(project, baselineId);
-        rejectFailedExtraction(project, documents, Set.of());
+        requireReadyForNewDocuments(project, documents, Set.of());
         if (confirm) {
             confirmBaselineVersions(project, documents);
         }
@@ -447,22 +449,20 @@ public class BaselineService {
         return baseline;
     }
 
-    /** 프로젝트 안의 버전을 요청 순서대로. 같은 버전·같은 문서가 두 번 있으면 오류 */
-    /**
-     * 추출(색인)에 실패한 문서 버전은 새로 넣지 못한다 (#142). AI가 읽을 내용이 없어 근거로 쓰이지 않기 때문이다.
-     * 색인 대기·처리 중인 버전은 끝나면 쓰이므로 경고만 한다(processingWarnings).
-     * carried: 이미 현재 기준선에 있던 버전 — 새 기준선으로 옮길 때는 막지 않는다(빼기는 removeDocument).
-     */
-    private void rejectFailedExtraction(Project project, List<BaselineDocumentInput> inputs, Set<UUID> carried) {
+    /** 기존 기준선에서 승계하는 버전은 유지하고, 신규 편입 버전에 색인 완료를 요구한다. */
+    private void requireReadyForNewDocuments(Project project, List<BaselineDocumentInput> inputs, Set<UUID> carried) {
         List<BaselineDocumentInput> added = inputs.stream().filter(i -> !carried.contains(i.documentVersionId())).toList();
-        if (added.isEmpty()) {
-            return;
+        if (!added.isEmpty()) {
+            requireReady(resolveVersions(project, added));
         }
-        boolean failed = documentVersionRepository.findAllInProject(
-                        added.stream().map(BaselineDocumentInput::documentVersionId).toList(), project).stream()
-                .anyMatch(v -> v.getExtractionStatus() == ProcessingStatus.FAILED);
-        if (failed) {
+    }
+
+    private void requireReady(List<DocumentVersion> versions) {
+        if (versions.stream().anyMatch(v -> v.getExtractionStatus() == ProcessingStatus.FAILED)) {
             throw new BusinessException(ProjectErrorCode.BASELINE_DOCUMENT_EXTRACTION_FAILED);
+        }
+        if (versions.stream().anyMatch(v -> v.getExtractionStatus() != ProcessingStatus.READY)) {
+            throw new BusinessException(ProjectErrorCode.BASELINE_DOCUMENT_NOT_READY);
         }
     }
 

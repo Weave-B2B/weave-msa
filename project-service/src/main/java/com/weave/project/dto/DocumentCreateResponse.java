@@ -8,7 +8,7 @@ import java.util.UUID;
 /**
  * A-12·A-13 응답.
  *
- * @param createdBaselineId 기준선 옵션으로 만든 새 기준선 ID (옵션이 없으면 null)
+ * @param createdBaselineId 이전 API 응답과의 호환을 위해 유지하며, 문서 등록 응답에서는 null
  */
 public record DocumentCreateResponse(
         UUID documentId,

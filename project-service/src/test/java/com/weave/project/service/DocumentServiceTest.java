@@ -3,7 +3,6 @@ package com.weave.project.service;
 import com.weave.global.auth.CompanyRole;
 import com.weave.global.auth.CurrentMember;
 import com.weave.project.dto.BaselineApplyRequest;
-import com.weave.project.dto.BaselineCreateResponse;
 import com.weave.project.dto.DocumentCreateRequest;
 import com.weave.project.dto.DocumentCreateResponse;
 import com.weave.project.dto.DocumentVersionCreateRequest;
@@ -131,21 +130,23 @@ class DocumentServiceTest {
     }
 
     @Test
-    void 기준선_옵션을_주면_새_기준선을_만든다() {
-        when(documentRepository.findCodesStartingWith(project, "APV-%")).thenReturn(List.of());
-        UUID newBaselineId = UUID.randomUUID();
-        when(baselineService.createWithNewVersion(eq(project), any(DocumentVersion.class), eq(JudgmentRole.REFERENCE),
-                any(), any(), eq(pm.companyMemberId())))
-                .thenReturn(new BaselineCreateResponse(newBaselineId, 2, null, 0, List.of()));
+    void 문서_등록과_새_버전_등록에서_즉시_기준선_편입을_거절한다() {
+        var apply = new BaselineApplyRequest(JudgmentRole.REFERENCE, null, null);
+        var document = Document.create(project, "계약서", DocumentType.CONTRACT, "CTR-001", pm.companyMemberId());
+        UUID documentId = UUID.randomUUID();
+        when(documentRepository.findByDocumentIdAndProjectAndDeletedAtIsNull(documentId, project))
+                .thenReturn(java.util.Optional.of(document));
 
-        DocumentCreateResponse response = service.create(project.getProjectId(), pm,
-                new DocumentCreateRequest("고객 검수 회신", DocumentType.APPROVAL_EVIDENCE, fileId,
-                        DocumentApprovalStatus.APPROVED, null, new BaselineApplyRequest(JudgmentRole.REFERENCE, null, null)));
+        var createError = org.junit.jupiter.api.Assertions.assertThrows(com.weave.global.exception.BusinessException.class,
+                () -> service.create(project.getProjectId(), pm, new DocumentCreateRequest("계약서",
+                        DocumentType.CONTRACT, fileId, DocumentApprovalStatus.APPROVED, null, apply)));
+        var versionError = org.junit.jupiter.api.Assertions.assertThrows(com.weave.global.exception.BusinessException.class,
+                () -> service.addVersion(project.getProjectId(), documentId, pm,
+                        new com.weave.project.dto.DocumentVersionCreateRequest(fileId, DocumentApprovalStatus.APPROVED, null, null, apply)));
 
-        assertEquals("APV-001", response.documentCode());
-        assertEquals(newBaselineId, response.createdBaselineId());
-        verify(baselineService).createWithNewVersion(eq(project), any(DocumentVersion.class), eq(JudgmentRole.REFERENCE),
-                any(), any(), eq(pm.companyMemberId()));
+        assertEquals(com.weave.project.exception.ProjectErrorCode.BASELINE_DOCUMENT_NOT_READY, createError.getErrorCode());
+        assertEquals(createError.getErrorCode(), versionError.getErrorCode());
+        org.mockito.Mockito.verifyNoInteractions(ingestRequester, baselineService, documentVersionRepository);
     }
     @Test
     void 일정엑셀은_원본저장_상태이며_색인요청과_기준선_생성을_하지_않는다() {

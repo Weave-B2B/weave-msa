@@ -16,7 +16,7 @@ import java.util.UUID;
  *
  * @param documentApprovalStatus 비우면 DRAFT (화면 "검토 중")
  * @param documentEffectiveDate  화면 "기준 적용일"
- * @param baselineApply          함께 기준선에 넣을 때 (선택)
+ * @param baselineApply          즉시 기준선 편입은 지원하지 않으므로 null로 전달
  */
 public record DocumentCreateRequest(
         @NotBlank @Size(max = 500) String documentTitle,
