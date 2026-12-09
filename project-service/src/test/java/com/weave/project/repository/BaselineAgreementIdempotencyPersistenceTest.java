@@ -58,6 +58,7 @@ class BaselineAgreementIdempotencyPersistenceTest {
                 "agreement.pdf", "application/pdf", 1, "a".repeat(64), FilePurpose.CONTRACT_DOCUMENT, member));
         DocumentVersion version = em.persistAndFlush(DocumentVersion.create(document, file, 1,
                 DocumentApprovalStatus.APPROVED, null, member));
+        version.markProcessingReady("qa", 1);
         em.flush();
         em.clear();
 

@@ -203,6 +203,9 @@ class BaselineServiceTest {
         DocumentVersion version = DocumentVersion.create(document, mock(FileObject.class), no, status, null,
                 pm.companyMemberId());
         ReflectionTestUtils.setField(version, "documentVersionId", UUID.randomUUID());
+        if (!document.getDocumentType().isImpactOnly()) {
+            version.markProcessingReady("v1", 1);
+        }
         return version;
     }
     @Test
@@ -338,6 +341,41 @@ class BaselineServiceTest {
             List<UUID> ids = invocation.getArgument(0);
             return java.util.Arrays.stream(versions).filter(v -> ids.contains(v.getDocumentVersionId())).toList();
         });
+    }
+
+    @Test
+    void 색인_대기_문서는_편입할_수_없고_재시도_완료_후에는_추가할_수_있다() {
+        Baseline current = baseline(1);
+        when(baselineRepository.findFirstByProjectAndBaselineStatus(project, BaselineStatus.ACTIVE)).thenReturn(Optional.of(current));
+        when(baselineRepository.findMaxVersionNo(project)).thenReturn(1);
+        DocumentVersion pending = version(document("계약서", DocumentType.CONTRACT), 1, DocumentApprovalStatus.APPROVED);
+        pending.requestProcessing();
+        inProject(pending);
+        var inputs = List.of(new BaselineDocumentInput(pending.getDocumentVersionId(), JudgmentRole.REFERENCE));
+
+        var createError = assertThrows(BusinessException.class, () -> service.create(project.getProjectId(), pm,
+                new BaselineCreateRequest(inputs, null, null, null, null)));
+        var addError = assertThrows(BusinessException.class, () -> service.addDocuments(project.getProjectId(),
+                current.getBaselineId(), pm, inputs, null, null));
+        assertEquals(ProjectErrorCode.BASELINE_DOCUMENT_NOT_READY, createError.getErrorCode());
+        assertEquals(createError.getErrorCode(), addError.getErrorCode());
+        var agreementError = assertThrows(BusinessException.class, () -> service.createWithNewVersion(project,
+                pending, JudgmentRole.BASELINE, null, "변경 합의", pm.companyMemberId()));
+        assertEquals(createError.getErrorCode(), agreementError.getErrorCode());
+        var finalAgreementError = assertThrows(BusinessException.class, () -> service.createWithNewVersionFromAgreement(
+                project, pending, new BaselineChangeRequest(LocalDate.of(2026, 11, 26), "합의 반영"), pm.companyMemberId()));
+        assertEquals(createError.getErrorCode(), finalAgreementError.getErrorCode());
+        org.mockito.Mockito.verify(baselineRepository, org.mockito.Mockito.never()).save(any());
+
+        pending.markProcessingFailed(com.weave.project.entity.enums.ProcessingFailedStage.EXTRACT,
+                "EXTRACT_FAILED", "추출 실패", true, "v1");
+        var failedError = assertThrows(BusinessException.class, () -> service.addDocuments(project.getProjectId(),
+                current.getBaselineId(), pm, inputs, null, null));
+        assertEquals(ProjectErrorCode.BASELINE_DOCUMENT_EXTRACTION_FAILED, failedError.getErrorCode());
+        pending.requestProcessing();
+        pending.markProcessingReady("v1", 1);
+        assertEquals(2, service.addDocuments(project.getProjectId(), current.getBaselineId(), pm,
+                inputs, null, null).baselineVersionNo());
     }
 
     @Test
