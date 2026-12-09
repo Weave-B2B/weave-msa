@@ -130,6 +130,7 @@ class InternalProjectAccessControllerTest {
         when(facade.addProjectMemberForNewProject(company, project, member, ProjectRole.PM, actor)).thenReturn(projectMember);
         when(facade.getProjectRole(project, member)).thenReturn(java.util.Optional.of(ProjectRole.PM));
         when(facade.getProjectIdsOf(member)).thenReturn(Set.of(project));
+        when(facade.getMemberJoinedAt(member)).thenReturn(java.time.OffsetDateTime.parse("2026-11-01T09:00:00Z"));
         when(facade.getProjectManagers(List.of(project))).thenReturn(Map.of(project,
                 List.of(new MemberSummary(member, "Ada", "ada@example.com"))));
         String token = "X-Internal-Token";
@@ -141,6 +142,8 @@ class InternalProjectAccessControllerTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("PM"));
         mvc.perform(get("/internal/v1/auth/members/" + member + "/project-ids").header(token, TOKEN))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0]").value(project.toString()));
+        mvc.perform(get("/internal/v1/auth/members/" + member + "/joined-at").header(token, TOKEN))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.joinedAt").value(org.hamcrest.Matchers.startsWith("2026-11-01T09:00")));
         mvc.perform(post("/internal/v1/auth/project-managers/query").header(token, TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"projectIds\":[\"" + project + "\"]}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$['" + project + "'][0].companyMemberId").value(member.toString()))

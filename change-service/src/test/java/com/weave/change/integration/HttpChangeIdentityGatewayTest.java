@@ -54,6 +54,14 @@ class HttpChangeIdentityGatewayTest {
         assertEquals("/internal/v1/auth/members/" + member + "/project-ids", path.get());
     }
 
+    @Test @DisplayName("회원 가입 시각을 identity의 joined-at 경로에서 조회한다")
+    void getsJoinedAtFromIdentityContract() throws Exception {
+        UUID member = UUID.randomUUID();
+        start(200, "{\"joinedAt\":\"2026-11-01T09:00:00Z\"}");
+        assertEquals(OffsetDateTime.parse("2026-11-01T09:00:00Z").toInstant(), gateway().getMemberJoinedAt(member).toInstant());
+        assertEquals("/internal/v1/auth/members/" + member + "/joined-at", path.get());
+    }
+
     @Test @DisplayName("원격 403을 그대로 전달한다")
     void mapsForbidden() throws Exception { start(403, "{\"code\":\"GLOBAL_FORBIDDEN\",\"message\":\"m\",\"retryable\":false}"); BusinessException error = assertThrows(BusinessException.class, () -> gateway().assertProjectAccess(UUID.randomUUID(), UUID.randomUUID())); assertEquals("GLOBAL_FORBIDDEN", error.getErrorCode().getCode()); }
 

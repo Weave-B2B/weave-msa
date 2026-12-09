@@ -88,6 +88,7 @@
 - `POST /internal/v1/auth/project-members`: `{companyId, projectId, companyMemberId, role, addedBy}` (`UUID, UUID, UUID, ProjectRole, UUID`)를 받아 `200 {"projectMemberId":"..."}`를 반환한다.
 - `GET /internal/v1/auth/project-members/role?projectId=...&companyMemberId=...`: `200 {"role":"PM"}` 또는 멤버가 없으면 `204`를 반환한다.
 - `GET /internal/v1/auth/members/{companyMemberId}/project-ids`: `200 ["<projectId>"]`를 반환한다.
+- `GET /internal/v1/auth/members/{companyMemberId}/joined-at`: `200 {"joinedAt":"<ISO-8601>"}` 회사 구성원이 된 시각(`company_member.created_at`)을 반환한다. ACTIVE가 아니면 `403`. change-service 신규 변경 요청 알림 기준.
 - `POST /internal/v1/auth/project-managers/query`: `{projectIds:[UUID...]}`를 받아 `200 {"<projectId":[{"companyMemberId":"...","memberName":"...","memberEmail":"..."}]}`를 반환한다.
 - `POST /internal/v1/auth/members/summaries/query`: `{companyMemberIds:[UUID...]}`를 받아 `200 {"<companyMemberId":{"companyMemberId":"...","memberName":"...","memberEmail":"..."}}`를 반환한다. project-service 문서 목록·버전 이력의 `createdByName` 조회에 사용한다. 기존 `GET /internal/v1/auth/members`와 경로가 겹치지 않는다.
 - `GET /internal/v1/auth/projects/{projectId}/approvers`: 프로젝트 소속·미제거·ACTIVE·`canApprove=true` 구성원의 `MemberSummary[]`를 모놀리스 순서대로 반환한다.

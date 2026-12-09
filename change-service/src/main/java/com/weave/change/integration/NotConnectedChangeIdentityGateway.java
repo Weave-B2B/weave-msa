@@ -19,4 +19,6 @@ public class NotConnectedChangeIdentityGateway implements ChangeIdentityGateway 
     public void recordAudit(AuditRecord record) { throw unavailable(); }
     public java.util.List<MemberSummary> getApprovers(UUID projectId) { throw unavailable(); }
     public java.util.Set<UUID> getProjectIdsOf(UUID memberId) { throw unavailable(); }
+    @Override
+    public java.time.OffsetDateTime getMemberJoinedAt(UUID memberId) { throw unavailable(); }
 }
