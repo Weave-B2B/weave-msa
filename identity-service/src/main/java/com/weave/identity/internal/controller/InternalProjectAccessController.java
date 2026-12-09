@@ -100,6 +100,12 @@ public class InternalProjectAccessController {
         return List.copyOf(commonFacade.getProjectIdsOf(companyMemberId));
     }
 
+    @GetMapping("/members/{companyMemberId}/joined-at")
+    public Map<String, String> joinedAt(@PathVariable UUID companyMemberId) {
+        // ISO-8601 문자열로 고정한다 (직렬화 설정에 따라 숫자 타임스탬프로 바뀌지 않게)
+        return Map.of("joinedAt", commonFacade.getMemberJoinedAt(companyMemberId).toString());
+    }
+
     @PostMapping("/project-managers/query")
     public Map<UUID, List<MemberSummary>> managers(@Valid @RequestBody ProjectManagersRequest request) {
         return commonFacade.getProjectManagers(request.projectIds());

@@ -46,7 +46,9 @@ public record ChangeRequestListResponse(
             // 로그인 사용자의 즐겨찾기 여부
             boolean favorite,
             // 수집 메일 의도 분류 결과 (#85). 분류하지 않은 요청(수동 등록 등)은 null
-            IntakeResponse intake
+            IntakeResponse intake,
+            // 로그인 사용자에게 신규(구성원이 된 뒤 등록, 아직 열지 않음)
+            boolean isNew
     ) {
     }
 
