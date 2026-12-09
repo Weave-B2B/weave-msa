@@ -181,6 +181,9 @@ public class ExternalMailIntakeFacade {
         merged.addAll(newItems);
         requestItemService.getObject().save(projectId, changeRequestId, reviewVersionId, actorMemberId,
                 new SaveRequestItemsRequest(expectedItemRevision, reason, merged));
+        if (!newItems.isEmpty()) {
+            requestSourceRepository.markItemChanged(latestSourceId);
+        }
     }
 
     /**
@@ -220,10 +223,11 @@ public class ExternalMailIntakeFacade {
                                  List<ThreadItemChange> changes) {
         Map<UUID, SaveRequestItemsRequest.Item> kept = baseItems(reviewVersionId, latestSourceId);
         List<SaveRequestItemsRequest.Item> added = new ArrayList<>();
+        boolean retracted = false;
         for (ThreadItemChange change : changes) {
             boolean targetExists = change.targetItemId() != null && kept.containsKey(change.targetItemId());
             switch (targetExists ? change.action() : ThreadItemChange.Action.NEW) {
-                case RETRACT -> kept.remove(change.targetItemId());
+                case RETRACT -> retracted |= kept.remove(change.targetItemId()) != null;
                 case UPDATE -> {
                     // 대상 항목을 빼고 새 항목이 그 항목을 잇는다(predecessor) — 이력은 연결되고 항목 키는 새로 받는다
                     kept.remove(change.targetItemId());
@@ -242,6 +246,10 @@ public class ExternalMailIntakeFacade {
         merged.addAll(added);
         requestItemService.getObject().save(projectId, changeRequestId, reviewVersionId, actorMemberId,
                 new SaveRequestItemsRequest(expectedItemRevision, reason, merged));
+        // 항목을 추가·수정·철회했으면 알린다 (인사 등 항목 변화가 없는 회신은 알리지 않는다)
+        if (!added.isEmpty() || retracted) {
+            requestSourceRepository.markItemChanged(latestSourceId);
+        }
     }
 
     /**

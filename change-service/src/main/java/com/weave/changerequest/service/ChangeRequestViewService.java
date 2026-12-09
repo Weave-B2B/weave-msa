@@ -16,10 +16,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 /**
- * 신규 변경 요청 알림 — 회사 구성원이 된 뒤 등록되고 로그인 사용자가 아직 열지 않은 요청이 신규다.
+ * 신규 변경 요청 알림 — 회사 구성원이 된 뒤 등록되고 로그인 사용자가 아직 열지 않은 요청,
+ * 또는 마지막으로 연 뒤에 메일 회신이 들어온 요청이 신규다.
  * 사이드바 "변경 요청" 숫자와 수신함 NEW 표시에 쓴다.
  */
 @Service
@@ -74,14 +74,8 @@ public class ChangeRequestViewService {
         if (content.isEmpty()) {
             return Set.of();
         }
-        var since = commonFacade.getMemberJoinedAt(actorMemberId);
-        Set<UUID> viewed = new HashSet<>(viewRepository.findViewedIds(actorMemberId,
-                content.stream().map(ChangeRequest::getChangeRequestId).toList()));
-        return content.stream()
-                .filter(cr -> cr.getCreatedAt() != null && cr.getCreatedAt().isAfter(since))
-                .filter(cr -> !ProgressStatuses.CLOSED_STATUSES.contains(cr.getProgressStatus()))
-                .map(ChangeRequest::getChangeRequestId)
-                .filter(id -> !viewed.contains(id))
-                .collect(Collectors.toSet());
+        return new HashSet<>(viewRepository.findNewIds(actorMemberId,
+                content.stream().map(ChangeRequest::getChangeRequestId).toList(),
+                ProgressStatuses.CLOSED_STATUSES, commonFacade.getMemberJoinedAt(actorMemberId)));
     }
 }

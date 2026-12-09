@@ -505,4 +505,26 @@ class ExternalMailIntakeFacadeTest {
         when(sourceRepo.findAllByChangeRequestId(crId)).thenReturn(List.of(first));
         assertThat(facade.getThreadSummary(crId)).isNull();
     }
+
+    @Test
+    @DisplayName("신규 알림 표시: 항목을 철회만 한 회신도 남기고, 항목 변화가 없는 회신(인사 등)은 남기지 않는다")
+    void marksSourceWhenReplyChangesItems() {
+        RequestSource older = mock(RequestSource.class);
+        when(older.getRequestSourceId()).thenReturn(UUID.randomUUID());
+        RequestItem filter = item(older, "function", "feature_change", "검색 필터 적용");
+        when(itemRepo.findAllForReview(reviewId)).thenReturn(List.of(filter));
+        var none = new SaveRequestItemsRequest.Item(null, "function", "철회", sourceId, null, null, List.of(), null);
+
+        facade.applyThreadItems(projectId, crId, reviewId, actor, 1L, sourceId, "회신", List.of());
+        facade.applyThreadItems(projectId, crId, reviewId, actor, 2L, sourceId, "회신", List.of(
+                new com.weave.changerequest.dto.ThreadItemChange(
+                        com.weave.changerequest.dto.ThreadItemChange.Action.RETRACT, UUID.randomUUID(), none)));
+        facade.appendRequestItems(projectId, crId, reviewId, actor, 3L, sourceId, "회신", List.of());
+        verify(sourceRepo, org.mockito.Mockito.never()).markItemChanged(sourceId);
+
+        facade.applyThreadItems(projectId, crId, reviewId, actor, 4L, sourceId, "회신", List.of(
+                new com.weave.changerequest.dto.ThreadItemChange(
+                        com.weave.changerequest.dto.ThreadItemChange.Action.RETRACT, filter.getRequestItemId(), none)));
+        verify(sourceRepo).markItemChanged(sourceId);
+    }
 }
