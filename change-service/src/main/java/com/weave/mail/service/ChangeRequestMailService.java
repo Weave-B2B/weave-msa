@@ -2,9 +2,7 @@ package com.weave.mail.service;
 
 import com.weave.change.integration.ChangeIdentityGateway;
 import com.weave.change.integration.ChangeIdentityGateway.ChangeRequestAction;
-import com.weave.changerequest.entity.RequestSource;
-import com.weave.changerequest.repository.ChangeRequestRepository;
-import com.weave.changerequest.repository.RequestSourceRepository;
+import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.global.auth.CurrentMember;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
@@ -14,14 +12,12 @@ import com.weave.mail.facade.GmailDraftFacade;
 import com.weave.mail.repository.ChangeRequestMailReplyRepository;
 import com.weave.mail.service.ChangeRequestMailReplyStore.Reservation;
 import java.time.OffsetDateTime;
-import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.util.StringUtils;
 
 @Slf4j
 @Service
@@ -29,8 +25,7 @@ import org.springframework.util.StringUtils;
 public class ChangeRequestMailService {
 
     private final ChangeIdentityGateway identityGateway;
-    private final ChangeRequestRepository changeRequestRepository;
-    private final RequestSourceRepository requestSourceRepository;
+    private final ChangeRequestFacade changeRequestFacade;
     private final GmailDraftFacade gmailDraftFacade;
     private final ChangeRequestMailReplyStore replyStore;
     private final ChangeRequestMailReplyRepository replyRepository;
@@ -154,16 +149,10 @@ public class ChangeRequestMailService {
             throw new BusinessException(GlobalErrorCode.UNAUTHORIZED);
         }
         identityGateway.assertChangeRequestPermission(member.companyMemberId(), projectId, action);
-        changeRequestRepository.findActiveById(changeRequestId)
-                .filter(cr -> projectId.equals(cr.getProjectId()))
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
+        changeRequestFacade.assertActiveInProject(projectId, changeRequestId);
     }
 
     private String resolveLatestThreadId(UUID changeRequestId) {
-        return requestSourceRepository.findAllByChangeRequestId(changeRequestId).stream()
-                .filter(s -> StringUtils.hasText(s.getExternalThreadId()))
-                .max(Comparator.comparing(RequestSource::getReceivedAt))
-                .map(RequestSource::getExternalThreadId)
-                .orElse(null);
+        return changeRequestFacade.findLatestMailThreadId(changeRequestId);
     }
 }

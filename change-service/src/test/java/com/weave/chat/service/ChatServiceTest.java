@@ -424,6 +424,35 @@ class ChatServiceTest {
         assertThat(res.messages().get(1).presentation()).isEmpty();
     }
 
+    @Test
+    void pastJiraMessage_isMaskedWhenJiraProjectMappingChanged() {
+        UUID projectId = UUID.randomUUID();
+        UUID crId = UUID.randomUUID();
+        UUID memberId = UUID.randomUUID();
+        OffsetDateTime t0 = OffsetDateTime.now(clock);
+
+        ChatThread thread = ChatThread.create(projectId, crId, memberId, t0);
+        ChatMessage userMsg = ChatMessage.userMessage(thread.getThreadId(), null, null, "Jira 현황 알려줘", "c-jira-map", t0);
+        ChatMessage jiraAssistant = ChatMessage.assistantMessage(
+                thread.getThreadId(), userMsg.getMessageId(), null, null,
+                "OLD-31 작업이 진행 중입니다.",
+                List.of(Map.of("sourceType", "JIRA_ISSUE", "referenceId", "OLD-31")),
+                Map.of("includesJiraData", true, "jiraProjectKey", "OLD", "includesInternalCost", false),
+                "COMPLETED", t0.plusSeconds(1)
+        );
+
+        when(threadRepository.findByChangeRequestIdAndCreatedBy(crId, memberId)).thenReturn(Optional.of(thread));
+        when(messageRepository.findByThreadIdOrderByCreatedAtAsc(thread.getThreadId()))
+                .thenReturn(List.of(userMsg, jiraAssistant));
+        when(jiraIntegrationFacade.hasActiveJiraAccess(memberId, projectId)).thenReturn(true);
+        when(jiraIntegrationFacade.getActiveJiraProjectKey(memberId, projectId)).thenReturn("NEW");
+
+        ChatMessagesResponse res = chatService.getMessages(projectId, crId, memberId);
+        assertThat(res.messages().get(1).content()).contains("Jira 연동 해제");
+        assertThat(res.messages().get(1).citations()).isEmpty();
+        assertThat(res.messages().get(1).presentation()).isEmpty();
+    }
+
     private void mockTxTemplate() {
         when(transactionTemplate.execute(any())).thenAnswer(inv -> {
             TransactionCallback<?> cb = inv.getArgument(0);

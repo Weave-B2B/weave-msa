@@ -19,4 +19,16 @@ public class JiraIntegrationFacade {
             return false;
         }
     }
+
+    public String getActiveJiraProjectKey(UUID actorMemberId, UUID projectId) {
+        try {
+            var scope = jiraQueryService.getScope(actorMemberId, projectId);
+            if (!scope.connected() || scope.jiraProjects() == null || scope.jiraProjects().isEmpty()) {
+                return null;
+            }
+            return scope.jiraProjects().get(0);
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
 }

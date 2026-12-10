@@ -14,6 +14,7 @@ import com.weave.changerequest.dto.ReviewQuestionView;
 import com.weave.changerequest.dto.ReviewVersionView;
 import com.weave.changerequest.dto.SaveRequestItemsRequest;
 import com.weave.changerequest.exception.ChangeRequestErrorCode;
+import com.weave.changerequest.entity.RequestSource;
 import com.weave.changerequest.entity.ReviewVersion;
 import com.weave.changerequest.service.RequestItemService;
 import com.weave.changerequest.service.ReviewQueryService;
@@ -29,8 +30,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -69,6 +72,23 @@ public class ChangeRequestFacade {
 
     public com.weave.changerequest.dto.ChangeRequestDetailResponse getDetailForMember(UUID projectId, UUID requestId, UUID actorId) {
         return changeRequestQueryServiceProvider.getObject().getDetail(projectId, requestId, actorId);
+    }
+
+    public void assertActiveInProject(UUID projectId, UUID changeRequestId) {
+        requireId(projectId);
+        requireId(changeRequestId);
+        changeRequestRepository.findActiveById(changeRequestId)
+                .filter(cr -> projectId.equals(cr.getProjectId()))
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
+    }
+
+    public String findLatestMailThreadId(UUID changeRequestId) {
+        requireId(changeRequestId);
+        return requestSourceRepository.findAllByChangeRequestId(changeRequestId).stream()
+                .filter(s -> StringUtils.hasText(s.getExternalThreadId()))
+                .max(Comparator.comparing(RequestSource::getReceivedAt))
+                .map(RequestSource::getExternalThreadId)
+                .orElse(null);
     }
 
     public Map<UUID, ChangeRequestCount> countChangeRequests(

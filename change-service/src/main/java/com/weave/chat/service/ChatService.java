@@ -74,11 +74,14 @@ public class ChatService {
         }
         boolean canViewCost = contextBuilder.canViewInternalCost(projectId, actorMemberId);
         boolean canViewJira = jiraIntegrationFacade.hasActiveJiraAccess(actorMemberId, projectId);
+        String activeJiraProjectKey = canViewJira
+                ? jiraIntegrationFacade.getActiveJiraProjectKey(actorMemberId, projectId)
+                : null;
         OffsetDateTime now = OffsetDateTime.now(clock);
         ChatThread thread = threadOpt.get();
         List<ChatMessageDto> messages = messageRepository.findByThreadIdOrderByCreatedAtAsc(thread.getThreadId())
                 .stream()
-                .map(m -> toDto(m, canViewCost, canViewJira, now))
+                .map(m -> toDto(m, canViewCost, canViewJira, activeJiraProjectKey, now))
                 .toList();
         return new ChatMessagesResponse(thread.getThreadId(), projectId, changeRequestId, messages);
     }
@@ -93,6 +96,9 @@ public class ChatService {
         ChatContextBuilder.BuiltContext built = contextBuilder.build(projectId, changeRequestId, actorMemberId);
         boolean canViewCost = contextBuilder.canViewInternalCost(projectId, actorMemberId);
         boolean canViewJira = jiraIntegrationFacade.hasActiveJiraAccess(actorMemberId, projectId);
+        String activeJiraProjectKey = canViewJira
+                ? jiraIntegrationFacade.getActiveJiraProjectKey(actorMemberId, projectId)
+                : null;
 
         String trimmedQuestion = request.question().trim();
         String clientMsgId = (request.clientMessageId() == null || request.clientMessageId().isBlank())
@@ -115,8 +121,8 @@ public class ChatService {
             OffsetDateTime now = OffsetDateTime.now(clock);
             return new SendChatMessageResponse(
                     prepared.threadId(),
-                    toDto(prepared.userMessage(), canViewCost, canViewJira, now),
-                    toDto(prepared.completedAssistant(), canViewCost, canViewJira, now)
+                    toDto(prepared.userMessage(), canViewCost, canViewJira, activeJiraProjectKey, now),
+                    toDto(prepared.completedAssistant(), canViewCost, canViewJira, activeJiraProjectKey, now)
             );
         }
 
@@ -169,6 +175,9 @@ public class ChatService {
                     .anyMatch(c -> c.sourceType() != null && c.sourceType().startsWith("JIRA_")));
             if (includesJira) {
                 metadata.put("includesJiraData", true);
+                if (activeJiraProjectKey != null) {
+                    metadata.put("jiraProjectKey", activeJiraProjectKey);
+                }
             }
             metadata.put("includesInternalCost", includesCost);
 
@@ -197,8 +206,8 @@ public class ChatService {
         boolean responseCanViewJira = canViewJira || aiResponse.usedJira();
         return new SendChatMessageResponse(
                 prepared.threadId(),
-                toDto(prepared.userMessage(), canViewCost, responseCanViewJira, now),
-                toDto(savedAssistant, canViewCost, responseCanViewJira, now)
+                toDto(prepared.userMessage(), canViewCost, responseCanViewJira, activeJiraProjectKey, now),
+                toDto(savedAssistant, canViewCost, responseCanViewJira, activeJiraProjectKey, now)
         );
     }
 
@@ -367,9 +376,18 @@ public class ChatService {
         return false;
     }
 
-    private ChatMessageDto toDto(ChatMessage m, boolean canViewCost, boolean canViewJira, OffsetDateTime now) {
+    private boolean isJiraMappingMismatch(ChatMessage m, String activeJiraProjectKey) {
+        Map<String, Object> meta = m.getMetadata();
+        if (meta == null || activeJiraProjectKey == null) {
+            return false;
+        }
+        Object savedKey = meta.get("jiraProjectKey");
+        return savedKey instanceof String s && !s.isBlank() && !s.equals(activeJiraProjectKey);
+    }
+
+    private ChatMessageDto toDto(ChatMessage m, boolean canViewCost, boolean canViewJira, String activeJiraProjectKey, OffsetDateTime now) {
         boolean costMasked = !canViewCost && isSensitiveCostMessage(m);
-        boolean jiraMasked = !canViewJira && isSensitiveJiraMessage(m);
+        boolean jiraMasked = (!canViewJira || isJiraMappingMismatch(m, activeJiraProjectKey)) && isSensitiveJiraMessage(m);
         boolean masked = costMasked || jiraMasked;
         boolean stalePending = isStalePending(m, now);
         List<ChatCitationDto> citations = masked || stalePending || m.getCitations() == null ? List.of()
