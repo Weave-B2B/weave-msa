@@ -25,6 +25,7 @@ import com.weave.estimate.dto.EstimateDtos.EstimateSummaryResponse;
 import com.weave.estimate.facade.EstimateFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
+import com.weave.integration.facade.JiraIntegrationFacade;
 import com.weave.run.facade.OrchestrationFacade;
 import com.weave.scope.dto.ScopeAnalysisResponse;
 import com.weave.scope.facade.ScopeFacade;
@@ -70,6 +71,7 @@ class ChatServiceTest {
     @Mock OrchestrationFacade orchestrationFacade;
     @Mock ChangeProjectGateway changeProjectGateway;
     @Mock ChatAiClient chatAiClient;
+    @Mock JiraIntegrationFacade jiraIntegrationFacade;
     @Mock TransactionTemplate transactionTemplate;
 
     private ChatContextBuilder contextBuilder;
@@ -94,10 +96,12 @@ class ChatServiceTest {
                 messageRepository,
                 contextBuilder,
                 chatAiClient,
+                jiraIntegrationFacade,
                 transactionTemplate,
                 new ObjectMapper().findAndRegisterModules(),
                 clock
         );
+        when(jiraIntegrationFacade.hasActiveJiraAccess(any(), any())).thenReturn(true);
     }
 
     @Test
@@ -170,8 +174,11 @@ class ChatServiceTest {
                 "기존 분석 결과상 범위 외로 판단되었습니다.",
                 "ANALYSIS_QA",
                 "왜 범위 외인가요?",
-                List.of(new ChatCitationDto("ANALYSIS", null, null, null, null, null, null, null, null, null, null, true, "item-1", "항목 1")),
+                List.of(new ChatCitationDto("ANALYSIS", null, null, null, null, null, null, null, null, null, null, true, "item-1", "항목 1", null, null, null, null, null)),
+                List.of(),
+                List.of("analysis"),
                 true,
+                false,
                 false,
                 "GROUNDED"
         ));
@@ -212,7 +219,7 @@ class ChatServiceTest {
         when(threadRepository.findByChangeRequestIdAndCreatedBy(crId, memberId)).thenReturn(Optional.of(thread));
         when(messageRepository.findByThreadIdAndClientMessageId(thread.getThreadId(), "dup-1"))
                 .thenReturn(Optional.of(prevUser));
-        when(messageRepository.findByThreadIdAndReplyToMessageId(thread.getThreadId(), prevUser.getMessageId()))
+        when(messageRepository.findForUpdateByThreadIdAndReplyToMessageId(thread.getThreadId(), prevUser.getMessageId()))
                 .thenReturn(Optional.of(prevAssistant));
 
         SendChatMessageResponse res = chatService.sendMessage(
@@ -243,7 +250,7 @@ class ChatServiceTest {
         when(threadRepository.findByChangeRequestIdAndCreatedBy(crId, memberId)).thenReturn(Optional.of(thread));
         when(messageRepository.findByThreadIdAndClientMessageId(thread.getThreadId(), "conc-1"))
                 .thenReturn(Optional.of(prevUser));
-        when(messageRepository.findByThreadIdAndReplyToMessageId(thread.getThreadId(), prevUser.getMessageId()))
+        when(messageRepository.findForUpdateByThreadIdAndReplyToMessageId(thread.getThreadId(), prevUser.getMessageId()))
                 .thenReturn(Optional.of(pendingAssistant));
 
         assertThatThrownBy(() -> chatService.sendMessage(
@@ -290,6 +297,131 @@ class ChatServiceTest {
                 .findFirst()
                 .orElseThrow();
         assertThat(failedAssistant.getStatus()).isEqualTo("FAILED");
+    }
+
+    @Test
+    void sendMessage_rejectsDifferentQuestionWithSameClientMessageId() {
+        UUID projectId = UUID.randomUUID();
+        UUID crId = UUID.randomUUID();
+        UUID reviewId = UUID.randomUUID();
+        UUID baselineId = UUID.randomUUID();
+        UUID memberId = UUID.randomUUID();
+
+        mockValidContext(projectId, crId, reviewId, baselineId, memberId, true);
+        mockTxTemplate();
+
+        OffsetDateTime t0 = OffsetDateTime.now(clock);
+        ChatThread thread = ChatThread.create(projectId, crId, memberId, t0);
+        ChatMessage prevUser = ChatMessage.userMessage(thread.getThreadId(), reviewId, baselineId, "원래 질문", "same-cid", t0);
+
+        when(threadRepository.findByChangeRequestIdAndCreatedBy(crId, memberId)).thenReturn(Optional.of(thread));
+        when(messageRepository.findByThreadIdAndClientMessageId(thread.getThreadId(), "same-cid"))
+                .thenReturn(Optional.of(prevUser));
+
+        assertThatThrownBy(() -> chatService.sendMessage(
+                projectId, crId, memberId, new SendChatMessageRequest("다른 질문", "same-cid")))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ChatErrorCode.CLIENT_MESSAGE_CONFLICT);
+
+        verifyNoInteractions(chatAiClient);
+    }
+
+    @Test
+    void stalePendingMessage_isExposedAsFailedAndRecoveredOnRetry() {
+        UUID projectId = UUID.randomUUID();
+        UUID crId = UUID.randomUUID();
+        UUID reviewId = UUID.randomUUID();
+        UUID baselineId = UUID.randomUUID();
+        UUID memberId = UUID.randomUUID();
+
+        mockValidContext(projectId, crId, reviewId, baselineId, memberId, true);
+        mockTxTemplate();
+
+        OffsetDateTime staleTime = OffsetDateTime.now(clock).minusSeconds(120);
+        ChatThread thread = ChatThread.create(projectId, crId, memberId, staleTime);
+        ChatMessage userMsg = ChatMessage.userMessage(thread.getThreadId(), reviewId, baselineId, "복구 질문", "stale-1", staleTime);
+        ChatMessage stalePending = ChatMessage.assistantMessage(
+                thread.getThreadId(), userMsg.getMessageId(), reviewId, baselineId,
+                "", List.of(), Map.of("pendingStartedAt", staleTime.toString()), "PENDING", staleTime);
+
+        when(threadRepository.findByChangeRequestIdAndCreatedBy(crId, memberId)).thenReturn(Optional.of(thread));
+        when(messageRepository.findByThreadIdOrderByCreatedAtAsc(thread.getThreadId()))
+                .thenReturn(List.of(userMsg, stalePending));
+
+        ChatMessagesResponse listRes = chatService.getMessages(projectId, crId, memberId);
+        assertThat(listRes.messages().get(1).status()).isEqualTo("FAILED");
+        assertThat(listRes.messages().get(1).content()).contains("중단되었습니다");
+
+        when(messageRepository.findByThreadIdAndClientMessageId(thread.getThreadId(), "stale-1"))
+                .thenReturn(Optional.of(userMsg));
+        when(messageRepository.findForUpdateByThreadIdAndReplyToMessageId(thread.getThreadId(), userMsg.getMessageId()))
+                .thenReturn(Optional.of(stalePending));
+        when(messageRepository.findTop10ByThreadIdAndStatusOrderByCreatedAtDesc(thread.getThreadId(), "COMPLETED"))
+                .thenReturn(List.of());
+        when(messageRepository.findById(stalePending.getMessageId())).thenReturn(Optional.of(stalePending));
+        when(messageRepository.save(any(ChatMessage.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(chatAiClient.answer(any())).thenReturn(new ChatAiResponse(
+                "복구된 정상 답변입니다.", "ANALYSIS_QA", "복구 질문", List.of(), List.of(), List.of("analysis"), true, false, false, "GROUNDED"));
+
+        SendChatMessageResponse retryRes = chatService.sendMessage(
+                projectId, crId, memberId, new SendChatMessageRequest("복구 질문", "stale-1"));
+        assertThat(retryRes.assistantMessage().status()).isEqualTo("COMPLETED");
+        assertThat(retryRes.assistantMessage().content()).isEqualTo("복구된 정상 답변입니다.");
+    }
+
+    @Test
+    void legacyMessageWithoutCostMetadata_isMaskedForNonApprover() {
+        UUID projectId = UUID.randomUUID();
+        UUID crId = UUID.randomUUID();
+        UUID memberId = UUID.randomUUID();
+        OffsetDateTime t0 = OffsetDateTime.now(clock);
+
+        ChatThread thread = ChatThread.create(projectId, crId, memberId, t0);
+        ChatMessage userMsg = ChatMessage.userMessage(thread.getThreadId(), null, null, "견적 상세 알려줘", "c-legacy", t0);
+        ChatMessage legacyAssistant = ChatMessage.assistantMessage(
+                thread.getThreadId(), userMsg.getMessageId(), null, null,
+                "예상 내부 원가와 마진은 다음과 같습니다.",
+                List.of(), Map.of("route", "ANALYSIS_QA"),
+                "COMPLETED", t0.plusSeconds(1)
+        );
+
+        when(threadRepository.findByChangeRequestIdAndCreatedBy(crId, memberId)).thenReturn(Optional.of(thread));
+        when(messageRepository.findByThreadIdOrderByCreatedAtAsc(thread.getThreadId()))
+                .thenReturn(List.of(userMsg, legacyAssistant));
+        doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN))
+                .when(changeIdentityGateway).assertCanApprove(memberId, projectId);
+
+        ChatMessagesResponse res = chatService.getMessages(projectId, crId, memberId);
+        assertThat(res.messages().get(1).content()).contains("권한 변경으로 인해");
+    }
+
+    @Test
+    void pastJiraMessage_isMaskedWhenJiraDisconnected() {
+        UUID projectId = UUID.randomUUID();
+        UUID crId = UUID.randomUUID();
+        UUID memberId = UUID.randomUUID();
+        OffsetDateTime t0 = OffsetDateTime.now(clock);
+
+        ChatThread thread = ChatThread.create(projectId, crId, memberId, t0);
+        ChatMessage userMsg = ChatMessage.userMessage(thread.getThreadId(), null, null, "Jira 현황 알려줘", "c-jira", t0);
+        ChatMessage jiraAssistant = ChatMessage.assistantMessage(
+                thread.getThreadId(), userMsg.getMessageId(), null, null,
+                "WEAVE-31 작업이 진행 중입니다.",
+                List.of(Map.of("sourceType", "JIRA_ISSUE", "referenceId", "WEAVE-31")),
+                Map.of("includesJiraData", true, "includesInternalCost", false),
+                "COMPLETED", t0.plusSeconds(1)
+        );
+
+        when(threadRepository.findByChangeRequestIdAndCreatedBy(crId, memberId)).thenReturn(Optional.of(thread));
+        when(messageRepository.findByThreadIdOrderByCreatedAtAsc(thread.getThreadId()))
+                .thenReturn(List.of(userMsg, jiraAssistant));
+        when(jiraIntegrationFacade.hasActiveJiraAccess(memberId, projectId)).thenReturn(false);
+
+        ChatMessagesResponse res = chatService.getMessages(projectId, crId, memberId);
+        assertThat(res.messages().get(1).content()).contains("Jira 연동 해제");
+        assertThat(res.messages().get(1).citations()).isEmpty();
+        assertThat(res.messages().get(1).presentation()).isEmpty();
     }
 
     private void mockTxTemplate() {

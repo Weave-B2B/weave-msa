@@ -248,6 +248,38 @@ public class JiraCloudClient {
         }
     }
 
+    public JsonNode getIssueWorklogs(String accessToken, String cloudId, String issueKey, int startAt, int maxResults) {
+        try {
+            return restClient.get()
+                    .uri(JIRA_EX_BASE_URL + "/{cloudId}/rest/api/3/issue/{issueKey}/worklog?startAt={startAt}&maxResults={maxResults}",
+                            cloudId, issueKey, startAt, maxResults)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .retrieve()
+                    .body(JsonNode.class);
+        } catch (RestClientResponseException e) {
+            throw new JiraClientException(e.getStatusCode().value(), "Jira Worklog 조회 실패", e);
+        } catch (Exception e) {
+            throw new JiraClientException(502, "Jira Worklog 통신 실패", e);
+        }
+    }
+
+    public JsonNode getIssueChangelog(String accessToken, String cloudId, String issueKey, int startAt, int maxResults) {
+        try {
+            return restClient.get()
+                    .uri(JIRA_EX_BASE_URL + "/{cloudId}/rest/api/3/issue/{issueKey}/changelog?startAt={startAt}&maxResults={maxResults}",
+                            cloudId, issueKey, startAt, maxResults)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                    .accept(MediaType.APPLICATION_JSON)
+                    .retrieve()
+                    .body(JsonNode.class);
+        } catch (RestClientResponseException e) {
+            throw new JiraClientException(e.getStatusCode().value(), "Jira Changelog 조회 실패", e);
+        } catch (Exception e) {
+            throw new JiraClientException(502, "Jira Changelog 통신 실패", e);
+        }
+    }
+
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record OAuthTokenResponse(
             @JsonProperty("access_token") String accessToken,
