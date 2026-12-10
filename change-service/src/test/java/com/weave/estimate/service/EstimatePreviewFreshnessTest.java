@@ -77,7 +77,10 @@ class EstimatePreviewFreshnessTest {
     void permitsCurrentProvisionalPreviewWithoutWeakeningApproval() {
         assertThat(pricing.path("provisional").asBoolean()).isTrue();
         assertThat(estimates.isCalculationCurrent(reviewId, pricing)).isTrue();
-        assertThatThrownBy(() -> calculator.assertCurrent(pricing)).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> calculator.assertCurrent(pricing))
+                .isInstanceOfSatisfying(BusinessException.class, failure ->
+                        assertThat(failure.getErrorCode()).isEqualTo(
+                                com.weave.estimate.exception.EstimateErrorCode.CALCULATION_CONFIRMATION_REQUIRED));
     }
 
     @Test
