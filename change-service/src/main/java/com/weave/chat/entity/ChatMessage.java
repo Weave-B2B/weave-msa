@@ -110,13 +110,13 @@ public class ChatMessage {
         return m;
     }
 
-    public void markPending(UUID reviewVersionId, UUID baselineId) {
+    public void markPending(UUID reviewVersionId, UUID baselineId, OffsetDateTime now) {
         this.reviewVersionId = reviewVersionId;
         this.baselineId = baselineId;
         this.status = "PENDING";
         this.content = "";
         this.citations = List.of();
-        this.metadata = Map.of();
+        this.metadata = now == null ? Map.of() : Map.of("pendingStartedAt", now.toString());
     }
 
     public void markCompleted(

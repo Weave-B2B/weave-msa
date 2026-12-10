@@ -4,9 +4,13 @@ import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.integration.service.JiraQueryService;
 import com.weave.integration.service.JiraQueryService.EpicProgressDto;
+import com.weave.integration.service.JiraQueryService.FilterSearchRequest;
+import com.weave.integration.service.JiraQueryService.JiraChangelogEntryDto;
 import com.weave.integration.service.JiraQueryService.JiraIssueDto;
 import com.weave.integration.service.JiraQueryService.JiraScopeView;
+import com.weave.integration.service.JiraQueryService.JiraWorklogDto;
 import com.weave.integration.service.JiraQueryService.ProjectCatalogDto;
+import com.weave.integration.service.JiraQueryService.RelatedIssuesDto;
 import com.weave.integration.service.JiraQueryService.SearchRequest;
 import java.util.List;
 import java.util.UUID;
@@ -68,6 +72,38 @@ public class InternalJiraIntegrationController {
             @RequestHeader(value = ACTOR_HEADER, required = false) String actor,
             @PathVariable UUID projectId) {
         return queryService.getCatalog(actor(actor), projectId);
+    }
+
+    @GetMapping("/issues/{issueKey}/worklogs")
+    public List<JiraWorklogDto> worklogs(
+            @RequestHeader(value = ACTOR_HEADER, required = false) String actor,
+            @PathVariable UUID projectId,
+            @PathVariable String issueKey) {
+        return queryService.getWorklogs(actor(actor), projectId, issueKey);
+    }
+
+    @GetMapping("/issues/{issueKey}/changelog")
+    public List<JiraChangelogEntryDto> changelog(
+            @RequestHeader(value = ACTOR_HEADER, required = false) String actor,
+            @PathVariable UUID projectId,
+            @PathVariable String issueKey) {
+        return queryService.getChangelog(actor(actor), projectId, issueKey);
+    }
+
+    @GetMapping("/issues/{issueKey}/related")
+    public RelatedIssuesDto relatedIssues(
+            @RequestHeader(value = ACTOR_HEADER, required = false) String actor,
+            @PathVariable UUID projectId,
+            @PathVariable String issueKey) {
+        return queryService.getRelatedIssues(actor(actor), projectId, issueKey);
+    }
+
+    @PostMapping("/issues/filter")
+    public List<JiraIssueDto> filterIssues(
+            @RequestHeader(value = ACTOR_HEADER, required = false) String actor,
+            @PathVariable UUID projectId,
+            @RequestBody FilterSearchRequest request) {
+        return queryService.filterIssues(actor(actor), projectId, request);
     }
 
     private UUID actor(String header) {

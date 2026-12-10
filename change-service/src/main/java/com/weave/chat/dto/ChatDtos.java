@@ -36,7 +36,18 @@ public final class ChatDtos {
             String explanation,
             Boolean verified,
             String referenceId,
-            String label
+            String label,
+            String url,
+            String status,
+            String assignee,
+            String updatedAt,
+            String issueType
+    ) {
+    }
+
+    public record ChatPresentationDto(
+            String type,
+            Map<String, Object> data
     ) {
     }
 
@@ -47,6 +58,7 @@ public final class ChatDtos {
             UUID reviewVersionId,
             UUID baselineId,
             List<ChatCitationDto> citations,
+            List<ChatPresentationDto> presentation,
             String route,
             String groundingStatus,
             String status,
@@ -154,6 +166,7 @@ public final class ChatDtos {
             String changeRequestId,
             String reviewVersionId,
             String baselineId,
+            String actorMemberId,
             String question,
             List<ChatHistoryItem> conversationHistory,
             ChatAnalysisContext analysisContext
@@ -165,8 +178,11 @@ public final class ChatDtos {
             String route,
             String resolvedQuestion,
             List<ChatCitationDto> citations,
+            List<ChatPresentationDto> presentation,
+            List<String> requiredSources,
             boolean usedAnalysis,
             boolean usedDocumentSearch,
+            boolean usedJira,
             String groundingStatus
     ) {
     }
