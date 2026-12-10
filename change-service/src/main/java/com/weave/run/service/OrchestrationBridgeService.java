@@ -129,7 +129,7 @@ public class OrchestrationBridgeService {
             RunInputsView currentInputs = runStateService.getInputs(actorMemberId, runId);
             if (currentInputs.calculationContext() == null || !rateCardId.equals(currentInputs.rateCardId())) {
                 revision = applyCalculationContextUpdate(projectId, runId, actorMemberId,
-                        existingRun.get().getStateRevision(), rateCardId, "현재 유효 단가표 반영");
+                        existingRun.get().getStateRevision(), rateCardId, "현재 유효 단가표 반영", false);
             } else if (existingRun.get().getStatus() == RunStatus.FAILED) {
                 // 기존 실패 실행을 시작 버튼으로 다시 요청해도 동일한 재개 검사를 통과해야 한다.
                 revision = Math.toIntExact(runCoordinationService.resumeRun(actorMemberId, runId,
@@ -172,15 +172,26 @@ public class OrchestrationBridgeService {
         if (!run.getProjectId().equals(projectId)) {
             throw new BusinessException(GlobalErrorCode.NOT_FOUND, "프로젝트에 속하지 않는 분석 Run입니다.");
         }
-        RateCardView effectiveRateCard = resolveEffectiveRateCard(
-                projectId, request == null ? null : request.rateCardId());
+        String requestedRateCard = request == null ? null : request.rateCardId();
+        if (request != null && Boolean.TRUE.equals(request.preserveRateCard())) {
+            if (request.expectedStateRevision() == null || requestedRateCard != null) {
+                throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "기존 단가표 유지에는 실행 리비전이 필요합니다.");
+            }
+            requestedRateCard = runStateService.getInputs(actorMemberId, run.getRunId()).rateCardId();
+            if (requestedRateCard == null || requestedRateCard.isBlank()) {
+                throw new BusinessException(GlobalErrorCode.CONFLICT, "기존 산정의 단가표를 확인할 수 없습니다.");
+            }
+        }
+        RateCardView effectiveRateCard = resolveEffectiveRateCard(projectId, requestedRateCard);
         String rateCardId = effectiveRateCard.rateCardVersionId().toString();
         String reason = request != null && request.reason() != null && !request.reason().isBlank()
                 ? request.reason().trim()
                 : "새 단가표로 재산정";
 
         int nextRevision = applyCalculationContextUpdate(
-                projectId, run.getRunId(), actorMemberId, run.getStateRevision(), rateCardId, reason);
+                projectId, run.getRunId(), actorMemberId,
+                request != null && request.expectedStateRevision() != null ? request.expectedStateRevision() : run.getStateRevision(),
+                rateCardId, reason, request != null && Boolean.TRUE.equals(request.preserveRateCard()));
 
         boolean autoExecute = request == null || !Boolean.FALSE.equals(request.autoExecute()) || orchestrationDispatcher.async();
         SupervisorViewResponse supervisorView = autoExecute
@@ -195,9 +206,13 @@ public class OrchestrationBridgeService {
             UUID actorMemberId,
             long expectedRevision,
             String rateCardId,
-            String reason
+            String reason,
+            boolean requireWorkbook
     ) {
         var workbook = projectFacade.findCurrentImpactWorkbook(projectId).orElse(null);
+        if (requireWorkbook && workbook == null) {
+            throw new BusinessException(GlobalErrorCode.CONFLICT, "현재 승인된 일정·공수 자료가 없습니다. 자료를 승인한 뒤 재산정해 주세요.");
+        }
         StateChangeReceipt receipt = runStateService.updateCalculationContext(
                 actorMemberId,
                 runId,
@@ -510,14 +525,18 @@ public class OrchestrationBridgeService {
         }
 
         String reason = supervisor.reason();
+        String failureCode = null;
         if (supervisor.state() != null && "FAILED".equals(supervisor.state().status())) {
             var failure = runResultRepository.findFirstByRunIdAndExecutionStatusOrderByCreatedAtDesc(
                     runId, com.weave.run.entity.ResultExecutionStatus.FAILED);
             if (failure.isPresent()) {
                 try {
                     String code = objectMapper.readTree(failure.get().getResultPayload()).path("error").path("code").asText();
+                    failureCode = code.isBlank() ? null : code;
                     if ("IMPACT_WORKBOOK_MISSING".equals(code)) {
                         reason = "일정·공수 원본 파일이 저장소에 없습니다. 원본을 복구한 뒤 다시 시도해 주세요.";
+                    } else if ("IMPACT_WORKBOOK_CHANGED".equals(code)) {
+                        reason = "일정·공수 자료가 변경되었습니다. 현재 승인 자료로 재산정해 주세요.";
                     }
                 } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
                     // 알 수 없는 실패는 원래 안내를 유지한다.
@@ -536,7 +555,8 @@ public class OrchestrationBridgeService {
                 items,
                 latestScopeAnalysis,
                 estimateSummary,
-                supervisor.assumptions() != null ? supervisor.assumptions() : List.of()
+                supervisor.assumptions() != null ? supervisor.assumptions() : List.of(),
+                failureCode
         );
     }
 
