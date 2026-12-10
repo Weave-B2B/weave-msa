@@ -48,6 +48,17 @@ public class CommonFacade {
                 projectId, companyMemberId)) throw new BusinessException(GlobalErrorCode.FORBIDDEN);
     }
 
+    /** Shared external reads require an active administrator assigned to this project. */
+    @Transactional(readOnly = true)
+    public void assertCanShareProjectIntegration(UUID memberId, UUID projectId) {
+        CompanyMember member = requireActiveMember(memberId);
+        assertProjectAccess(memberId, projectId);
+        assertProjectNotReadOnly(memberId, projectId);
+        if (!java.util.Set.of("OWNER", "ADMIN", "COMPANY_ADMIN").contains(member.getMemberRole().toUpperCase(java.util.Locale.ROOT))) {
+            throw new BusinessException(GlobalErrorCode.FORBIDDEN);
+        }
+    }
+
     @Transactional(readOnly = true)
     public void assertProjectNotReadOnly(UUID memberId, UUID projectId) {
         requireActiveMember(memberId);

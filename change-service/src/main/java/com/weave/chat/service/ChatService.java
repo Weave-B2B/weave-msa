@@ -20,6 +20,7 @@ import com.weave.chat.integration.ChatAiClient;
 import com.weave.chat.repository.ChatMessageRepository;
 import com.weave.chat.repository.ChatThreadRepository;
 import com.weave.global.exception.BusinessException;
+import com.weave.integration.facade.GithubIntegrationFacade;
 import com.weave.integration.facade.JiraIntegrationFacade;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -31,10 +32,12 @@ import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -49,6 +52,8 @@ public class ChatService {
             "[권한 변경으로 인해 내부 원가·마진 정보가 포함된 이전 답변을 표시할 수 없습니다.]";
     private static final String MASKED_JIRA_CONTENT =
             "[Jira 연동 해제 또는 접근 권한 변경으로 인해 이전 Jira 조회 답변을 표시할 수 없습니다.]";
+    private static final String MASKED_GITHUB_CONTENT =
+            "[GitHub 연동 해제, 저장소 매핑 변경 또는 접근 권한 변경으로 인해 이전 GitHub 조회 답변을 표시할 수 없습니다.]";
     private static final String STALE_PENDING_MESSAGE =
             "이전 응답 생성이 완료되지 않아 중단되었습니다. 다시 시도해 주세요.";
 
@@ -59,6 +64,7 @@ public class ChatService {
     private final ChatContextBuilder contextBuilder;
     private final ChatAiClient chatAiClient;
     private final JiraIntegrationFacade jiraIntegrationFacade;
+    private final GithubIntegrationFacade githubIntegrationFacade;
     private final TransactionTemplate transactionTemplate;
     private final ObjectMapper objectMapper;
     private final Clock clock;
@@ -77,11 +83,15 @@ public class ChatService {
         String activeJiraProjectKey = canViewJira
                 ? jiraIntegrationFacade.getActiveJiraProjectKey(actorMemberId, projectId)
                 : null;
+        boolean canViewGithub = githubIntegrationFacade.hasActiveGithubAccess(actorMemberId, projectId);
+        Set<Long> activeGithubRepoIds = canViewGithub
+                ? new HashSet<>(githubIntegrationFacade.getActiveGithubRepoIds(actorMemberId, projectId))
+                : Set.of();
         OffsetDateTime now = OffsetDateTime.now(clock);
         ChatThread thread = threadOpt.get();
         List<ChatMessageDto> messages = messageRepository.findByThreadIdOrderByCreatedAtAsc(thread.getThreadId())
                 .stream()
-                .map(m -> toDto(m, canViewCost, canViewJira, activeJiraProjectKey, now))
+                .map(m -> toDto(m, canViewCost, canViewJira, activeJiraProjectKey, canViewGithub, activeGithubRepoIds, now))
                 .toList();
         return new ChatMessagesResponse(thread.getThreadId(), projectId, changeRequestId, messages);
     }
@@ -99,6 +109,10 @@ public class ChatService {
         String activeJiraProjectKey = canViewJira
                 ? jiraIntegrationFacade.getActiveJiraProjectKey(actorMemberId, projectId)
                 : null;
+        boolean canViewGithub = githubIntegrationFacade.hasActiveGithubAccess(actorMemberId, projectId);
+        Set<Long> activeGithubRepoIds = canViewGithub
+                ? new HashSet<>(githubIntegrationFacade.getActiveGithubRepoIds(actorMemberId, projectId))
+                : Set.of();
 
         String trimmedQuestion = request.question().trim();
         String clientMsgId = (request.clientMessageId() == null || request.clientMessageId().isBlank())
@@ -109,7 +123,8 @@ public class ChatService {
         TurnPreparation prepared;
         try {
             prepared = transactionTemplate.execute(status ->
-                    prepareTurn(projectId, changeRequestId, actorMemberId, built, trimmedQuestion, clientMsgId, canViewCost, canViewJira));
+                    prepareTurn(projectId, changeRequestId, actorMemberId, built, trimmedQuestion, clientMsgId,
+                            canViewCost, canViewJira, activeJiraProjectKey, canViewGithub, activeGithubRepoIds));
         } catch (DataIntegrityViolationException ex) {
             throw new BusinessException(ChatErrorCode.IN_PROGRESS);
         }
@@ -121,8 +136,8 @@ public class ChatService {
             OffsetDateTime now = OffsetDateTime.now(clock);
             return new SendChatMessageResponse(
                     prepared.threadId(),
-                    toDto(prepared.userMessage(), canViewCost, canViewJira, activeJiraProjectKey, now),
-                    toDto(prepared.completedAssistant(), canViewCost, canViewJira, activeJiraProjectKey, now)
+                    toDto(prepared.userMessage(), canViewCost, canViewJira, activeJiraProjectKey, canViewGithub, activeGithubRepoIds, now),
+                    toDto(prepared.completedAssistant(), canViewCost, canViewJira, activeJiraProjectKey, canViewGithub, activeGithubRepoIds, now)
             );
         }
 
@@ -154,6 +169,13 @@ public class ChatService {
                 && (built.analysisContext().estimate().totalCost() != null
                 || built.analysisContext().estimate().margin() != null);
 
+        // Revalidate delegation after the AI call. A revoked or changed shared grant must not
+        // expose data through either the immediate response or saved conversation history.
+        boolean jiraAccessAfter = jiraIntegrationFacade.hasActiveJiraAccess(actorMemberId, projectId);
+        String jiraScopeAfter = jiraAccessAfter
+                ? jiraIntegrationFacade.getActiveJiraProjectKey(actorMemberId, projectId) : null;
+        boolean sameJiraScope = canViewJira && jiraAccessAfter
+                && java.util.Objects.equals(activeJiraProjectKey, jiraScopeAfter);
         ChatMessage savedAssistant = transactionTemplate.execute(status -> {
             OffsetDateTime now = OffsetDateTime.now(clock);
             List<Map<String, Object>> citationMaps = aiResponse.citations() == null ? List.of()
@@ -165,6 +187,7 @@ public class ChatService {
             metadata.put("usedAnalysis", aiResponse.usedAnalysis());
             metadata.put("usedDocumentSearch", aiResponse.usedDocumentSearch());
             metadata.put("usedJira", aiResponse.usedJira());
+            metadata.put("usedGithub", aiResponse.isUsedGithub());
             if (aiResponse.requiredSources() != null && !aiResponse.requiredSources().isEmpty()) {
                 metadata.put("requiredSources", aiResponse.requiredSources());
             }
@@ -175,8 +198,22 @@ public class ChatService {
                     .anyMatch(c -> c.sourceType() != null && c.sourceType().startsWith("JIRA_")));
             if (includesJira) {
                 metadata.put("includesJiraData", true);
-                if (activeJiraProjectKey != null) {
+                if (!sameJiraScope) {
+                    metadata.put("jiraProjectKey", "shared:invalid:" + UUID.randomUUID());
+                } else if (activeJiraProjectKey != null) {
                     metadata.put("jiraProjectKey", activeJiraProjectKey);
+                }
+            }
+            boolean includesGithub = aiResponse.isUsedGithub() || (aiResponse.citations() != null && aiResponse.citations().stream()
+                    .anyMatch(c -> c.sourceType() != null && c.sourceType().startsWith("GITHUB_")));
+            if (includesGithub) {
+                metadata.put("includesGithubData", true);
+                List<Long> usedRepoIds = extractCitationRepoIds(aiResponse.citations());
+                if (usedRepoIds.isEmpty() && !activeGithubRepoIds.isEmpty()) {
+                    usedRepoIds = List.copyOf(activeGithubRepoIds);
+                }
+                if (!usedRepoIds.isEmpty()) {
+                    metadata.put("githubRepoIds", usedRepoIds);
                 }
             }
             metadata.put("includesInternalCost", includesCost);
@@ -203,11 +240,12 @@ public class ChatService {
         });
 
         OffsetDateTime now = OffsetDateTime.now(clock);
-        boolean responseCanViewJira = canViewJira || aiResponse.usedJira();
+        boolean responseCanViewJira = sameJiraScope;
+        boolean responseCanViewGithub = canViewGithub || aiResponse.isUsedGithub();
         return new SendChatMessageResponse(
                 prepared.threadId(),
-                toDto(prepared.userMessage(), canViewCost, responseCanViewJira, activeJiraProjectKey, now),
-                toDto(savedAssistant, canViewCost, responseCanViewJira, activeJiraProjectKey, now)
+                toDto(prepared.userMessage(), canViewCost, responseCanViewJira, activeJiraProjectKey, responseCanViewGithub, activeGithubRepoIds, now),
+                toDto(savedAssistant, canViewCost, responseCanViewJira, activeJiraProjectKey, responseCanViewGithub, activeGithubRepoIds, now)
         );
     }
 
@@ -219,7 +257,10 @@ public class ChatService {
             String trimmedQuestion,
             String clientMsgId,
             boolean canViewCost,
-            boolean canViewJira
+            boolean canViewJira,
+            String activeJiraProjectKey,
+            boolean canViewGithub,
+            Set<Long> activeGithubRepoIds
     ) {
         OffsetDateTime now = OffsetDateTime.now(clock);
         ChatThread thread = threadRepository.findByChangeRequestIdAndCreatedBy(changeRequestId, actorMemberId)
@@ -246,11 +287,11 @@ public class ChatService {
                     // FAILED or stale PENDING -> atomically transition to PENDING under row lock
                     reply.markPending(built.reviewVersionId(), built.baselineId(), now);
                     messageRepository.save(reply);
-                    List<ChatHistoryItem> history = recentHistoryBefore(thread.getThreadId(), userMsg.getMessageId(), canViewCost, canViewJira);
+                    List<ChatHistoryItem> history = recentHistoryBefore(thread.getThreadId(), userMsg.getMessageId(), canViewCost, canViewJira, activeJiraProjectKey, canViewGithub, activeGithubRepoIds);
                     return new TurnPreparation(thread.getThreadId(), userMsg, null, reply.getMessageId(), history);
                 }
 
-                List<ChatHistoryItem> history = recentHistoryBefore(thread.getThreadId(), userMsg.getMessageId(), canViewCost, canViewJira);
+                List<ChatHistoryItem> history = recentHistoryBefore(thread.getThreadId(), userMsg.getMessageId(), canViewCost, canViewJira, activeJiraProjectKey, canViewGithub, activeGithubRepoIds);
                 ChatMessage pendingReply = messageRepository.save(ChatMessage.assistantMessage(
                         thread.getThreadId(), userMsg.getMessageId(),
                         built.reviewVersionId(), built.baselineId(),
@@ -260,7 +301,7 @@ public class ChatService {
             }
         }
 
-        List<ChatHistoryItem> history = recentHistoryBefore(thread.getThreadId(), null, canViewCost, canViewJira);
+        List<ChatHistoryItem> history = recentHistoryBefore(thread.getThreadId(), null, canViewCost, canViewJira, activeJiraProjectKey, canViewGithub, activeGithubRepoIds);
         ChatMessage savedUser = messageRepository.save(ChatMessage.userMessage(
                 thread.getThreadId(),
                 built.reviewVersionId(),
@@ -315,7 +356,14 @@ public class ChatService {
         return startedAt != null && startedAt.plusSeconds(PENDING_STALE_SECONDS).isBefore(now);
     }
 
-    private List<ChatHistoryItem> recentHistoryBefore(UUID threadId, UUID excludeUserMessageId, boolean canViewCost, boolean canViewJira) {
+    private List<ChatHistoryItem> recentHistoryBefore(
+            UUID threadId,
+            UUID excludeUserMessageId,
+            boolean canViewCost,
+            boolean canViewJira,
+            String activeJiraProjectKey,
+            boolean canViewGithub,
+            Set<Long> activeGithubRepoIds) {
         List<ChatMessage> recentDesc = messageRepository.findTop10ByThreadIdAndStatusOrderByCreatedAtDesc(threadId, STATUS_COMPLETED);
         List<ChatMessage> chronological = new ArrayList<>(recentDesc);
         Collections.reverse(chronological);
@@ -329,7 +377,10 @@ public class ChatService {
             if (!canViewCost && isSensitiveCostMessage(m)) {
                 continue;
             }
-            if (!canViewJira && isSensitiveJiraMessage(m)) {
+            if ((!canViewJira || isJiraMappingMismatch(m, activeJiraProjectKey)) && isSensitiveJiraMessage(m)) {
+                continue;
+            }
+            if ((!canViewGithub || isGithubMappingMismatch(m, activeGithubRepoIds)) && isSensitiveGithubMessage(m)) {
                 continue;
             }
             out.add(new ChatHistoryItem(
@@ -378,17 +429,75 @@ public class ChatService {
 
     private boolean isJiraMappingMismatch(ChatMessage m, String activeJiraProjectKey) {
         Map<String, Object> meta = m.getMetadata();
-        if (meta == null || activeJiraProjectKey == null) {
-            return false;
-        }
-        Object savedKey = meta.get("jiraProjectKey");
+        Object savedKey = meta == null ? null : meta.get("jiraProjectKey");
+        boolean sharedNow = activeJiraProjectKey != null && activeJiraProjectKey.startsWith("shared:");
+        boolean sharedBefore = savedKey instanceof String s && s.startsWith("shared:");
+        if (sharedNow || sharedBefore) return !java.util.Objects.equals(savedKey, activeJiraProjectKey);
+        if (activeJiraProjectKey == null) return false;
         return savedKey instanceof String s && !s.isBlank() && !s.equals(activeJiraProjectKey);
     }
 
-    private ChatMessageDto toDto(ChatMessage m, boolean canViewCost, boolean canViewJira, String activeJiraProjectKey, OffsetDateTime now) {
+    private boolean isSensitiveGithubMessage(ChatMessage m) {
+        if (!"ASSISTANT".equalsIgnoreCase(m.getRole())) {
+            return false;
+        }
+        Map<String, Object> meta = m.getMetadata();
+        if (meta != null && Boolean.TRUE.equals(meta.get("includesGithubData"))) {
+            return true;
+        }
+        if (m.getCitations() != null) {
+            return m.getCitations().stream().anyMatch(c -> {
+                Object st = c.get("sourceType");
+                return st instanceof String s && s.startsWith("GITHUB_");
+            });
+        }
+        return false;
+    }
+
+    private boolean isGithubMappingMismatch(ChatMessage m, Set<Long> activeGithubRepoIds) {
+        Map<String, Object> meta = m.getMetadata();
+        if (meta == null) {
+            return false;
+        }
+        Object rawIds = meta.get("githubRepoIds");
+        if (rawIds instanceof List<?> list && !list.isEmpty()) {
+            if (activeGithubRepoIds == null || activeGithubRepoIds.isEmpty()) {
+                return true;
+            }
+            for (Object item : list) {
+                if (item instanceof Number n && !activeGithubRepoIds.contains(n.longValue())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private List<Long> extractCitationRepoIds(List<ChatCitationDto> citations) {
+        if (citations == null || citations.isEmpty()) {
+            return List.of();
+        }
+        List<Long> out = new ArrayList<>();
+        for (ChatCitationDto c : citations) {
+            if (c.repositoryId() != null && !out.contains(c.repositoryId())) {
+                out.add(c.repositoryId());
+            }
+        }
+        return out;
+    }
+
+    private ChatMessageDto toDto(
+            ChatMessage m,
+            boolean canViewCost,
+            boolean canViewJira,
+            String activeJiraProjectKey,
+            boolean canViewGithub,
+            Set<Long> activeGithubRepoIds,
+            OffsetDateTime now) {
         boolean costMasked = !canViewCost && isSensitiveCostMessage(m);
         boolean jiraMasked = (!canViewJira || isJiraMappingMismatch(m, activeJiraProjectKey)) && isSensitiveJiraMessage(m);
-        boolean masked = costMasked || jiraMasked;
+        boolean githubMasked = (!canViewGithub || isGithubMappingMismatch(m, activeGithubRepoIds)) && isSensitiveGithubMessage(m);
+        boolean masked = costMasked || jiraMasked || githubMasked;
         boolean stalePending = isStalePending(m, now);
         List<ChatCitationDto> citations = masked || stalePending || m.getCitations() == null ? List.of()
                 : objectMapper.convertValue(m.getCitations(), new TypeReference<>() {});
@@ -400,7 +509,9 @@ public class ChatService {
         String groundingStatus = meta.get("groundingStatus") instanceof String s ? s : null;
         String status = stalePending ? STATUS_FAILED : m.getStatus();
         String content = costMasked ? MASKED_SENSITIVE_CONTENT
-                : (jiraMasked ? MASKED_JIRA_CONTENT : (stalePending ? STALE_PENDING_MESSAGE : m.getContent()));
+                : (jiraMasked ? MASKED_JIRA_CONTENT
+                : (githubMasked ? MASKED_GITHUB_CONTENT
+                : (stalePending ? STALE_PENDING_MESSAGE : m.getContent())));
         return new ChatMessageDto(
                 m.getMessageId(),
                 m.getRole(),

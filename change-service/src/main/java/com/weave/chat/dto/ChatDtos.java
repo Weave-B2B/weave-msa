@@ -41,8 +41,38 @@ public final class ChatDtos {
             String status,
             String assignee,
             String updatedAt,
-            String issueType
+            String issueType,
+            String repo,
+            Long repositoryId,
+            String mergedAt,
+            List<String> issueKeys
     ) {
+        public ChatCitationDto(
+                String sourceType,
+                String documentId,
+                String documentTitle,
+                String documentVersionId,
+                Integer documentVersionNo,
+                Integer baselineVersionNo,
+                Integer pageNumber,
+                String sectionId,
+                String documentChunkId,
+                String quote,
+                String explanation,
+                Boolean verified,
+                String referenceId,
+                String label,
+                String url,
+                String status,
+                String assignee,
+                String updatedAt,
+                String issueType
+        ) {
+            this(sourceType, documentId, documentTitle, documentVersionId, documentVersionNo,
+                    baselineVersionNo, pageNumber, sectionId, documentChunkId, quote, explanation,
+                    verified, referenceId, label, url, status, assignee, updatedAt, issueType,
+                    null, null, null, null);
+        }
     }
 
     public record ChatPresentationDto(
@@ -183,7 +213,27 @@ public final class ChatDtos {
             boolean usedAnalysis,
             boolean usedDocumentSearch,
             boolean usedJira,
+            Boolean usedGithub,
             String groundingStatus
     ) {
+        public ChatAiResponse(
+                String answer,
+                String route,
+                String resolvedQuestion,
+                List<ChatCitationDto> citations,
+                List<ChatPresentationDto> presentation,
+                List<String> requiredSources,
+                boolean usedAnalysis,
+                boolean usedDocumentSearch,
+                boolean usedJira,
+                String groundingStatus
+        ) {
+            this(answer, route, resolvedQuestion, citations, presentation, requiredSources,
+                    usedAnalysis, usedDocumentSearch, usedJira, false, groundingStatus);
+        }
+
+        public boolean isUsedGithub() {
+            return Boolean.TRUE.equals(usedGithub);
+        }
     }
 }

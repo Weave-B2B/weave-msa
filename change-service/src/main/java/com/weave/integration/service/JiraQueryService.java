@@ -75,8 +75,7 @@ public class JiraQueryService {
     @Transactional(readOnly = true)
     public JiraScopeView getScope(UUID actorMemberId, UUID projectId) {
         authorizationGateway.assertProjectAccess(actorMemberId, projectId);
-        Optional<ProjectIntegrationMapping> opt = mappingRepository
-                .findByProjectIdAndCompanyMemberIdAndProvider(projectId, actorMemberId, IntegrationProvider.JIRA);
+        Optional<ProjectIntegrationMapping> opt = resolveMapping(actorMemberId, projectId);
         if (opt.isEmpty()) {
             return new JiraScopeView(false, List.of(), null, "프로젝트에 연결된 Jira가 없습니다.");
         }
@@ -466,10 +465,59 @@ public class JiraQueryService {
         return new WorkItem(toIssueDto(raw, mapping.getSiteUrl(), true), textOrNull(raw.path("fields").path("duedate")), workStartDate(raw, startField), assigneeAvatarUrl(raw));
     }
 
+    private Optional<ProjectIntegrationMapping> resolveMapping(UUID actorMemberId, UUID projectId) {
+        var personal = mappingRepository.findByProjectIdAndCompanyMemberIdAndProvider(
+                projectId, actorMemberId, IntegrationProvider.JIRA);
+        // Never replace an existing personal mapping, including expired/disabled ones.
+        if (personal.isPresent()) return personal;
+        return findSharedMapping(projectId);
+    }
+
+    private Optional<ProjectIntegrationMapping> findSharedMapping(UUID projectId) {
+        return mappingRepository.findByProjectIdAndProviderAndSharedWithProjectTrue(projectId, IntegrationProvider.JIRA)
+                .filter(ProjectIntegrationMapping::isSharedWithProject)
+                .filter(ProjectIntegrationMapping::isEnabled)
+                .filter(mapping -> mapping.getConnection().isActive())
+                .filter(mapping -> {
+                    try {
+                        authorizationGateway.assertCanShareProjectIntegration(mapping.getCompanyMemberId(), projectId);
+                        return true;
+                    } catch (BusinessException denied) {
+                        return false;
+                    }
+                });
+    }
+
+    /** Personal histories keep their original key. Shared histories are bound to the exact delegated connection and target. */
+    @Transactional(readOnly = true)
+    public String getHistoryScope(UUID actorMemberId, UUID projectId) {
+        authorizationGateway.assertProjectAccess(actorMemberId, projectId);
+        return resolveMapping(actorMemberId, projectId)
+                .filter(ProjectIntegrationMapping::isEnabled)
+                .filter(mapping -> mapping.getConnection().isActive())
+                .map(mapping -> actorMemberId.equals(mapping.getCompanyMemberId())
+                        ? mapping.getExternalProjectKey()
+                        : "shared:" + mapping.getMappingId() + ":" + mapping.getConnection().getConnectionId()
+                                + ":" + mapping.getSiteId() + ":" + mapping.getExternalProjectId())
+                .orElse(null);
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<com.weave.integration.dto.JiraIntegrationDtos.JiraMappingView> getSharedMapping(
+            UUID actorMemberId, UUID projectId) {
+        authorizationGateway.assertProjectAccess(actorMemberId, projectId);
+        var personal = mappingRepository.findByProjectIdAndCompanyMemberIdAndProvider(
+                projectId, actorMemberId, IntegrationProvider.JIRA);
+        // Do not advertise a fallback that would bypass an existing inactive personal mapping.
+        if (personal.isPresent() && (!personal.get().isEnabled() || !personal.get().getConnection().isActive())) {
+            return Optional.empty();
+        }
+        return findSharedMapping(projectId).map(com.weave.integration.dto.JiraIntegrationDtos.JiraMappingView::from);
+    }
+
     private ProjectIntegrationMapping requireActiveMapping(UUID actorMemberId, UUID projectId) {
         authorizationGateway.assertProjectAccess(actorMemberId, projectId);
-        ProjectIntegrationMapping mapping = mappingRepository
-                .findByProjectIdAndCompanyMemberIdAndProvider(projectId, actorMemberId, IntegrationProvider.JIRA)
+        ProjectIntegrationMapping mapping = resolveMapping(actorMemberId, projectId)
                 .filter(ProjectIntegrationMapping::isEnabled)
                 .orElseThrow(() -> new BusinessException(IntegrationErrorCode.MAPPING_NOT_FOUND));
         if (!mapping.getConnection().isActive()) {

@@ -26,6 +26,11 @@ public class HttpRunAuthorizationGateway implements RunAuthorizationGateway {
     }
 
     @Override
+    public void assertCanShareProjectIntegration(UUID actorMemberId, UUID projectId) {
+        checkProjectPermission(actorMemberId, projectId, "SHARE_PROJECT_INTEGRATION");
+    }
+
+    @Override
     public void assertCanApprove(UUID actorMemberId, UUID projectId) {
         checkProjectPermission(actorMemberId, projectId, "APPROVE");
     }
