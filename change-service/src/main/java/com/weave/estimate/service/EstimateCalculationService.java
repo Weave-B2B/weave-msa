@@ -150,7 +150,7 @@ public class EstimateCalculationService {
         if (!restored.pricing().rateCardId().equals(request.rateCardId())) throw invalid("산정 단가표가 다릅니다.");
         if (!Boolean.FALSE.equals(request.current())) assertCurrent(request.pricing());
         if ((requireConfirmedPolicy() || Boolean.TRUE.equals(request.requireConfirmed())) && restored.pricing().provisional()) {
-            throw invalid("계산 정책과 경비를 확정한 후 승인해주세요.");
+            throw new BusinessException(EstimateErrorCode.CALCULATION_CONFIRMATION_REQUIRED);
         }
         return new ValidationResponse(true, request.pricing().path("snapshot_id").asText());
     }
@@ -235,7 +235,7 @@ public class EstimateCalculationService {
     public void assertCurrent(JsonNode pricing) {
         assertSnapshotCurrent(pricing);
         if (requireConfirmedPolicy() && pricing.path("provisional").asBoolean(true)) {
-            throw invalid("계산 정책과 경비를 확정한 후 승인해주세요.");
+            throw new BusinessException(EstimateErrorCode.CALCULATION_CONFIRMATION_REQUIRED);
         }
     }
 
