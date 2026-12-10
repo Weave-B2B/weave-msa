@@ -11,10 +11,7 @@ import static org.mockito.Mockito.when;
 
 import com.weave.change.integration.ChangeIdentityGateway;
 import com.weave.change.integration.ChangeIdentityGateway.ChangeRequestAction;
-import com.weave.changerequest.entity.ChangeRequest;
-import com.weave.changerequest.entity.RequestSource;
-import com.weave.changerequest.repository.ChangeRequestRepository;
-import com.weave.changerequest.repository.RequestSourceRepository;
+import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.global.auth.CompanyRole;
 import com.weave.global.auth.CurrentMember;
 import com.weave.global.exception.BusinessException;
@@ -25,25 +22,20 @@ import com.weave.mail.facade.GmailDraftFacade.ReplySendResult;
 import com.weave.mail.repository.ChangeRequestMailReplyRepository;
 import com.weave.mail.service.ChangeRequestMailReplyStore.Reservation;
 import java.time.OffsetDateTime;
-import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class ChangeRequestMailServiceTest {
 
     private final ChangeIdentityGateway identityGateway = mock(ChangeIdentityGateway.class);
-    private final ChangeRequestRepository changeRequestRepository = mock(ChangeRequestRepository.class);
-    private final RequestSourceRepository requestSourceRepository = mock(RequestSourceRepository.class);
+    private final ChangeRequestFacade changeRequestFacade = mock(ChangeRequestFacade.class);
     private final GmailDraftFacade gmailDraftFacade = mock(GmailDraftFacade.class);
     private final ChangeRequestMailReplyStore replyStore = mock(ChangeRequestMailReplyStore.class);
     private final ChangeRequestMailReplyRepository replyRepository = mock(ChangeRequestMailReplyRepository.class);
 
     private final ChangeRequestMailService service = new ChangeRequestMailService(
             identityGateway,
-            changeRequestRepository,
-            requestSourceRepository,
+            changeRequestFacade,
             gmailDraftFacade,
             replyStore,
             replyRepository
@@ -55,19 +47,9 @@ class ChangeRequestMailServiceTest {
     private final UUID changeRequestId = UUID.randomUUID();
     private final CurrentMember member = new CurrentMember(UUID.randomUUID(), companyId, memberId, CompanyRole.PM);
 
-    @BeforeEach
-    void setUp() {
-        var cr = mock(ChangeRequest.class);
-        when(cr.getProjectId()).thenReturn(projectId);
-        when(changeRequestRepository.findActiveById(changeRequestId)).thenReturn(Optional.of(cr));
-    }
-
     @Test
     void sendReplySucceedsAndRecordsSentStatus() {
-        var source = mock(RequestSource.class);
-        when(source.getExternalThreadId()).thenReturn("thread-abc");
-        when(source.getReceivedAt()).thenReturn(OffsetDateTime.now());
-        when(requestSourceRepository.findAllByChangeRequestId(changeRequestId)).thenReturn(List.of(source));
+        when(changeRequestFacade.findLatestMailThreadId(changeRequestId)).thenReturn("thread-abc");
 
         UUID replyId = UUID.randomUUID();
         when(replyStore.reserve(projectId, changeRequestId, memberId, "key-1", "client@example.com", "회신 제목"))
@@ -108,7 +90,7 @@ class ChangeRequestMailServiceTest {
 
     @Test
     void gmailFailureMarksReplyFailedAndRethrows() {
-        when(requestSourceRepository.findAllByChangeRequestId(changeRequestId)).thenReturn(List.of());
+        when(changeRequestFacade.findLatestMailThreadId(changeRequestId)).thenReturn(null);
         UUID replyId = UUID.randomUUID();
         when(replyStore.reserve(projectId, changeRequestId, memberId, "key-fail", "client@example.com", "제목"))
                 .thenReturn(new Reservation.Reserved(replyId));
@@ -126,10 +108,7 @@ class ChangeRequestMailServiceTest {
 
     @Test
     void createDraftUsesLatestExternalThreadId() {
-        var source = mock(RequestSource.class);
-        when(source.getExternalThreadId()).thenReturn("thread-draft");
-        when(source.getReceivedAt()).thenReturn(OffsetDateTime.now());
-        when(requestSourceRepository.findAllByChangeRequestId(changeRequestId)).thenReturn(List.of(source));
+        when(changeRequestFacade.findLatestMailThreadId(changeRequestId)).thenReturn("thread-draft");
         when(gmailDraftFacade.createReplyDraft(memberId, "client@example.com", "제목", "본문", "thread-draft"))
                 .thenReturn("draft-55");
 
