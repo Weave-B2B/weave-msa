@@ -70,6 +70,10 @@ public class DocumentService {
     private final DocumentIngestRequester ingestRequester;
     private final ProjectAccessChecker accessChecker;
     private final ObjectProvider<ProjectIdentityGateway> projectIdentityGatewayProvider;
+    private final com.weave.project.repository.DocumentVersionViewStore versionViewStore;
+
+    /** NEW·새 버전 배지를 다는 기간 — 이 기간이 지나면 보지 않았어도 배지를 뗀다 */
+    static final java.time.Duration BADGE_WINDOW = java.time.Duration.ofDays(7);
 
     /** A-12 문서 등록 — 첫 버전 (이 프로젝트의 PM) */
     @Transactional
@@ -141,12 +145,132 @@ public class DocumentService {
         Map<UUID, List<DocumentSummaryResponse.SameFileDocument>> sameFilesByDocId =
                 sameFileRelations(project, latest, inCurrentBaseline);
         Map<UUID, String> names = memberNames(documents.getContent().stream().map(Document::getCreatedBy).toList());
+        java.time.OffsetDateTime since = com.weave.global.util.BusinessTime.now().minus(BADGE_WINDOW);
+        List<UUID> recent = latest.values().stream()
+                .filter(v -> v.getCreatedAt() != null && v.getCreatedAt().isAfter(since))
+                .map(DocumentVersion::getDocumentVersionId).toList();
+        Set<UUID> seen = versionViewStore.seenVersionIds(member.companyMemberId(), recent);
         List<DocumentSummaryResponse> content = documents.getContent().stream()
                 .map(d -> DocumentSummaryResponse.of(d, latest.get(d.getDocumentId()),
                         inCurrentBaseline.contains(d.getDocumentId()), names.get(d.getCreatedBy()),
-                        sameFilesByDocId.getOrDefault(d.getDocumentId(), List.of())))
+                        sameFilesByDocId.getOrDefault(d.getDocumentId(), List.of()))
+                        .withBadge(badge(latest.get(d.getDocumentId()), recent, seen)))
                 .toList();
         return PageResponse.of(documents, content);
+    }
+
+    /**
+     * 문서명·세부 유형 수정 (이 프로젝트의 PM). 일정·공수 자료와 문서 사이로는 바꿀 수 없고,
+     * 기준선에 들어간 적이 있는 문서는 판단 근거가 바뀌지 않게 문서 유형이 바뀌는 수정을 거절한다.
+     */
+    @Transactional
+    public DocumentSummaryResponse edit(UUID projectId, UUID documentId, CurrentMember member,
+                                        com.weave.project.dto.DocumentVersionMoveDtos.EditRequest request) {
+        Project project = accessChecker.getProjectAsPmForUpdate(projectId, member);
+        Document document = getDocument(project, documentId);
+        com.weave.project.entity.enums.DocumentSubtype subtype = request.documentSubtype();
+        if (subtype != null) {
+            if (subtype.documentType().isImpactOnly() != document.getDocumentType().isImpactOnly()) {
+                throw new BusinessException(ProjectErrorCode.DOCUMENT_VERSION_MOVE_INVALID);
+            }
+            if (subtype.documentType() != document.getDocumentType()
+                    && baselineDocumentRepository.existsByDocumentVersionIn(documentVersionRepository.findAllByDocument(document))) {
+                throw new BusinessException(ProjectErrorCode.DOCUMENT_TYPE_CHANGE_IN_BASELINE);
+            }
+        }
+        document.edit(request.documentTitle(), subtype);
+        DocumentVersion latest = documentVersionRepository.findLatestByDocuments(List.of(document)).stream().findFirst().orElse(null);
+        return DocumentSummaryResponse.of(document, latest, baselineService.findCurrentBaselineDocumentIds(project)
+                .contains(document.getDocumentId()));
+    }
+
+    /** 되돌리기: 잘못 붙은 버전을 새 문서로 떼어 낸다 (이 프로젝트의 PM). 기준선에 들어간 버전은 거절 */
+    @Transactional
+    public com.weave.project.dto.DocumentVersionMoveDtos.MoveResponse splitVersion(
+            UUID projectId, UUID documentId, UUID documentVersionId, CurrentMember member,
+            com.weave.project.dto.DocumentVersionMoveDtos.SplitRequest request) {
+        Project project = accessChecker.getProjectAsPmForUpdate(projectId, member);
+        Document source = getDocument(project, documentId);
+        DocumentVersion version = movableVersion(project, source, documentVersionId);
+        com.weave.project.entity.enums.DocumentSubtype subtype = request.documentSubtype() != null
+                ? request.documentSubtype()
+                : source.getDocumentSubtype() != null ? source.getDocumentSubtype()
+                : com.weave.project.entity.enums.DocumentSubtype.defaultFor(source.getDocumentType());
+        if (subtype.documentType().isImpactOnly() != source.getDocumentType().isImpactOnly()) {
+            throw new BusinessException(ProjectErrorCode.DOCUMENT_VERSION_MOVE_INVALID);
+        }
+        String title = request.documentTitle() == null || request.documentTitle().isBlank()
+                ? (version.getFileObject() == null ? source.getDocumentTitle()
+                : DocumentRegistrationJudgmentService.titleFromFilename(version.getFileObject().getOriginalFilename()))
+                : request.documentTitle().trim();
+        Document target = documentRepository.save(Document.create(project, title, subtype.documentType(), subtype,
+                issueDocumentCode(project, subtype.documentType()), member.companyMemberId()));
+        return moveVersion(source, version, target, 1,
+                "분리: " + source.getDocumentCode() + " v" + version.getDocumentVersionNo() + "에서 새 문서로 떼어 냄", member);
+    }
+
+    /** 되돌리기: 버전을 다른 문서의 새 버전으로 옮긴다 (이 프로젝트의 PM). 기준선에 들어간 버전은 거절 */
+    @Transactional
+    public com.weave.project.dto.DocumentVersionMoveDtos.MoveResponse moveVersion(
+            UUID projectId, UUID documentId, UUID documentVersionId, CurrentMember member,
+            com.weave.project.dto.DocumentVersionMoveDtos.MoveRequest request) {
+        Project project = accessChecker.getProjectAsPmForUpdate(projectId, member);
+        Document source = getDocument(project, documentId);
+        DocumentVersion version = movableVersion(project, source, documentVersionId);
+        Document target = getDocument(project, request.targetDocumentId());
+        if (target.getDocumentId().equals(source.getDocumentId())
+                || target.getDocumentType().isImpactOnly() != source.getDocumentType().isImpactOnly()) {
+            throw new BusinessException(ProjectErrorCode.DOCUMENT_VERSION_MOVE_INVALID);
+        }
+        int versionNo = documentVersionRepository.findMaxVersionNo(target) + 1;
+        return moveVersion(source, version, target, versionNo,
+                "옮김: " + source.getDocumentCode() + " v" + version.getDocumentVersionNo() + "에서 옮겨 옴", member);
+    }
+
+    private DocumentVersion movableVersion(Project project, Document source, UUID documentVersionId) {
+        DocumentVersion version = documentVersionRepository.findByDocumentVersionIdAndDocument(documentVersionId, source)
+                .orElseThrow(() -> new BusinessException(ProjectErrorCode.DOCUMENT_VERSION_NOT_FOUND));
+        if (baselineDocumentRepository.existsByDocumentVersion(version)) {
+            throw new BusinessException(ProjectErrorCode.DOCUMENT_VERSION_MOVE_IN_BASELINE);
+        }
+        return version;
+    }
+
+    /** 옮긴 뒤 원래 문서의 남은 버전을 1부터 다시 매긴다. 남은 버전이 없으면 원래 문서는 휴지통으로 보낸다 */
+    private com.weave.project.dto.DocumentVersionMoveDtos.MoveResponse moveVersion(
+            Document source, DocumentVersion version, Document target, int versionNo, String note, CurrentMember member) {
+        version.moveTo(target, versionNo, note);
+        List<DocumentVersion> remaining = documentVersionRepository.findAllByDocument(source).stream()
+                .filter(v -> !v.getDocumentVersionId().equals(version.getDocumentVersionId()))
+                .sorted(Comparator.comparing(DocumentVersion::getDocumentVersionNo))
+                .toList();
+        for (int i = 0; i < remaining.size(); i++) {
+            remaining.get(i).renumber(i + 1);
+        }
+        boolean sourceDeleted = remaining.isEmpty();
+        if (sourceDeleted) {
+            source.delete(member.companyMemberId());
+        }
+        return new com.weave.project.dto.DocumentVersionMoveDtos.MoveResponse(target.getDocumentId(),
+                version.getDocumentVersionId(), versionNo, source.getDocumentId(), sourceDeleted);
+    }
+
+    /** 최근 7일 안에 등록된 최신 버전을 아직 보지 않았으면 첫 버전은 NEW, 그 뒤 버전은 NEW_VERSION */
+    private static DocumentSummaryResponse.Badge badge(DocumentVersion latest, List<UUID> recent, Set<UUID> seen) {
+        if (latest == null || !recent.contains(latest.getDocumentVersionId())
+                || seen.contains(latest.getDocumentVersionId())) {
+            return null;
+        }
+        return latest.getDocumentVersionNo() != null && latest.getDocumentVersionNo() > 1
+                ? DocumentSummaryResponse.Badge.NEW_VERSION : DocumentSummaryResponse.Badge.NEW;
+    }
+
+    /** 문서 버전을 봤다고 남긴다 (프로젝트 멤버) — NEW·새 버전 배지를 내 화면에서만 지운다. 여러 번 불러도 같다 */
+    @Transactional
+    public void markSeen(UUID projectId, UUID documentId, UUID documentVersionId, CurrentMember member) {
+        Project project = accessChecker.getProjectAsMember(projectId, member);
+        DocumentVersion version = getVersionInProject(project, documentId, documentVersionId);
+        versionViewStore.markSeen(version.getDocumentVersionId(), member.companyMemberId());
     }
 
     /** 같은 이름 문서 확인 — "동일한 이름이 있어요" (프로젝트 멤버) */

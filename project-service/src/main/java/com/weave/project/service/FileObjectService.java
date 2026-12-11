@@ -121,9 +121,37 @@ public class FileObjectService {
         if (!file.isUploaded()) {
             throw new BusinessException(ProjectErrorCode.FILE_NOT_UPLOADED);
         }
-        PresignedUrl url = objectStorage.presignDownload(file.getObjectKey(), file.getOriginalFilename(),
-                file.getMimeType(), inline);
-        return new FileDownloadUrlResponse(url.url(), file.getOriginalFilename(), file.getMimeType(), url.expiresAt());
+        String filename = downloadFilename(file);
+        PresignedUrl url = objectStorage.presignDownload(file.getObjectKey(), filename, file.getMimeType(), inline);
+        return new FileDownloadUrlResponse(url.url(), filename, file.getMimeType(), url.expiresAt());
+    }
+
+    private static final java.util.regex.Pattern UNSAFE_FILENAME = java.util.regex.Pattern.compile("[\\\\/:*?\"<>|\\p{Cntrl}]");
+
+    /**
+     * 내려받기 이름. 문서 버전에 쓰인 파일이면 {문서 코드}_{문서명}_v{버전}.{확장자}로 정리하고(원본 이름은 버전 기록에 남는다),
+     * 문서에 쓰이지 않은 파일은 원본 이름 그대로다. 문서명·버전을 고치면 다음 내려받기부터 따라 바뀐다.
+     */
+    String downloadFilename(FileObject file) {
+        return documentVersionRepository.findByFileObject(file).stream()
+                .filter(v -> v.getDocument() != null && v.getDocument().getDeletedAt() == null)
+                .findFirst()
+                .map(v -> organizedFilename(v.getDocument().getDocumentCode(), v.getDocument().getDocumentTitle(),
+                        v.getDocumentVersionNo(), file.getOriginalFilename()))
+                .orElse(file.getOriginalFilename());
+    }
+
+    static String organizedFilename(String documentCode, String title, Integer versionNo, String originalFilename) {
+        String original = originalFilename == null ? "" : originalFilename;
+        int dot = original.lastIndexOf('.');
+        String ext = dot > 0 && dot < original.length() - 1 ? original.substring(dot) : "";
+        StringBuilder name = new StringBuilder();
+        if (documentCode != null && !documentCode.isBlank()) name.append(documentCode.trim()).append('_');
+        name.append(title == null || title.isBlank() ? "문서" : title.trim());
+        if (versionNo != null) name.append("_v").append(versionNo);
+        String safe = UNSAFE_FILENAME.matcher(name).replaceAll("_");
+        if (safe.length() > 200) safe = safe.substring(0, 200);
+        return safe + ext;
     }
 
     /**
@@ -132,6 +160,13 @@ public class FileObjectService {
      */
     public FileObject getContractDocumentFile(Project project, UUID fileObjectId) {
         return getDocumentFile(project, fileObjectId, false);
+    }
+
+    /** 자동 등록 판단에 쓸 파일 — 계약 문서(PDF)나 일정·공수 자료(XLSX) 중 하나 */
+    public FileObject getRegistrableFile(Project project, UUID fileObjectId) {
+        FileObject file = fileObjectRepository.findByFileObjectIdAndCompanyId(fileObjectId, project.getCompanyId())
+                .orElseThrow(() -> new BusinessException(ProjectErrorCode.FILE_NOT_FOUND));
+        return getDocumentFile(project, fileObjectId, file.getFilePurpose() == FilePurpose.IMPACT_WORKBOOK);
     }
 
     public FileObject getImpactWorkbookFile(Project project, UUID fileObjectId) {
