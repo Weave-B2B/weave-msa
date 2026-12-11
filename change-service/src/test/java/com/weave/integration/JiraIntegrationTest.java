@@ -125,6 +125,61 @@ class JiraIntegrationTest {
     }
 
     @Test
+    void sharedMappingIsUsedOnlyWithoutPersonalMappingAndOnlyWhileOwnerCanShare() {
+        UUID owner = UUID.randomUUID();
+        UUID actor = UUID.randomUUID();
+        UUID project = UUID.randomUUID();
+        UUID otherProject = UUID.randomUUID();
+        OffsetDateTime now = FIXED_CLOCK.instant().atOffset(ZoneOffset.UTC);
+        var repo = mock(ProjectIntegrationMappingRepository.class);
+        var integration = mock(JiraIntegrationService.class);
+        var client = mock(JiraCloudClient.class);
+        var auth = mock(RunAuthorizationGateway.class);
+        var ownerConnection = ExternalOAuthConnection.connect(owner, IntegrationProvider.JIRA,
+                "cloud-owner", "Owner", "https://owner.atlassian.net", "owner-account", "owner@example.com",
+                "ref", "acc", now.plusHours(1), "read:jira-work", "[]", now);
+        var shared = ProjectIntegrationMapping.create(project, owner, ownerConnection, IntegrationProvider.JIRA,
+                "cloud-owner", "https://owner.atlassian.net", "Owner", "100", "SHARED", "Shared", now);
+        shared.setSharedWithProject(true, now);
+        var personalConnection = ExternalOAuthConnection.connect(actor, IntegrationProvider.JIRA,
+                "cloud-personal", "Personal", "https://personal.atlassian.net", "actor-account", "actor@example.com",
+                "ref", "acc", now.plusHours(1), "read:jira-work", "[]", now);
+        var personal = ProjectIntegrationMapping.create(project, actor, personalConnection, IntegrationProvider.JIRA,
+                "cloud-personal", "https://personal.atlassian.net", "Personal", "200", "PERSONAL", "Personal", now);
+        when(repo.findByProjectIdAndProviderAndSharedWithProjectTrue(project, IntegrationProvider.JIRA))
+                .thenReturn(Optional.of(shared));
+        when(repo.findByProjectIdAndCompanyMemberIdAndProvider(project, actor, IntegrationProvider.JIRA))
+                .thenReturn(Optional.empty());
+        var service = new JiraQueryService(repo, integration, client, auth);
+        assertThat(service.getScope(actor, project).jiraProjects()).containsExactly("SHARED");
+        assertThat(service.getScope(actor, otherProject).connected()).isFalse();
+        assertThatThrownBy(() -> service.getIssue(actor, project, "OTHER-1"))
+                .isInstanceOf(BusinessException.class);
+        verify(auth, times(2)).assertCanShareProjectIntegration(owner, project);
+
+        when(repo.findByProjectIdAndCompanyMemberIdAndProvider(project, actor, IntegrationProvider.JIRA))
+                .thenReturn(Optional.of(personal));
+        assertThat(service.getScope(actor, project).jiraProjects()).containsExactly("PERSONAL");
+        personal.setEnabled(false, now);
+        assertThat(service.getScope(actor, project).connected()).isFalse();
+        // The personal mapping remains untouched even when it cannot be used.
+        assertThat(personal.getConnection()).isSameAs(personalConnection);
+        assertThat(personal.getExternalProjectKey()).isEqualTo("PERSONAL");
+
+        when(repo.findByProjectIdAndCompanyMemberIdAndProvider(project, actor, IntegrationProvider.JIRA))
+                .thenReturn(Optional.empty());
+        shared.setSharedWithProject(false, now);
+        assertThat(service.getScope(actor, project).connected()).isFalse();
+        shared.setSharedWithProject(true, now);
+        org.mockito.Mockito.doThrow(new BusinessException(com.weave.global.exception.GlobalErrorCode.FORBIDDEN))
+                .when(auth).assertCanShareProjectIntegration(owner, project);
+        assertThat(service.getScope(actor, project).connected()).isFalse();
+        org.mockito.Mockito.doThrow(new BusinessException(com.weave.global.exception.GlobalErrorCode.FORBIDDEN))
+                .when(auth).assertProjectAccess(actor, project);
+        assertThatThrownBy(() -> service.getScope(actor, project)).isInstanceOf(BusinessException.class);
+    }
+
+    @Test
     void queryServiceReturnsUnconnectedScopeWhenOtherUserConnected() {
         UUID actorB = UUID.randomUUID();
         UUID projectId = UUID.randomUUID();

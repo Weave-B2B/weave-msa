@@ -22,11 +22,8 @@ public class JiraIntegrationFacade {
 
     public String getActiveJiraProjectKey(UUID actorMemberId, UUID projectId) {
         try {
-            var scope = jiraQueryService.getScope(actorMemberId, projectId);
-            if (!scope.connected() || scope.jiraProjects() == null || scope.jiraProjects().isEmpty()) {
-                return null;
-            }
-            return scope.jiraProjects().get(0);
+            // This value is internal chat history metadata; shared mappings use a scoped identity.
+            return jiraQueryService.getHistoryScope(actorMemberId, projectId);
         } catch (RuntimeException ex) {
             return null;
         }

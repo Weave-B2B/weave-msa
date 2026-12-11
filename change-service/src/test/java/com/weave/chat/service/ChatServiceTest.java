@@ -25,6 +25,7 @@ import com.weave.estimate.dto.EstimateDtos.EstimateSummaryResponse;
 import com.weave.estimate.facade.EstimateFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
+import com.weave.integration.facade.GithubIntegrationFacade;
 import com.weave.integration.facade.JiraIntegrationFacade;
 import com.weave.run.facade.OrchestrationFacade;
 import com.weave.scope.dto.ScopeAnalysisResponse;
@@ -72,6 +73,7 @@ class ChatServiceTest {
     @Mock ChangeProjectGateway changeProjectGateway;
     @Mock ChatAiClient chatAiClient;
     @Mock JiraIntegrationFacade jiraIntegrationFacade;
+    @Mock GithubIntegrationFacade githubIntegrationFacade;
     @Mock TransactionTemplate transactionTemplate;
 
     private ChatContextBuilder contextBuilder;
@@ -97,11 +99,13 @@ class ChatServiceTest {
                 contextBuilder,
                 chatAiClient,
                 jiraIntegrationFacade,
+                githubIntegrationFacade,
                 transactionTemplate,
                 new ObjectMapper().findAndRegisterModules(),
                 clock
         );
         when(jiraIntegrationFacade.hasActiveJiraAccess(any(), any())).thenReturn(true);
+        when(githubIntegrationFacade.hasActiveGithubAccess(any(), any())).thenReturn(true);
     }
 
     @Test
@@ -498,5 +502,54 @@ class ChatServiceTest {
             doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN))
                     .when(changeIdentityGateway).assertCanApprove(memberId, projectId);
         }
+    }
+
+    @Test
+    void getMessages_masksPastGithubAnswerWhenRepoUnmappedOrDisconnected() {
+        UUID projectId = UUID.randomUUID();
+        UUID crId = UUID.randomUUID();
+        UUID memberId = UUID.randomUUID();
+        UUID reviewId = UUID.randomUUID();
+        UUID baselineId = UUID.randomUUID();
+        mockValidContext(projectId, crId, reviewId, baselineId, memberId, true);
+
+        ChatThread thread = ChatThread.create(projectId, crId, memberId, OffsetDateTime.now(clock));
+        ChatMessage userMsg = ChatMessage.userMessage(
+                thread.getThreadId(), reviewId, baselineId, "PR 현황 알려줘", "c-gh-1", OffsetDateTime.now(clock));
+        ChatMessage ghMsg = ChatMessage.assistantMessage(
+                thread.getThreadId(), userMsg.getMessageId(), reviewId, baselineId,
+                "PR #104가 병합되었습니다.",
+                List.of(Map.of("sourceType", "GITHUB_PR", "referenceId", "weave-msa#104", "repositoryId", 999L)),
+                Map.of(
+                        "includesGithubData", true,
+                        "githubRepoIds", List.of(999L),
+                        "presentation", List.of(Map.of("type", "github_activity_summary", "data", Map.of("pullRequestCount", 1)))
+                ),
+                "COMPLETED",
+                OffsetDateTime.now(clock).plusSeconds(1)
+        );
+        when(threadRepository.findByChangeRequestIdAndCreatedBy(crId, memberId)).thenReturn(Optional.of(thread));
+        when(messageRepository.findByThreadIdOrderByCreatedAtAsc(thread.getThreadId())).thenReturn(List.of(userMsg, ghMsg));
+
+        // 1) 저장소 매핑 유지 시 정상 노출
+        when(githubIntegrationFacade.hasActiveGithubAccess(memberId, projectId)).thenReturn(true);
+        when(githubIntegrationFacade.getActiveGithubRepoIds(memberId, projectId)).thenReturn(List.of(999L));
+        ChatMessagesResponse visible = chatService.getMessages(projectId, crId, memberId);
+        assertThat(visible.messages().get(1).content()).isEqualTo("PR #104가 병합되었습니다.");
+        assertThat(visible.messages().get(1).citations()).hasSize(1);
+        assertThat(visible.messages().get(1).presentation()).hasSize(1);
+
+        // 2) 다른 저장소(888L)만 남고 999L 매핑 해제 시 마스킹
+        when(githubIntegrationFacade.getActiveGithubRepoIds(memberId, projectId)).thenReturn(List.of(888L));
+        ChatMessagesResponse unmapped = chatService.getMessages(projectId, crId, memberId);
+        assertThat(unmapped.messages().get(1).content()).contains("GitHub 연동 해제");
+        assertThat(unmapped.messages().get(1).citations()).isEmpty();
+        assertThat(unmapped.messages().get(1).presentation()).isEmpty();
+
+        // 3) GitHub 연결 해제 시 마스킹
+        when(githubIntegrationFacade.hasActiveGithubAccess(memberId, projectId)).thenReturn(false);
+        ChatMessagesResponse disconnected = chatService.getMessages(projectId, crId, memberId);
+        assertThat(disconnected.messages().get(1).content()).contains("GitHub 연동 해제");
+        assertThat(disconnected.messages().get(1).citations()).isEmpty();
     }
 }

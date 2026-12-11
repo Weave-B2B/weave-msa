@@ -65,6 +65,10 @@ public class InternalProjectAccessController {
                 commonFacade.validateExecutionPermission(request.companyMemberId(), request.projectId());
             }
             case "AI_ANALYSIS_READ" -> commonFacade.assertAiAnalysisReadAccess(request.companyMemberId(), request.projectId());
+            case "SHARE_PROJECT_INTEGRATION" -> {
+                requireProjectId(request.projectId());
+                commonFacade.assertCanShareProjectIntegration(request.companyMemberId(), request.projectId());
+            }
             // 사용자 토큰 없이 들어온 서비스 내부 호출(AI 서버의 최종 승인 등)에서 읽기 전용(VIEWER)이 아닌지 확인한다
             case "WRITE" -> {
                 requireProjectId(request.projectId());
