@@ -81,6 +81,15 @@ public class Document {
         }
     }
 
+    /** 문서명·세부 유형 수정 (자동 등록 결과 [수정]). 세부 유형을 바꾸면 그 유형의 문서 유형으로 함께 바뀐다. 문서 코드는 그대로 둔다 */
+    public void edit(String title, DocumentSubtype subtype) {
+        if (title != null && !title.isBlank()) this.documentTitle = title.trim();
+        if (subtype != null) {
+            this.documentSubtype = subtype;
+            this.documentType = subtype.documentType();
+        }
+    }
+
     public boolean isDeleted() {
         return deletedAt != null;
     }

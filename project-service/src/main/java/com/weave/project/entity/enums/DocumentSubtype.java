@@ -2,6 +2,7 @@ package com.weave.project.entity.enums;
 
 /**
  * 문서 세부 유형 (document.document_subtype) — Figma 05-1 v1.2 문서 분류(대분류 6 · 세부 유형 18) + 일정·공수 자료.
+ * 문서 자동 등록에서 변경요청서·검수·결함 기록 2종을 더해 20종이다 (맞는 칸이 없어 요청서를 승인서로 고르던 문제).
  * 저장·검색·AI는 기존 {@link DocumentType}을 그대로 쓰고, 세부 유형은 화면 분류용이다 (#126, 정책 2).
  * 세부 유형은 반드시 자기 documentType과 함께 쓴다.
  */
@@ -16,9 +17,13 @@ public enum DocumentSubtype {
     QUOTATION("금액·견적", "견적서", DocumentType.QUOTATION),
     COST_BREAKDOWN("금액·견적", "산출내역서", DocumentType.QUOTATION),
     CONTRACT_AMOUNT("금액·견적", "계약금액 관련 문서", DocumentType.QUOTATION),
+    /** 고객의 변경 요청. 합의·승인이 아니므로 계약 근거(CHANGE_ORDER·APPROVAL_EVIDENCE)로 쓰지 않는다 */
+    CHANGE_REQUEST("승인·검수", "변경요청서", DocumentType.OTHER),
     CHANGE_APPROVAL("승인·검수", "변경승인서", DocumentType.APPROVAL_EVIDENCE),
     APPROVAL_CONFIRMATION("승인·검수", "승인 확인서", DocumentType.APPROVAL_EVIDENCE),
     ACCEPTANCE_CONFIRMATION("승인·검수", "검수확인서", DocumentType.APPROVAL_EVIDENCE),
+    /** 검수 결과·결함 목록. 검수 완료 증빙(검수확인서)과 구별한다 */
+    INSPECTION_DEFECT_RECORD("회의·보고", "검수·결함 기록", DocumentType.OTHER),
     MEETING_MINUTES("회의·보고", "회의록", DocumentType.OTHER),
     WORK_REPORT("회의·보고", "업무보고서", DocumentType.OTHER),
     REQUIREMENTS_REVIEW_REPORT("회의·보고", "요구사항 검토 보고서", DocumentType.OTHER),
