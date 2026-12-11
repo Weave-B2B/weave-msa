@@ -1,5 +1,6 @@
 # 백엔드 CI/CD (weave-msa: 모듈)
 #   CI : [변경 범위 확인] → [시크릿 스캔] + [빌드·테스트 (모듈마다 따로)] 동시 실행 → 모두 통과하면 → [바뀐 서비스의 Docker 이미지 빌드]
+#        이미지는 빌드·테스트 job이 만든 실행 jar로 만든다 (Docker 안에서 다시 컴파일하지 않음)
 #   CD : dev/main 머지일 때만 바뀐 서비스의 이미지를 서비스별 ECR 저장소(weave-<서비스>)에 푸시한다
 #        dev 이미지(dev-<SHA>)는 weave-infra의 Argo CD Image Updater가 찾아 태그를 커밋하고, Argo CD가 dev 클러스터에 자동 배포한다
 #        (Flyway 마이그레이션도 함께 dev DB에 적용된다. 바뀌지 않은 서비스는 이전 이미지가 그대로 떠 있다)
@@ -192,8 +193,23 @@ jobs:
           path: ${{ matrix.module }}/build/reports/tests/test
           retention-days: 7
 
+      # 이 job에서 테스트를 통과한 실행 jar를 이미지 job에 넘긴다 → 이미지 job은 Docker 안에서 다시 컴파일하지 않는다
+      # 이미지를 만들 서비스일 때만 올린다 (테스트 코드만 바뀐 서비스·architecture-test는 올리지 않는다)
+      # 이미지 대상 서비스는 항상 테스트 대상에도 들어 있다 (scripts/ci/affected-services.sh)
+      # jar 이름(app.jar)은 루트 build.gradle의 bootJar 설정이 고정한다
+      - name: 실행 jar 업로드 (이미지 job용)
+        if: contains(fromJSON(needs.changes.outputs.services), matrix.module)
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-jar-${{ matrix.module }}
+          path: ${{ matrix.module }}/build/libs/app.jar
+          if-no-files-found: error
+          compression-level: 0   # jar는 이미 압축돼 있어 다시 압축해도 작아지지 않고 시간만 든다
+          retention-days: 1
+
   # ── CI 3) Docker 이미지 빌드 (바뀐 서비스마다 따로) → CD) dev/main 머지일 때만 ECR 푸시 ──
   # 시크릿 스캔과 빌드·테스트가 모두 통과해야 실행된다
+  # 소스를 다시 컴파일하지 않고, 빌드·테스트 job이 테스트를 통과시킨 실행 jar를 받아 이미지에 넣는다 (Dockerfile의 JAR_SOURCE=prebuilt)
   # 같은 작업 안에서 빌드한 이미지를 그대로 푸시해서 두 번 빌드하지 않는다
   # 바뀐 서비스가 없으면 건너뛴다 (빈 매트릭스는 Actions가 오류로 처리하기 때문)
   # dev 푸시는 weave-infra의 Argo CD Image Updater가 찾아 dev 클러스터에 배포한다 (파일 맨 위 설명)
@@ -257,20 +273,27 @@ jobs:
         id: ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      # 서비스 이미지도 레포 루트를 context로 빌드한다 (shared-lib와 gradlew가 필요하기 때문)
+      # 빌드·테스트 job이 올린 실행 jar (같은 실행·같은 커밋에서 테스트를 통과한 것)
+      - name: 실행 jar 받기
+        uses: actions/download-artifact@v8
+        with:
+          name: app-jar-${{ matrix.name }}
+          path: ${{ runner.temp }}/app-jar
+
+      # context는 jar 폴더다. Dockerfile의 컴파일 단계(jar-source)는 JAR_SOURCE=prebuilt면 실행되지 않는다
+      # Docker 레이어 캐시(type=gha)는 쓰지 않는다: 남은 단계(JRE 베이스·OTel 에이전트 받기·jar 풀기)는 몇 초라
+      # 캐시를 내보내는 시간(약 20초)이 더 들고, Actions 캐시 용량(10GB)만 차지한다
       - name: 이미지 빌드 (dev/main 머지 시 ECR 푸시)
         uses: docker/build-push-action@v7
         with:
-          context: .
+          context: ${{ runner.temp }}/app-jar
           file: ${{ matrix.name }}/Dockerfile
+          build-args: JAR_SOURCE=prebuilt
           platforms: ${{ env.IMAGE_PLATFORM }}
           push: ${{ env.SHOULD_PUSH == 'true' }}
           provenance: false   # 빌드 증명서 생성 안 함 → 이미지 1개만 푸시
           sbom: false         # 구성 요소 목록(SBOM)도 생성 안 함
           tags: ${{ env.SHOULD_PUSH == 'true' && format('{0}/{1}:{2}', steps.ecr.outputs.registry, env.ECR_REPOSITORY, steps.meta.outputs.tag) || format('{0}:{1}', env.ECR_REPOSITORY, steps.meta.outputs.tag) }}
-          # 이미지마다 빌드 캐시를 따로 둔다 (서로 덮어쓰지 않게)
-          cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
       - name: 결과 요약
         env:
