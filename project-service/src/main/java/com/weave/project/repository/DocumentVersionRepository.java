@@ -25,6 +25,9 @@ public interface DocumentVersionRepository extends JpaRepository<DocumentVersion
 
     List<DocumentVersion> findAllByDocument(Document document);
 
+    /** 파일로 문서 버전 찾기 — 내려받기 이름을 문서명·버전으로 정리할 때 쓴다 */
+    List<DocumentVersion> findByFileObject(com.weave.project.entity.FileObject fileObject);
+
     /** 같은 프로젝트에 내용이 같은 파일(sha256)이 이미 올라가 있는지 — 휴지통 문서 포함 */
     @Query("select v from DocumentVersion v join fetch v.document d join v.fileObject f "
             + "where d.project = :project and f.sha256 = :sha256 order by v.createdAt desc")

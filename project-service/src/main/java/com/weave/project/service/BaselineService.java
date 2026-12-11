@@ -516,7 +516,8 @@ public class BaselineService {
                 changeReason == null || changeReason.isBlank() ? null : changeReason.trim(), createdBy));
         List<BaselineDocument> rows = new ArrayList<>();
         for (int i = 0; i < versions.size(); i++) {
-            rows.add(BaselineDocument.create(baseline, versions.get(i), inputs.get(i).roleOrDefault()));
+            rows.add(BaselineDocument.create(baseline, versions.get(i), inputs.get(i).roleOrDefault())
+                    .withSelectionReason(inputs.get(i).selectionReason()));
         }
         baselineDocumentRepository.saveAll(rows);
         UUID previousBaselineId = previous == null ? null : previous.getBaselineId();
@@ -571,7 +572,7 @@ public class BaselineService {
                             latestVersionNos.get(d.getDocumentId()), v.getDocumentApprovalStatus(),
                             bd.getJudgmentRole(), DocumentRoleDisplay.of(bd.getJudgmentRole(),
                             v.getDocumentApprovalStatus()), v.getDocumentEffectiveDate(), v.getCreatedAt(),
-                            v.getExtractionStatus());
+                            v.getExtractionStatus(), bd.getSelectionReason());
                 })
                 .toList();
         return BaselineDetailResponse.of(baseline, documents);

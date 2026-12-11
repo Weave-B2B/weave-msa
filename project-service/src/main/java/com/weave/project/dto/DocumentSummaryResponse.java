@@ -34,8 +34,18 @@ public record DocumentSummaryResponse(
         /** 등록자 이름 (회사 구성원) */
         String createdByName,
         /** 동일 파일(SHA-256)로 등록된 프로젝트 내 다른 문서 목록 (정상본·실패본·기준선 포함 여부 구분용) */
-        java.util.List<SameFileDocument> sameFileDocuments
+        java.util.List<SameFileDocument> sameFileDocuments,
+        /** 보관함 배지 (사용자별): 최근 7일 안에 올라와 내가 아직 보지 않은 최신 버전. 없으면 null */
+        Badge badge
 ) {
+    public enum Badge { NEW, NEW_VERSION }
+
+    public DocumentSummaryResponse withBadge(Badge badge) {
+        return new DocumentSummaryResponse(documentId, documentTitle, documentCode, documentType, category, latestVersion,
+                includedInCurrentBaseline, createdAt, documentSubtype, subtypeGroup, subtypeLabel, versionCount,
+                createdByName, sameFileDocuments, badge);
+    }
+
     public static DocumentSummaryResponse of(Document d, DocumentVersion latest, boolean includedInCurrentBaseline) {
         return of(d, latest, includedInCurrentBaseline, null, java.util.List.of());
     }
@@ -50,7 +60,7 @@ public record DocumentSummaryResponse(
                 d.getDocumentType(), d.getDocumentType().category(),
                 latest == null ? null : LatestVersion.from(latest), includedInCurrentBaseline, d.getCreatedAt(),
                 subtype, subtype.group(), subtype.label(), latest == null ? 0 : latest.getDocumentVersionNo(),
-                createdByName, sameFileDocuments == null ? java.util.List.of() : sameFileDocuments);
+                createdByName, sameFileDocuments == null ? java.util.List.of() : sameFileDocuments, null);
     }
 
     public record SameFileDocument(
