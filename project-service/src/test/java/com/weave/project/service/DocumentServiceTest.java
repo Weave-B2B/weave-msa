@@ -8,6 +8,7 @@ import com.weave.project.dto.DocumentCreateResponse;
 import com.weave.project.dto.DocumentVersionCreateRequest;
 import com.weave.project.entity.Document;
 import com.weave.project.entity.DocumentVersion;
+import com.weave.project.dto.DocumentSummaryResponse;
 import com.weave.project.entity.FileObject;
 import com.weave.project.entity.Project;
 import com.weave.project.entity.enums.ContractType;
@@ -48,9 +49,10 @@ class DocumentServiceTest {
     private final com.weave.project.repository.DocumentChunkRepository chunkRepository = mock(com.weave.project.repository.DocumentChunkRepository.class);
     private final com.weave.project.repository.FileObjectRepository fileObjectRepository = mock(com.weave.project.repository.FileObjectRepository.class);
     private final com.weave.global.storage.ObjectStorage objectStorage = mock(com.weave.global.storage.ObjectStorage.class);
+    private final com.weave.project.repository.DocumentVersionViewStore viewStore = mock(com.weave.project.repository.DocumentVersionViewStore.class);
     private final DocumentService service = new DocumentService(documentRepository, documentVersionRepository,
             baselineDocumentRepository, chunkRepository, fileObjectRepository, objectStorage, fileObjectService, baselineService,
-            ingestRequester, accessChecker, identityGatewayProvider);
+            ingestRequester, accessChecker, identityGatewayProvider, viewStore);
     private final CurrentMember pm = new CurrentMember(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
             CompanyRole.PM);
     private Project project;
@@ -334,5 +336,156 @@ class DocumentServiceTest {
 
         org.junit.jupiter.api.Assertions.assertNotNull(res);
         org.mockito.Mockito.verify(documentRepository).save(any(Document.class));
+    }
+
+    @Test
+    void listMarksUnseenRecentVersionsWithBadgePerMember() {
+        when(accessChecker.getProjectAsMember(project.getProjectId(), pm)).thenReturn(project);
+        Document fresh = Document.create(project, "새 명세서", DocumentType.FUNCTIONAL_SPEC, "FSP-001", pm.companyMemberId());
+        Document updated = Document.create(project, "계약서", DocumentType.CONTRACT, "CTR-001", pm.companyMemberId());
+        Document seenDoc = Document.create(project, "과업지시서", DocumentType.SOW, "SOW-001", pm.companyMemberId());
+        Document old = Document.create(project, "견적서", DocumentType.QUOTATION, "QUO-001", pm.companyMemberId());
+        List<Document> docs = List.of(fresh, updated, seenDoc, old);
+        docs.forEach(d -> org.springframework.test.util.ReflectionTestUtils.setField(d, "documentId", UUID.randomUUID()));
+        DocumentVersion v1 = version(fresh, 1, 0);
+        DocumentVersion v2 = version(updated, 2, 0);
+        DocumentVersion v3 = version(seenDoc, 1, 0);
+        DocumentVersion v4 = version(old, 1, 8);
+        when(documentRepository.search(any(), any(), any(), any()))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(docs));
+        when(documentVersionRepository.findLatestByDocuments(any())).thenReturn(List.of(v1, v2, v3, v4));
+        when(baselineService.findCurrentBaselineDocumentIds(project)).thenReturn(java.util.Set.of());
+        when(viewStore.seenVersionIds(eq(pm.companyMemberId()), any()))
+                .thenReturn(java.util.Set.of(v3.getDocumentVersionId()));
+
+        var page = service.list(project.getProjectId(), pm, null, null, null, 0, 20);
+
+        var badges = page.content().stream().collect(java.util.stream.Collectors.toMap(
+                DocumentSummaryResponse::documentTitle, r -> java.util.Optional.ofNullable(r.badge()).map(Enum::name).orElse("-")));
+        org.assertj.core.api.Assertions.assertThat(badges).containsEntry("새 명세서", "NEW").containsEntry("계약서", "NEW_VERSION")
+                .containsEntry("과업지시서", "-").containsEntry("견적서", "-");
+    }
+
+    private DocumentVersion version(Document d, int no, int daysAgo) {
+        DocumentVersion v = DocumentVersion.create(d, null, no, DocumentApprovalStatus.DRAFT, null, pm.companyMemberId());
+        org.springframework.test.util.ReflectionTestUtils.setField(v, "documentVersionId", UUID.randomUUID());
+        org.springframework.test.util.ReflectionTestUtils.setField(v, "createdAt",
+                com.weave.global.util.BusinessTime.now().minusDays(daysAgo).minusMinutes(1));
+        return v;
+    }
+
+    private Document savedDoc(String title, DocumentType type, String code) {
+        Document d = Document.create(project, title, type, code, pm.companyMemberId());
+        org.springframework.test.util.ReflectionTestUtils.setField(d, "documentId", UUID.randomUUID());
+        when(documentRepository.findByDocumentIdAndProjectAndDeletedAtIsNull(d.getDocumentId(), project)).thenReturn(java.util.Optional.of(d));
+        return d;
+    }
+
+    private DocumentVersion versionOf(Document d, int no) {
+        DocumentVersion v = version(d, no, 0);
+        when(documentVersionRepository.findByDocumentVersionIdAndDocument(v.getDocumentVersionId(), d)).thenReturn(java.util.Optional.of(v));
+        return v;
+    }
+
+    @Test
+    void moveVersionRenumbersBothDocuments() {
+        Document login = savedDoc("로그인 명세서", DocumentType.FUNCTIONAL_SPEC, "FSP-001");
+        Document payment = savedDoc("결제 명세서", DocumentType.FUNCTIONAL_SPEC, "FSP-002");
+        DocumentVersion l1 = versionOf(login, 1);
+        DocumentVersion wrong = versionOf(login, 2);
+        DocumentVersion l3 = versionOf(login, 3);
+        when(documentVersionRepository.findAllByDocument(login)).thenReturn(List.of(l1, wrong, l3));
+        when(documentVersionRepository.findMaxVersionNo(payment)).thenReturn(1);
+
+        var res = service.moveVersion(project.getProjectId(), login.getDocumentId(), wrong.getDocumentVersionId(), pm,
+                new com.weave.project.dto.DocumentVersionMoveDtos.MoveRequest(payment.getDocumentId()));
+
+        org.assertj.core.api.Assertions.assertThat(wrong.getDocument()).isSameAs(payment);
+        org.assertj.core.api.Assertions.assertThat(wrong.getDocumentVersionNo()).isEqualTo(2);
+        org.assertj.core.api.Assertions.assertThat(wrong.getVersionNote()).contains("FSP-001 v2");
+        org.assertj.core.api.Assertions.assertThat(l1.getDocumentVersionNo()).isEqualTo(1);
+        org.assertj.core.api.Assertions.assertThat(l3.getDocumentVersionNo()).isEqualTo(2);
+        org.assertj.core.api.Assertions.assertThat(res.sourceDeleted()).isFalse();
+        org.assertj.core.api.Assertions.assertThat(login.getDeletedAt()).isNull();
+    }
+
+    @Test
+    void splitOnlyVersionCreatesDocumentAndTrashesEmptySource() {
+        Document login = savedDoc("로그인 명세서", DocumentType.FUNCTIONAL_SPEC, "FSP-001");
+        DocumentVersion only = versionOf(login, 1);
+        when(documentVersionRepository.findAllByDocument(login)).thenReturn(List.of(only));
+        when(documentRepository.findCodesStartingWith(eq(project), any())).thenReturn(List.of("FSP-001"));
+        when(documentRepository.save(any(Document.class))).thenAnswer(inv -> {
+            Document d = inv.getArgument(0);
+            org.springframework.test.util.ReflectionTestUtils.setField(d, "documentId", UUID.randomUUID());
+            return d;
+        });
+
+        var res = service.splitVersion(project.getProjectId(), login.getDocumentId(), only.getDocumentVersionId(), pm,
+                new com.weave.project.dto.DocumentVersionMoveDtos.SplitRequest("결제 명세서",
+                        com.weave.project.entity.enums.DocumentSubtype.SCREEN_DESIGN));
+
+        org.assertj.core.api.Assertions.assertThat(only.getDocument().getDocumentTitle()).isEqualTo("결제 명세서");
+        org.assertj.core.api.Assertions.assertThat(only.getDocument().getDocumentCode()).isEqualTo("FSP-002");
+        org.assertj.core.api.Assertions.assertThat(only.getDocument().getDocumentSubtype()).isEqualTo(com.weave.project.entity.enums.DocumentSubtype.SCREEN_DESIGN);
+        org.assertj.core.api.Assertions.assertThat(only.getDocumentVersionNo()).isEqualTo(1);
+        org.assertj.core.api.Assertions.assertThat(res.sourceDeleted()).isTrue();
+        org.assertj.core.api.Assertions.assertThat(login.getDeletedAt()).isNotNull();
+    }
+
+    @Test
+    void movingVersionInBaselineIsRejected() {
+        Document login = savedDoc("로그인 명세서", DocumentType.FUNCTIONAL_SPEC, "FSP-001");
+        Document payment = savedDoc("결제 명세서", DocumentType.FUNCTIONAL_SPEC, "FSP-002");
+        DocumentVersion v = versionOf(login, 1);
+        when(baselineDocumentRepository.existsByDocumentVersion(v)).thenReturn(true);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.moveVersion(project.getProjectId(),
+                        login.getDocumentId(), v.getDocumentVersionId(), pm,
+                        new com.weave.project.dto.DocumentVersionMoveDtos.MoveRequest(payment.getDocumentId())))
+                .hasMessageContaining("기준선");
+        org.assertj.core.api.Assertions.assertThat(v.getDocument()).isSameAs(login);
+    }
+
+    @Test
+    void movingWorkbookIntoDocumentIsRejected() {
+        Document sheet = savedDoc("일정공수", DocumentType.IMPACT_WORKBOOK, "IMP-001");
+        Document spec = savedDoc("명세서", DocumentType.FUNCTIONAL_SPEC, "FSP-001");
+        DocumentVersion v = versionOf(sheet, 1);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.moveVersion(project.getProjectId(),
+                        sheet.getDocumentId(), v.getDocumentVersionId(), pm,
+                        new com.weave.project.dto.DocumentVersionMoveDtos.MoveRequest(spec.getDocumentId())))
+                .isInstanceOf(com.weave.global.exception.BusinessException.class);
+    }
+
+    @Test
+    void editChangesTitleAndSubtypeWithItsType() {
+        Document d = savedDoc("문서_01", DocumentType.APPROVAL_EVIDENCE, "APV-001");
+        DocumentVersion v1 = versionOf(d, 1);
+        when(documentVersionRepository.findAllByDocument(d)).thenReturn(List.of(v1));
+        when(baselineService.findCurrentBaselineDocumentIds(project)).thenReturn(java.util.Set.of());
+
+        var res = service.edit(project.getProjectId(), d.getDocumentId(), pm,
+                new com.weave.project.dto.DocumentVersionMoveDtos.EditRequest(" 결제 변경요청서 ",
+                        com.weave.project.entity.enums.DocumentSubtype.CHANGE_REQUEST));
+
+        org.assertj.core.api.Assertions.assertThat(d.getDocumentTitle()).isEqualTo("결제 변경요청서");
+        org.assertj.core.api.Assertions.assertThat(d.getDocumentType()).isEqualTo(DocumentType.OTHER);
+        org.assertj.core.api.Assertions.assertThat(res.subtypeLabel()).isEqualTo("변경요청서");
+    }
+
+    @Test
+    void editTypeOfDocumentUsedInBaselineIsRejected() {
+        Document d = savedDoc("계약서", DocumentType.CONTRACT, "CTR-001");
+        DocumentVersion v1 = versionOf(d, 1);
+        when(documentVersionRepository.findAllByDocument(d)).thenReturn(List.of(v1));
+        when(baselineDocumentRepository.existsByDocumentVersionIn(any())).thenReturn(true);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.edit(project.getProjectId(), d.getDocumentId(), pm,
+                        new com.weave.project.dto.DocumentVersionMoveDtos.EditRequest(null,
+                                com.weave.project.entity.enums.DocumentSubtype.REFERENCE)))
+                .hasMessageContaining("종류를 바꿀 수 없");
+        org.assertj.core.api.Assertions.assertThat(d.getDocumentType()).isEqualTo(DocumentType.CONTRACT);
     }
 }
