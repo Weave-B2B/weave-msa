@@ -785,16 +785,19 @@ public class RunCoordinationService {
                     boolean hasScopeResults = List.of(AgentType.AGENT1, AgentType.AGENT2).stream().allMatch(type ->
                             run.agent(type).getStatus() == AgentStatus.COMPLETED
                                     && run.agent(type).getCurrentResultId() != null && !run.agent(type).isStale());
-                    if (conditionalItemIds == null && !hasImpact && (pmJudgments.isEmpty() || !hasScopeResults)) {
+                    ObjectNode coordState = (ObjectNode) parse(coord.getCoordinationState());
+                    boolean hasClarificationOrJudgment = !pmJudgments.isEmpty()
+                            || !coordState.path("pm_judgments").isEmpty()
+                            || !coordState.path("answers").isEmpty();
+                    if (conditionalItemIds == null && !hasImpact && (!hasScopeResults || !hasClarificationOrJudgment)) {
                         throw invalid("요청·범위 분석과 담당자 판단을 먼저 확인해 주세요.");
                     }
                     if (conditionalItemIds != null && !hasScopeResults) {
                         throw invalid("요청·범위 분석이 완료된 상태에서만 별도 유상 산정으로 전환할 수 있습니다.");
                     }
-                    ObjectNode coordState = (ObjectNode) parse(coord.getCoordinationState());
                     // 초안이 실제 있을 때만 표시한다. 첫 산정에서는 필요한 질문을 그대로 확인한다.
                     if (hasImpact) coordState.put("draft_ready", true);
-                    ObjectNode judgments = (conditionalItemIds != null && pmJudgments.isEmpty() && coordState.path("pm_judgments").isObject())
+                    ObjectNode judgments = (pmJudgments.isEmpty() && coordState.path("pm_judgments").isObject())
                             ? (ObjectNode) coordState.path("pm_judgments")
                             : coordState.putObject("pm_judgments");
                     CurrentReviewItems current = (changeRequestFacade != null && (!pmJudgments.isEmpty() || conditionalItemIds != null))
