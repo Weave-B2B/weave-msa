@@ -1,4 +1,4 @@
-package com.weave.mail.service;
+package com.weave.agreement.service;
 
 import com.weave.agreement.service.AgreementService;
 import com.weave.agreement.service.ProposalPdfService;
@@ -9,8 +9,8 @@ import com.weave.estimate.facade.EstimateFacade;
 import com.weave.global.auth.CurrentMember;
 import com.weave.global.exception.BusinessException;
 import com.weave.mail.facade.GmailDraftFacade.Attachment;
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
+import com.weave.agreement.dto.ProposalMailAttachmentDtos.QuotationRef;
+import com.weave.agreement.dto.ProposalMailAttachmentDtos.AttachmentView;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -27,8 +27,6 @@ public class ChangeRequestQuotationAttachmentService {
     private final AgreementService agreements;
     private final ProposalPdfService pdfs;
 
-    public record QuotationRef(@NotNull UUID proposalId, @NotBlank String contentHash, @NotNull UUID approvalId) {}
-    public record AttachmentView(boolean required, QuotationRef quotation, String fileName, String blockedReason) {}
 
     @Transactional(readOnly = true)
     public AttachmentView view(CurrentMember member, UUID projectId, UUID requestId) {

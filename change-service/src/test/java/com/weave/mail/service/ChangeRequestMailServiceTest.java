@@ -9,6 +9,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.weave.agreement.facade.ProposalMailAttachmentFacade;
+import com.weave.agreement.dto.ProposalMailAttachmentDtos.QuotationRef;
 import com.weave.change.integration.ChangeIdentityGateway;
 import com.weave.change.integration.ChangeIdentityGateway.ChangeRequestAction;
 import com.weave.changerequest.facade.ChangeRequestFacade;
@@ -33,7 +35,7 @@ class ChangeRequestMailServiceTest {
     private final ChangeRequestMailReplyStore replyStore = mock(ChangeRequestMailReplyStore.class);
     private final ChangeRequestMailReplyRepository replyRepository = mock(ChangeRequestMailReplyRepository.class);
 
-    private final ChangeRequestQuotationAttachmentService attachments = mock(ChangeRequestQuotationAttachmentService.class);
+    private final ProposalMailAttachmentFacade attachments = mock(ProposalMailAttachmentFacade.class);
 
     private final ChangeRequestMailService service = new ChangeRequestMailService(
             identityGateway,
@@ -111,7 +113,7 @@ class ChangeRequestMailServiceTest {
 
     @Test
     void estimatedReplyForwardsValidatedQuotationToGmail() {
-        var ref = new ChangeRequestQuotationAttachmentService.QuotationRef(UUID.randomUUID(), "hash", UUID.randomUUID());
+        var ref = new QuotationRef(UUID.randomUUID(), "hash", UUID.randomUUID());
         var pdfs = java.util.List.of(new GmailDraftFacade.Attachment("quote.pdf", new byte[]{1}));
         when(attachments.prepare(member, projectId, changeRequestId, ref)).thenReturn(pdfs);
         UUID replyId = UUID.randomUUID();

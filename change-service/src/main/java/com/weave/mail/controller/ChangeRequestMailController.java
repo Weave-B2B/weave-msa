@@ -2,8 +2,8 @@ package com.weave.mail.controller;
 
 import com.weave.global.auth.CurrentMember;
 import com.weave.mail.service.ChangeRequestMailService;
-import com.weave.mail.service.ChangeRequestQuotationAttachmentService.QuotationRef;
-import com.weave.mail.service.ChangeRequestQuotationAttachmentService.AttachmentView;
+import com.weave.agreement.dto.ProposalMailAttachmentDtos.QuotationRef;
+import com.weave.agreement.dto.ProposalMailAttachmentDtos.AttachmentView;
 import com.weave.mail.service.ChangeRequestMailService.DraftResult;
 import com.weave.mail.service.ChangeRequestMailService.ReplyHistoryItem;
 import com.weave.mail.service.ChangeRequestMailService.SendResult;

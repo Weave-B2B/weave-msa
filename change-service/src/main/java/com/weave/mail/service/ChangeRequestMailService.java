@@ -1,5 +1,8 @@
 package com.weave.mail.service;
 
+import com.weave.agreement.facade.ProposalMailAttachmentFacade;
+import com.weave.agreement.dto.ProposalMailAttachmentDtos.AttachmentView;
+import com.weave.agreement.dto.ProposalMailAttachmentDtos.QuotationRef;
 import com.weave.change.integration.ChangeIdentityGateway;
 import com.weave.change.integration.ChangeIdentityGateway.ChangeRequestAction;
 import com.weave.changerequest.facade.ChangeRequestFacade;
@@ -29,7 +32,7 @@ public class ChangeRequestMailService {
     private final GmailDraftFacade gmailDraftFacade;
     private final ChangeRequestMailReplyStore replyStore;
     private final ChangeRequestMailReplyRepository replyRepository;
-    private final ChangeRequestQuotationAttachmentService quotationAttachments;
+    private final ProposalMailAttachmentFacade quotationAttachments;
 
     public record DraftResult(String draftId, String threadId) {}
 
@@ -64,7 +67,7 @@ public class ChangeRequestMailService {
     }
 
     public DraftResult createDraft(CurrentMember member, UUID projectId, UUID changeRequestId,
-            String to, String subject, String body, ChangeRequestQuotationAttachmentService.QuotationRef quotation) {
+            String to, String subject, String body, QuotationRef quotation) {
         verifyAccess(member, projectId, changeRequestId, ChangeRequestAction.UPDATE);
         var attachments = quotationAttachments.prepare(member, projectId, changeRequestId, quotation);
         String threadId = resolveLatestThreadId(changeRequestId);
@@ -88,7 +91,7 @@ public class ChangeRequestMailService {
 
     public SendResult sendReply(CurrentMember member, UUID projectId, UUID changeRequestId,
             String to, String subject, String body, String idempotencyKey,
-            ChangeRequestQuotationAttachmentService.QuotationRef quotation) {
+            QuotationRef quotation) {
         verifyAccess(member, projectId, changeRequestId, ChangeRequestAction.UPDATE);
         // 연결·권한·토큰 만료 여부를 먼저 확인해 불필요한 발송 이력을 남기지 않는다.
         gmailDraftFacade.requireCompose(member.companyMemberId());
@@ -161,7 +164,7 @@ public class ChangeRequestMailService {
     }
 
     @Transactional(readOnly = true)
-    public ChangeRequestQuotationAttachmentService.AttachmentView attachment(CurrentMember member, UUID projectId, UUID changeRequestId) {
+    public AttachmentView attachment(CurrentMember member, UUID projectId, UUID changeRequestId) {
         verifyAccess(member, projectId, changeRequestId, ChangeRequestAction.READ);
         return quotationAttachments.view(member, projectId, changeRequestId);
     }

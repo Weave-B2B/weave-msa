@@ -1,4 +1,4 @@
-package com.weave.mail.service;
+package com.weave.agreement.service;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -17,7 +17,7 @@ import com.weave.estimate.facade.EstimateFacade;
 import com.weave.global.auth.CompanyRole;
 import com.weave.global.auth.CurrentMember;
 import com.weave.global.exception.BusinessException;
-import com.weave.mail.service.ChangeRequestQuotationAttachmentService.QuotationRef;
+import com.weave.agreement.dto.ProposalMailAttachmentDtos.QuotationRef;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
