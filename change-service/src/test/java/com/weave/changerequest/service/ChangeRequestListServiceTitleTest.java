@@ -34,7 +34,7 @@ class ChangeRequestListServiceTitleTest {
     private final ChangeRequestListService service = new ChangeRequestListService(changeRequestRepository,
             mock(Validator.class), mock(ChangeProjectGateway.class), mock(ChangeIdentityGateway.class),
             mock(RequestItemRepository.class), requestSourceRepository, scopeFacade, mock(com.weave.run.facade.OrchestrationFacade.class), mock(com.weave.changerequest.repository.ChangeRequestFavoriteRepository.class),
-            mock(ChangeRequestViewService.class));
+            mock(ChangeRequestViewService.class), com.weave.testing.ReadTransactionTestSupport.manager());
 
     private ChangeRequest changeRequest(String subject) {
         ChangeRequest cr = ChangeRequest.create(UUID.randomUUID(), null, "CR-1", subject, "MEDIUM", "RECEIVED",
@@ -105,4 +105,18 @@ class ChangeRequestListServiceTitleTest {
         assertThat(items.get(1).requester()).isNull();
         assertThat(items.get(1).sources()).isEmpty();
     }
+    @Test
+    @DisplayName("프로젝트 목록의 외부 호출은 트랜잭션 밖이다")
+    void projectListGatewaysRunOutsideTransaction() {
+        var gateway = (ChangeProjectGateway) ReflectionTestUtils.getField(service, "projectFacade");
+        org.mockito.Mockito.doAnswer(call -> {
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            return null;
+        }).when(gateway).requireProject(any());
+        when(changeRequestRepository.findAll(any(Specification.class), any(Pageable.class))).thenReturn(new PageImpl<>(List.of()));
+        var manager = com.weave.testing.ReadTransactionTestSupport.manager();
+        com.weave.testing.ReadTransactionTestSupport.proxy(service, manager).getList(UUID.randomUUID(), UUID.randomUUID(),
+                new ChangeRequestListQuery(null, null, null, null, null, null, null, null));
+    }
+
 }

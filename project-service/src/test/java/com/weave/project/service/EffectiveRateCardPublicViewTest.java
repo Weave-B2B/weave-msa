@@ -63,14 +63,14 @@ class EffectiveRateCardPublicViewTest {
     }
 
     @Test void projectDetailReportsIncompatibleUnitsWithoutHidingProject() {
-        when(access.getProjectAsMember(projectId, member)).thenReturn(project);
+        when(access.getProject(projectId, member)).thenReturn(project);
         when(facade.findCurrentRateCard(projectId)).thenThrow(new RateCardUnitMismatchException(
                 ProjectErrorCode.RATE_CARD_UNIT_MISMATCH, "단가 기준 시간이 다릅니다."));
         var identity = mock(ProjectIdentityGateway.class);
         when(identity.getProjectManagers(any())).thenReturn(Map.of());
         var requests = mock(ProjectChangeRequestGateway.class);
         when(requests.countChangeRequests(any())).thenReturn(Map.of());
-        var service = new ProjectService(mock(ProjectRepository.class), mock(BaselineRepository.class), facade, access, identity, requests);
+        var service = new ProjectService(mock(ProjectRepository.class), mock(BaselineRepository.class), facade, access, identity, requests, com.weave.testing.ReadTransactionTestSupport.manager());
         var result = service.get(projectId, member);
         assertThat(result.currentRateCard()).isNull();
         assertThat(result.rateCardIssue().code()).isEqualTo("PROJECT_RATE_CARD_UNIT_MISMATCH");
@@ -78,7 +78,7 @@ class EffectiveRateCardPublicViewTest {
     }
 
     @Test void projectDetailUsesSameEffectiveCardEvenWithoutProjectOverride() {
-        when(access.getProjectAsMember(projectId, member)).thenReturn(project);
+        when(access.getProject(projectId, member)).thenReturn(project);
         when(facade.findCurrentRateCard(projectId)).thenReturn(Optional.of(card));
         var baseline = mock(BaselineRepository.class);
         when(baseline.findFirstByProjectAndBaselineStatus(any(), any())).thenReturn(Optional.empty());
@@ -86,7 +86,7 @@ class EffectiveRateCardPublicViewTest {
         when(identity.getProjectManagers(any())).thenReturn(Map.of());
         var requests = mock(ProjectChangeRequestGateway.class);
         when(requests.countChangeRequests(any())).thenReturn(Map.of());
-        var service = new ProjectService(mock(ProjectRepository.class), baseline, facade, access, identity, requests);
+        var service = new ProjectService(mock(ProjectRepository.class), baseline, facade, access, identity, requests, com.weave.testing.ReadTransactionTestSupport.manager());
         assertThat(service.get(projectId, member).currentRateCard().rateCardVersionId()).isEqualTo(snapshotId);
     }
 }

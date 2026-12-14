@@ -98,8 +98,17 @@ public class ChangeRequestViewService {
         if (content.isEmpty()) {
             return Set.of();
         }
+        return newIds(actorMemberId, content, commonFacade.getMemberJoinedAt(actorMemberId));
+    }
+
+    /** identity 조회를 끝낸 목록에서 가입 시각을 값으로 전달한다. */
+    @Transactional(readOnly = true)
+    public Set<UUID> newIds(UUID actorMemberId, List<ChangeRequest> content, java.time.OffsetDateTime joinedAt) {
+        if (content.isEmpty()) {
+            return Set.of();
+        }
         return new HashSet<>(viewRepository.findNewIds(actorMemberId,
                 content.stream().map(ChangeRequest::getChangeRequestId).toList(),
-                ProgressStatuses.CLOSED_STATUSES, commonFacade.getMemberJoinedAt(actorMemberId)));
+                ProgressStatuses.CLOSED_STATUSES, joinedAt));
     }
 }

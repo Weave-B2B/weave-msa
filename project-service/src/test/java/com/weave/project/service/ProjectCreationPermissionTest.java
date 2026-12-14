@@ -27,7 +27,7 @@ class ProjectCreationPermissionTest {
     final ObjectProvider<ProjectIdentityGateway> provider = mock(ObjectProvider.class);
     final ProjectAccessChecker access = new ProjectAccessChecker(projects, provider);
     final ProjectService service = new ProjectService(projects, mock(BaselineRepository.class),
-            mock(ProjectFacade.class), access, identity, mock(ProjectChangeRequestGateway.class));
+            mock(ProjectFacade.class), access, identity, mock(ProjectChangeRequestGateway.class), com.weave.testing.ReadTransactionTestSupport.manager());
 
     ProjectCreateRequest request(UUID manager) {
         return new ProjectCreateRequest("권한 검증 프로젝트", "가상 고객", null, null, null,

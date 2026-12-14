@@ -33,6 +33,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
@@ -63,32 +65,33 @@ public class ProjectListService {
     private final ProjectBillingGateway projectBillingGateway;
     private final ProjectMemberPreferenceRepository preferenceRepository;
     private final ProjectAttentionGateway attentionGateway;
+    private final PlatformTransactionManager transactionManager;
 
     /** A-02 프로젝트 목록 (회사 구성원) — 최근 등록순 */
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     public ProjectListResponse list(CurrentMember member, ProjectListQuery query, int page, int size) {
         PageRequest pageable = PageRequests.of(page, size, Sort.unsorted());
         Scoped scoped = load(member, query);
-        Map<UUID, ProjectMemberPreference> preferences = preferences(scoped.projects(), member);
+        Map<UUID, PreferenceData> preferences = preferences(scoped.projects(), member);
         ProjectHomeAttention attention = attention(scoped, member);
         if (query.tab() == ProjectListTab.NEEDS_REVIEW && !attention.available()) {
             throw new BusinessException(GlobalErrorCode.SERVICE_UNAVAILABLE,
                     "확인 필요 현황을 불러오지 못했습니다. 다시 시도해 주세요.");
         }
-        List<Project> filtered = scoped.projects().stream().filter(p -> matchesFilters(p, query)).toList();
+        List<ProjectData> filtered = scoped.projects().stream().filter(p -> matchesFilters(p, query)).toList();
         var reviewCounts = reviewCounts(attention);
         ProjectListResponse.TabCounts tabCounts = new ProjectListResponse.TabCounts(
-                filtered.stream().filter(Project::isOngoing).count(),
+                filtered.stream().filter(ProjectData::isOngoing).count(),
                 filtered.stream().filter(p -> p.getProjectStatus() == ProjectStatus.COMPLETED).count(),
                 filtered.size(), attention.available()
                         ? filtered.stream().filter(p -> reviewCounts.getOrDefault(p.getProjectId(), 0L) > 0).count() : null,
                 filtered.stream().filter(p -> favorite(p, preferences)).count());
-        List<Project> tabbed = filtered.stream()
+        List<ProjectData> tabbed = filtered.stream()
                 .filter(p -> matchesTab(p, query.tab(), preferences, reviewCounts))
                 .sorted(order(query.sort(), preferences)).toList();
         int from = (int) Math.min(pageable.getOffset(), tabbed.size());
         int to = Math.min(from + size, tabbed.size());
-        List<Project> pageItems = tabbed.subList(from, to);
+        List<ProjectData> pageItems = tabbed.subList(from, to);
         int totalPages = tabbed.isEmpty() ? 0 : (tabbed.size() + size - 1) / size;
         return new ProjectListResponse(tabCounts,
                 toItems(pageItems, scoped.myProjectIds(), member, preferences, attention), page, size,
@@ -97,7 +100,7 @@ public class ProjectListService {
 
     /** A-03 목록 상단 요약 카드 — 조회 범위만 적용 (탭·필터와 무관) */
     public ProjectListSummaryResponse summary(CurrentMember member, ProjectScope scope) {
-        List<Project> projects = load(member, new ProjectListQuery(scope, null, null, null, null)).projects();
+        List<ProjectData> projects = load(member, new ProjectListQuery(scope, null, null, null, null)).projects();
         Map<UUID, ChangeRequestCount> counts = countChangeRequests(projects);
         long openCount = counts.values().stream().mapToLong(ChangeRequestCount::openCount).sum();
         long openProjects = counts.values().stream().filter(c -> c.openCount() > 0).count();
@@ -111,13 +114,13 @@ public class ProjectListService {
     }
 
     /** F 연결: 프로젝트별 미청구를 통화별로 합산한다. 후보가 없으면 빈 목록 */
-    private List<ProjectListSummaryResponse.Unbilled> unbilled(List<Project> projects) {
+    private List<ProjectListSummaryResponse.Unbilled> unbilled(List<ProjectData> projects) {
         if (projects.isEmpty()) {
             return List.of();
         }
         // 프로젝트마다 facade를 부르지 않고 한 번에 넘긴다 (후보 조회가 프로젝트 수만큼 늘지 않게)
         Map<UUID, List<ProjectBillingGateway.UnbilledSummary>> byProject = projectBillingGateway.getProjectUnbilledSummaries(
-                projects.stream().map(Project::getProjectId).toList());
+                projects.stream().map(ProjectData::getProjectId).toList());
         Map<String, ProjectListSummaryResponse.Unbilled> byCurrency = new TreeMap<>();
         for (List<ProjectBillingGateway.UnbilledSummary> summaries : byProject.values()) {
             for (ProjectBillingGateway.UnbilledSummary summary : summaries) {
@@ -155,7 +158,7 @@ public class ProjectListService {
             throw new BusinessException(GlobalErrorCode.SERVICE_UNAVAILABLE);
         }
         var reviewCounts = reviewCounts(attention);
-        List<Project> rows = scoped.projects().stream()
+        List<ProjectData> rows = scoped.projects().stream()
                 .filter(p -> matchesFilters(p, query) && matchesTab(p, query.tab(), preferences, reviewCounts))
                 .sorted(order(query.sort(), preferences)).toList();
         List<ProjectListResponse.Item> items = toItems(rows, scoped.myProjectIds(), member, preferences, attention);
@@ -174,19 +177,55 @@ public class ProjectListService {
 
     // ===== 내부 =====
 
-    private record Scoped(List<Project> projects, Set<UUID> myProjectIds) {
+    private <T> T readDatabase(java.util.function.Supplier<T> query) {
+        var read = new TransactionTemplate(transactionManager);
+        read.setReadOnly(true);
+        // 프로젝트·즐겨찾기·기준선의 지연 필드까지 여기서 값으로 바꾸고 HTTP 대기 전에 연결을 반환한다.
+        return read.execute(status -> query.get());
+    }
+
+    @lombok.Value
+    private static class ProjectData {
+        UUID projectId;
+        String projectName;
+        String customerName;
+        String companyRoleName;
+        java.math.BigDecimal contractAmount;
+        String projectCurrency;
+        LocalDate startDate;
+        LocalDate endDate;
+        OffsetDateTime createdAt;
+        ProjectStatus projectStatus;
+        com.weave.project.entity.enums.ContractType contractType;
+        boolean ongoing;
+
+        static ProjectData from(Project p) {
+            return new ProjectData(p.getProjectId(), p.getProjectName(), p.getCustomerName(), p.getCompanyRoleName(),
+                    p.getContractAmount(), p.getProjectCurrency(), p.getStartDate(), p.getEndDate(), p.getCreatedAt(),
+                    p.getProjectStatus(), p.getContractType(), p.isOngoing());
+        }
+    }
+
+    @lombok.Value
+    private static class PreferenceData {
+        boolean favorite;
+        OffsetDateTime lastViewedAt;
+    }
+
+    private record Scoped(List<ProjectData> projects, Set<UUID> myProjectIds) {
     }
 
     private Scoped load(CurrentMember member, ProjectListQuery query) {
         Set<UUID> mine = projectIdentityGateway().getProjectIdsOf(member.companyMemberId());
-        List<Project> projects = projectRepository.findByCompanyIdOrderByCreatedAtDesc(member.companyId());
+        List<ProjectData> projects = readDatabase(() -> projectRepository.findByCompanyIdOrderByCreatedAtDesc(member.companyId())
+                .stream().map(ProjectData::from).toList());
         if (query.scope() == ProjectScope.MINE) {
             projects = projects.stream().filter(p -> mine.contains(p.getProjectId())).toList();
         }
         return new Scoped(projects, mine);
     }
 
-    private boolean matchesFilters(Project p, ProjectListQuery query) {
+    private boolean matchesFilters(ProjectData p, ProjectListQuery query) {
         if (query.contractType() != null && query.contractType() != p.getContractType()) return false;
         if (query.customerName() != null && !query.customerName().equals(p.getCustomerName())) {
             return false;
@@ -205,7 +244,7 @@ public class ProjectListService {
         return true;
     }
 
-    private boolean matchesTab(Project p, ProjectListTab tab, Map<UUID, ProjectMemberPreference> preferences,
+    private boolean matchesTab(ProjectData p, ProjectListTab tab, Map<UUID, PreferenceData> preferences,
                                Map<UUID, Long> reviewCounts) {
         return switch (tab) {
             case IN_PROGRESS -> p.isOngoing();
@@ -216,15 +255,19 @@ public class ProjectListService {
         };
     }
 
-    private List<ProjectListResponse.Item> toItems(List<Project> projects, Set<UUID> mine, CurrentMember member,
-            Map<UUID, ProjectMemberPreference> preferences, ProjectHomeAttention attention) {
+    private List<ProjectListResponse.Item> toItems(List<ProjectData> projects, Set<UUID> mine, CurrentMember member,
+            Map<UUID, PreferenceData> preferences, ProjectHomeAttention attention) {
         if (projects.isEmpty()) {
             return List.of();
         }
-        List<UUID> ids = projects.stream().map(Project::getProjectId).toList();
+        List<UUID> ids = projects.stream().map(ProjectData::getProjectId).toList();
         Map<UUID, ChangeRequestCount> counts = countChangeRequests(projects);
         Map<UUID, List<MemberSummary>> managers = projectIdentityGateway().getProjectManagers(ids);
-        var baselines = baselineRepository.findActiveForProjects(ids, com.weave.project.entity.enums.BaselineStatus.ACTIVE).stream().collect(java.util.stream.Collectors.toMap(b -> b.getProject().getProjectId(), b -> b, (a,b) -> a.getBaselineVersionNo() >= b.getBaselineVersionNo() ? a : b));
+        var baselines = readDatabase(() -> baselineRepository.findActiveForProjects(ids,
+                com.weave.project.entity.enums.BaselineStatus.ACTIVE).stream().collect(Collectors.toMap(
+                        b -> b.getProject().getProjectId(),
+                        b -> new ProjectDetailResponse.CurrentBaseline(b.getBaselineId(), b.getBaselineVersionNo(), b.getBaselineEffectiveDate()),
+                        (a, b) -> a.baselineVersionNo() >= b.baselineVersionNo() ? a : b)));
         var reviewCounts = reviewCounts(attention);
         return projects.stream().map(p -> {
             List<MemberSummary> pms = managers.getOrDefault(p.getProjectId(), List.of());
@@ -241,20 +284,21 @@ public class ProjectListService {
                     p.getProjectCurrency(), p.getStartDate(), p.getEndDate(), null, count.totalCount(),
                     attention.available() && mine.contains(p.getProjectId())
                             ? reviewCounts.getOrDefault(p.getProjectId(), 0L) : null,
-                    ProjectDetailResponse.CumulativeImpact.notConnected(), p.getProjectStatus(), myRole, p.getContractType(), count.openCount(), baselines.containsKey(p.getProjectId()) ? new ProjectDetailResponse.CurrentBaseline(baselines.get(p.getProjectId()).getBaselineId(),baselines.get(p.getProjectId()).getBaselineVersionNo(),baselines.get(p.getProjectId()).getBaselineEffectiveDate()) : null, favorite(p, preferences),
+                    ProjectDetailResponse.CumulativeImpact.notConnected(), p.getProjectStatus(), myRole, p.getContractType(), count.openCount(), baselines.get(p.getProjectId()), favorite(p, preferences),
                     preferences.containsKey(p.getProjectId()) ? preferences.get(p.getProjectId()).getLastViewedAt() : null);
         }).toList();
     }
 
-    private Map<UUID, ProjectMemberPreference> preferences(List<Project> projects, CurrentMember member) {
+    private Map<UUID, PreferenceData> preferences(List<ProjectData> projects, CurrentMember member) {
         if (projects.isEmpty()) return Map.of();
-        return preferenceRepository.findAllByCompanyMemberIdAndProject_ProjectIdIn(member.companyMemberId(),
-                projects.stream().map(Project::getProjectId).toList()).stream()
-                .collect(Collectors.toMap(ProjectMemberPreference::getProjectId, value -> value));
+        return readDatabase(() -> preferenceRepository.findAllByCompanyMemberIdAndProject_ProjectIdIn(member.companyMemberId(),
+                projects.stream().map(ProjectData::getProjectId).toList()).stream()
+                .collect(Collectors.toMap(ProjectMemberPreference::getProjectId,
+                        value -> new PreferenceData(value.isFavorite(), value.getLastViewedAt()))));
     }
 
     private ProjectHomeAttention attention(Scoped scoped, CurrentMember member) {
-        List<UUID> accessible = scoped.projects().stream().map(Project::getProjectId)
+        List<UUID> accessible = scoped.projects().stream().map(ProjectData::getProjectId)
                 .filter(scoped.myProjectIds()::contains).toList();
         if (accessible.isEmpty()) return ProjectHomeAttention.from(List.of());
         try {
@@ -270,30 +314,30 @@ public class ProjectListService {
                 .collect(Collectors.groupingBy(ProjectHomeAttention.Request::projectId, Collectors.counting()));
     }
 
-    private boolean favorite(Project project, Map<UUID, ProjectMemberPreference> preferences) {
+    private boolean favorite(ProjectData project, Map<UUID, PreferenceData> preferences) {
         var preference = preferences.get(project.getProjectId());
         return preference != null && preference.isFavorite();
     }
 
-    private Comparator<Project> order(ProjectListSort sort, Map<UUID, ProjectMemberPreference> preferences) {
-        Comparator<Project> tieBreaker = Comparator.comparing(Project::getCreatedAt,
+    private Comparator<ProjectData> order(ProjectListSort sort, Map<UUID, PreferenceData> preferences) {
+        Comparator<ProjectData> tieBreaker = Comparator.comparing(ProjectData::getCreatedAt,
                         Comparator.nullsLast(Comparator.reverseOrder()))
-                .thenComparing(Project::getProjectId);
+                .thenComparing(ProjectData::getProjectId);
         if (sort == ProjectListSort.DEADLINE_ASC) {
-            return Comparator.comparing(Project::getEndDate, Comparator.nullsLast(Comparator.naturalOrder()))
+            return Comparator.comparing(ProjectData::getEndDate, Comparator.nullsLast(Comparator.naturalOrder()))
                     .thenComparing(tieBreaker);
         }
-        return Comparator.<Project, OffsetDateTime>comparing(p -> {
+        return Comparator.<ProjectData, OffsetDateTime>comparing(p -> {
                     var preference = preferences.get(p.getProjectId());
                     return preference == null ? null : preference.getLastViewedAt();
                 }, Comparator.nullsLast(Comparator.reverseOrder())).thenComparing(tieBreaker);
     }
 
-    private Map<UUID, ChangeRequestCount> countChangeRequests(List<Project> projects) {
+    private Map<UUID, ChangeRequestCount> countChangeRequests(List<ProjectData> projects) {
         if (projects.isEmpty()) {
             return Map.of();
         }
-        return projectChangeRequestGateway.countChangeRequests(projects.stream().map(Project::getProjectId).toList());
+        return projectChangeRequestGateway.countChangeRequests(projects.stream().map(ProjectData::getProjectId).toList());
     }
 
     private ProjectIdentityGateway projectIdentityGateway() {

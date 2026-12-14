@@ -27,6 +27,9 @@ import com.weave.project.repository.ProjectRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.util.LinkedHashMap;
@@ -48,6 +51,7 @@ public class ProjectService {
     private final ProjectAccessChecker accessChecker;
     private final ProjectIdentityGateway projectIdentityGateway;
     private final ProjectChangeRequestGateway projectChangeRequestGateway;
+    private final PlatformTransactionManager transactionManager;
 
     /** A-04 프로젝트 등록: 활성 회사 구성원은 생성 가능하며 생성자는 프로젝트 PM으로 등록한다. */
     @Transactional
@@ -81,32 +85,45 @@ public class ProjectService {
     }
 
     /** A-06 프로젝트 상세 (프로젝트 멤버) */
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public ProjectDetailResponse get(UUID projectId, CurrentMember member) {
-        Project project = accessChecker.getProjectAsMember(projectId, member);
-        Baseline baseline = baselineRepository.findFirstByProjectAndBaselineStatus(project, BaselineStatus.ACTIVE)
-                .orElse(null);
+        var read = new TransactionTemplate(transactionManager);
+        read.setReadOnly(true);
+        // 같은 회사의 프로젝트 존재 확인을 먼저 끝내 404가 권한 오류보다 먼저 나오는 순서를 유지한다.
+        read.executeWithoutResult(status -> accessChecker.getProject(projectId, member));
+        projectIdentityGateway.assertProjectAccess(member.companyMemberId(), projectId);
+        // 프로젝트·기준선의 엔티티 읽기는 여기서 응답 값으로 바꿔 끝내고 HTTP 대기까지 이어지지 않게 한다.
+        var detail = read.execute(status -> {
+            Project project = accessChecker.getProject(projectId, member);
+            Baseline baseline = baselineRepository.findFirstByProjectAndBaselineStatus(project, BaselineStatus.ACTIVE)
+                    .orElse(null);
+            return ProjectDetailResponse.of(project, List.of(), baseline, null,
+                    ProjectDetailResponse.CumulativeImpact.notConnected(), null, null, null);
+        });
         RateCardResponse rateCard = null;
         ProjectDetailResponse.RateCardIssue rateCardIssue = null;
         try {
+            // 회사 표준이 있으면 실효 단가표 스냅샷을 저장하므로 facade의 별도 쓰기 트랜잭션을 유지한다.
             rateCard = projectFacade.findCurrentRateCard(projectId).orElse(null);
         } catch (RateCardUnitMismatchException e) {
             rateCardIssue = new ProjectDetailResponse.RateCardIssue(e.getErrorCode().getCode(), e.getMessage());
         }
         ChangeRequestCount count = projectChangeRequestGateway.countChangeRequests(List.of(projectId))
                 .getOrDefault(projectId, new ChangeRequestCount(0, 0));
-        // TODO(B 연결): 요청 현황 상태별 건수 (확인 필요 / 내부 검토 / 고객 협의)
         ProjectDetailResponse.RequestStatus requestStatus = new ProjectDetailResponse.RequestStatus(
                 null, null, null, count.openCount(), count.totalCount());
-        // TODO(D·E 연결): 누적 변경 영향 (추가 공수·추가 비용·일정 영향)
         List<ProjectDetailResponse.ProjectManager> managers = projectIdentityGateway.getProjectManagers(List.of(projectId))
                 .getOrDefault(projectId, List.of()).stream()
                 .map(m -> new ProjectDetailResponse.ProjectManager(m.companyMemberId(), m.memberName()))
                 .toList();
-        return ProjectDetailResponse.of(project, managers, baseline, rateCard,
-                ProjectDetailResponse.CumulativeImpact.notConnected(), requestStatus,
+        return new ProjectDetailResponse(detail.projectId(), detail.customerName(), detail.projectName(),
+                detail.companyRoleName(), managers, detail.contractAmount(), detail.contractType(), detail.projectStatus(),
+                detail.startDate(), detail.endDate(), detail.projectCurrency(), detail.createdAt(), detail.createdBy(),
+                detail.currentBaseline(), rateCard == null ? null : new ProjectDetailResponse.CurrentRateCard(
+                        rateCard.rateCardVersionId(), rateCard.rateCardVersionNo()),
+                detail.cumulativeImpact(), requestStatus,
                 new ProjectDetailResponse.Summary(count.totalCount(), java.math.BigDecimal.ZERO,
-                        java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO), rateCardIssue);
+                        java.math.BigDecimal.ZERO, java.math.BigDecimal.ZERO), detail.projectDescription(), rateCardIssue);
     }
 
     /** A-07 프로젝트 수정 (이 프로젝트의 PM) */

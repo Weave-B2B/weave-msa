@@ -42,7 +42,7 @@ class WorkspaceChangeRequestListTest {
     private final ChangeRequestListService service = new ChangeRequestListService(changeRequestRepository,
             mock(Validator.class), projectFacade, commonFacade, mock(RequestItemRepository.class),
             mock(RequestSourceRepository.class), scopeFacade, mock(com.weave.run.facade.OrchestrationFacade.class), mock(com.weave.changerequest.repository.ChangeRequestFavoriteRepository.class),
-            mock(ChangeRequestViewService.class));
+            mock(ChangeRequestViewService.class), com.weave.testing.ReadTransactionTestSupport.manager());
 
     private final UUID actor = UUID.randomUUID();
     private final UUID mine = UUID.randomUUID();
@@ -110,4 +110,40 @@ class WorkspaceChangeRequestListTest {
         assertThatThrownBy(() -> service.getWorkspaceList(actor, query(List.of(), "title")))
                 .isInstanceOf(BusinessException.class);
     }
+    @Test
+    @DisplayName("워크스페이스 목록의 identity·project 호출은 트랜잭션 밖이다")
+    void workspaceGatewaysRunOutsideTransaction() {
+        when(commonFacade.getProjectIdsOf(actor)).thenAnswer(call -> {
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            return java.util.Set.of(mine);
+        });
+        when(changeRequestRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(changeRequest(mine))));
+        when(projectFacade.getProjectLabels(any())).thenAnswer(call -> {
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            return Map.of();
+        });
+        var manager = com.weave.testing.ReadTransactionTestSupport.manager();
+        com.weave.testing.ReadTransactionTestSupport.proxy(service, manager).getWorkspaceList(actor, query(List.of(), null));
+    }
+
+    @Test
+    @DisplayName("목록 항목·페이지·이름표의 응답을 유지한다")
+    void preservesPageAndLabels() {
+        when(commonFacade.getProjectIdsOf(actor)).thenReturn(java.util.Set.of(mine));
+        var cr = changeRequest(mine);
+        when(changeRequestRepository.findAll(any(Specification.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(cr), org.springframework.data.domain.PageRequest.of(1, 1), 3));
+        when(projectFacade.getProjectLabels(any())).thenReturn(Map.of(mine, new ChangeProjectGateway.ProjectLabel(mine, "프로젝트", "고객")));
+        var result = service.getWorkspaceList(actor, new WorkspaceChangeRequestListQuery(List.of(), null, null, null, 1, 1));
+        assertThat(result.page()).isEqualTo(1);
+        assertThat(result.size()).isEqualTo(1);
+        assertThat(result.totalElements()).isEqualTo(3);
+        assertThat(result.totalPages()).isEqualTo(3);
+        assertThat(result.hasNext()).isTrue();
+        assertThat(result.items().getFirst().request().title()).isEqualTo(cr.getChangeRequestTitle());
+        assertThat(result.items().getFirst().projectName()).isEqualTo("프로젝트");
+        assertThat(result.items().getFirst().customerName()).isEqualTo("고객");
+    }
+
 }
