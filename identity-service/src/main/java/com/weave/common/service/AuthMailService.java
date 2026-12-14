@@ -16,7 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 /**
- * 인증번호·비밀번호 재설정·워크스페이스 초대 메일 발송 (SMTP, dev는 Gmail).
+ * 인증번호·비밀번호 재설정·워크스페이스 초대 메일 발송 (SMTP, 배포 환경은 AWS SES).
  * SMTP 설정(MAIL_HOST)이 없으면: local 프로필은 메일 대신 로그에 남기고, 그 밖의 환경은 503으로 실패한다.
  */
 @Service
@@ -33,7 +33,7 @@ public class AuthMailService {
     public AuthMailService(ObjectProvider<JavaMailSender> mailSender,
                            @Value("${spring.mail.host:}") String host,
                            @Value("${app.mail.from:}") String from,
-                           @Value("${app.mail.from-name:Weave}") String fromName,
+                           @Value("${app.mail.from-name:Ziper}") String fromName,
                            @Value("${app.mail.log-when-unconfigured:false}") boolean logWhenUnconfigured) {
         this.mailSender = mailSender;
         this.host = host;
@@ -43,8 +43,8 @@ public class AuthMailService {
     }
 
     public void sendVerificationCode(String to, String name, String code, long validMinutes) {
-        send(to, "[Weave] 이메일 인증번호 " + code, """
-                %s님, Weave 회원가입 인증번호입니다.
+        send(to, "[Ziper] 이메일 인증번호 " + code, """
+                %s님, Ziper 회원가입 인증번호입니다.
 
                 인증번호: %s
 
@@ -54,14 +54,14 @@ public class AuthMailService {
     }
 
     public void sendCompanyVerificationCode(String to, String name, String code, long validMinutes) {
-        send(to, "[Weave] 회사 이메일 인증번호 " + code,
+        send(to, "[Ziper] 회사 이메일 인증번호 " + code,
                 name + "님, 회사 이메일 인증번호는 " + code + "입니다. " + validMinutes
                         + "분 안에 입력해 주세요. 이 인증은 회사 역할·프로젝트 권한을 추가하지 않습니다.",
                 "회사 이메일 인증번호 " + code);
     }
 
     public void sendPasswordResetLink(String to, String link, long validMinutes) {
-        send(to, "[Weave] 비밀번호 재설정 안내", """
+        send(to, "[Ziper] 비밀번호 재설정 안내", """
                 아래 링크에서 새 비밀번호를 설정해 주세요.
 
                 %s
@@ -79,7 +79,7 @@ public class AuthMailService {
             case "APPROVER" -> "승인자";
             default -> "구성원";
         };
-        send(to, "[Weave] 워크스페이스 초대 안내", """
+        send(to, "[Ziper] 워크스페이스 초대 안내", """
                 %s 워크스페이스에 초대되었습니다.
                 워크스페이스 권한: %s
 
