@@ -266,7 +266,7 @@ class RunCoordinationWithEstimateTest {
         assertThat(receipt.status()).isEqualTo(RunStatus.COMPLETED);
         verify(authorizationGateway).assertCanApprove(eq(actorId), eq(projectId));
         verify(agreementFacade).createProposalVersion(any(), eq(actorId));
-        verify(estimateFacade).createInternalApproval(eq(proposalVersionId), eq(actorId), any(), eq("PM 최종 승인"), eq("hash-prop-1"));
+        verify(estimateFacade, never()).createInternalApproval(any(), any(), any(), any(), any());
         verify(estimateFacade).confirmEstimateLines(eq(reviewVersionId), eq(actorId));
         // 승인은 확정 행위라 협의안 생성 전에 검토 버전을 동결한다
         verify(changeRequestFacade).freezeReviewVersion(any(), any(), eq(reviewVersionId), eq(3L), eq(1L), eq(actorId));

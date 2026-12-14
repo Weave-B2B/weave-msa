@@ -87,6 +87,31 @@ class WorkbookRateCardParserTest {
     }
 
     @Test
+    void acceptsOptionalExtendedRoleWithoutRequiringAllOptionalRoles() throws IOException {
+        var entries = unzip(exampleBytes());
+        String path = "xl/worksheets/sheet6.xml";
+        String xml = new String(entries.get(path), StandardCharsets.UTF_8);
+        String extra = """
+                <x:row r="14"><x:c r="A14" t="str"><x:v>INFRA</x:v></x:c>
+                <x:c r="B14" t="str"><x:v>인프라</x:v></x:c>
+                <x:c r="C14" t="n"><x:v>240000</x:v></x:c>
+                <x:c r="D14" t="n"><x:v>360000</x:v></x:c></x:row>""";
+        if (xml.matches("(?s).*<x:row r=\"14\"[^>]*>.*")) {
+            xml = xml.replaceFirst("(?s)<x:row r=\"14\"[^>]*>.*?</x:row>", java.util.regex.Matcher.quoteReplacement(extra));
+        } else {
+            xml = xml.replace("</x:sheetData>", extra + "</x:sheetData>");
+        }
+        entries.put(path, xml.getBytes(StandardCharsets.UTF_8));
+        var parsed = WorkbookRateCardParser.parse(zip(entries));
+        assertThat(parsed.errors()).isEmpty();
+        assertThat(parsed.status()).isEqualTo(SheetStatus.READY);
+        assertThat(parsed.roleRates()).hasSize(6)
+                .filteredOn(row -> row.jobRoleCode() == JobRoleCode.INFRA)
+                .allMatch(row -> row.sellingRate().compareTo(new BigDecimal("360000")) == 0);
+        assertThat(parsed.normalizedInputHash()).isNotEqualTo(WorkbookRateCardParser.parse(exampleBytes()).normalizedInputHash());
+    }
+
+    @Test
     void rejectsForeignCurrencyInNewWorkbook() throws IOException {
         byte[] foreign = replaceInEntry(exampleBytes(), "xl/worksheets/sheet6.xml", ">KRW<", ">USD<");
         assertThat(WorkbookRateCardParser.parse(foreign).errors()).extracting(WorkbookRateCardParser.CellIssue::code)

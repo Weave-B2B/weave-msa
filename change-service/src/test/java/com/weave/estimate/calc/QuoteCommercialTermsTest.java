@@ -5,6 +5,21 @@ import com.weave.estimate.dto.CalculationDtos.*;
 import org.junit.jupiter.api.Test;
 class QuoteCommercialTermsTest {
  private static final ObjectMapper JSON=new ObjectMapper();
+
+ @Test void extendedRolesUseRegisteredRatesAndRemainInRoleTotals() throws Exception {
+  for (String role : java.util.List.of("AI", "INFRA", "SEC", "DEVOPS", "DBA", "SRE")) {
+   var input = JSON.readValue("""
+     {"rate_card":{"id":"test","hours_per_md":8,"rates":{"%s":{"cost":240000,"price":360000}}},
+      "policy":{"status":"CONFIRMED"},"lines":[{"role":"%s","md":1.25}],
+      "adjustments":{"expenses_state":"CONFIRMED_NONE"}}
+     """.formatted(role, role), PricingRequest.class);
+   var pricing = PricingCalculator.calculate(input).pricing();
+   assertThat(pricing.totalHours()).isEqualTo("10");
+   assertThat(pricing.laborCost()).isEqualTo(300000);
+   assertThat(pricing.supplyAmount()).isEqualTo(450000);
+   assertThat(pricing.mdByRole()).containsEntry(role, "1.25");
+  }
+ }
  private PricingRequest request(String lines,String adjustments)throws Exception {
   return JSON.readValue("{\"rate_card\":{\"id\":\"test\",\"hours_per_md\":8,\"rates\":{\"BE\":{\"cost\":400000,\"price\":600000}}},\"policy\":{\"status\":\"CONFIRMED\"},\"lines\":"+lines+",\"adjustments\":"+adjustments+"}",PricingRequest.class);
  }

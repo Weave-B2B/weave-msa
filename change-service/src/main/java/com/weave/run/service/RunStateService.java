@@ -131,6 +131,7 @@ public class RunStateService {
     public RunStateView create(UUID actorMemberId, CreateRunRequest request) {
         authorizationGateway.assertProjectAccess(actorMemberId, request.projectId());
         validateAgent1ProjectId(request);
+        changeRequestFacade.lockForRunCreation(request.projectId(), request.changeRequestId());
         CurrentReviewItems cr = changeRequestFacade.getCurrentReviewItems(request.changeRequestId());
         if (!cr.projectId().equals(request.projectId())) {
             throw new RunStateException(RunErrorCode.NOT_FOUND, "프로젝트에 속하지 않는 변경요청입니다.");

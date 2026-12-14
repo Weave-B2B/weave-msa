@@ -261,7 +261,7 @@ public final class WorkbookRateCardParser {
             String codeStr = codeCell == null ? "" : codeCell.trimmed().toUpperCase(Locale.ROOT);
             // 공식 단가 행은 연속된다. 빈 구분 행 또는 하단 설명부터는 참고 정보다.
             if (row > 13 && blank(costCell) && blank(priceCell)
-                    && !codeStr.matches("[A-Z]{2}") && (codeCell == null || !codeCell.hasFormula())) break;
+                    && !codeStr.matches("[A-Z][A-Z0-9_]{1,49}") && (codeCell == null || !codeCell.hasFormula())) break;
             if (partial && blank(codeCell) && blank(nameCell) && blank(costCell) && blank(priceCell)
                     && blank(noteCell) && (gradeColumn == null || blank(rateCells.get(gradeColumn + row)))) {
                 continue;
@@ -319,7 +319,7 @@ public final class WorkbookRateCardParser {
             foundRoles.add(roleCode);
         }
 
-        Set<JobRoleCode> missing = EnumSet.allOf(JobRoleCode.class);
+        Set<JobRoleCode> missing = JobRoleCode.requiredRoles();
         missing.removeAll(foundRoles);
         if (!partial && !missing.isEmpty()) {
             String joined = String.join(", ", missing.stream().map(Enum::name).toList());
@@ -570,6 +570,9 @@ public final class WorkbookRateCardParser {
                 .append("|currency=").append(currency)
                 .append("|hoursPerMd=").append(normalizeDecimal(hoursPerMd));
         for (JobRoleCode code : JobRoleCode.values()) {
+            // Preserve old five-role normalized hashes, including partial overrides.
+            if (!JobRoleCode.requiredRoles().contains(code)
+                    && roleRates.stream().noneMatch(row -> row.jobRoleCode() == code)) continue;
             ParsedRoleRate r = byRoleGrade.get(new RoleGradeKey(code, RateGrade.UNSPECIFIED));
             sb.append('|').append(code.name()).append('=')
                     .append(normalizeDecimal(r == null ? null : r.internalRate()))

@@ -6,5 +6,16 @@ public enum JobRoleCode {
     UX,
     FE,
     BE,
-    QA
+    QA,
+    AI,
+    INFRA,
+    SEC,
+    DEVOPS,
+    DBA,
+    SRE;
+
+    /** Only the original five roles are mandatory for a complete rate card. */
+    public static java.util.EnumSet<JobRoleCode> requiredRoles() {
+        return java.util.EnumSet.of(PM, UX, FE, BE, QA);
+    }
 }

@@ -83,8 +83,8 @@ public class RateCardService {
         jobRoleRepository.ensureCompanyLock(project.getCompanyId());
         jobRoleRepository.lockCompany(project.getCompanyId());
         var standard = companyRateCardService.currentForCompany(project.getCompanyId());
-        long distinctRoles = jobRoles.values().stream().map(JobRole::getJobRoleCode).distinct().count();
-        if (standard == null && distinctRoles < JobRoleCode.values().length) {
+        var suppliedRoles = jobRoles.values().stream().map(JobRole::getJobRoleCode).collect(Collectors.toSet());
+        if (standard == null && !suppliedRoles.containsAll(JobRoleCode.requiredRoles())) {
             throw new BusinessException(ProjectErrorCode.RATE_CARD_IMPORT_INVALID,
                     "부분 특약을 등록하려면 현재 유효한 회사 표준 단가표가 필요합니다.");
         }
@@ -105,8 +105,8 @@ public class RateCardService {
 
     String overrideCompatibilityIssue(Project project, WorkbookRateCardParser.ParseResult parsed) {
         var standard = companyRateCardService.currentForCompany(project.getCompanyId());
-        long count = parsed.roleRates().stream().map(WorkbookRateCardParser.ParsedRoleRate::jobRoleCode).distinct().count();
-        if (standard == null && count < JobRoleCode.values().length)
+        var suppliedRoles = parsed.roleRates().stream().map(WorkbookRateCardParser.ParsedRoleRate::jobRoleCode).collect(Collectors.toSet());
+        if (standard == null && !suppliedRoles.containsAll(JobRoleCode.requiredRoles()))
             return "부분 특약을 등록하려면 현재 유효한 회사 표준 단가표가 필요합니다.";
         if (standard != null && (!standard.currency().equals(parsed.rateCurrency())
                 || standard.hoursPerMd().compareTo(parsed.hoursPerMd()) != 0))

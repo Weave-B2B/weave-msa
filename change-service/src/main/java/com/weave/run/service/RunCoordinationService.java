@@ -1393,13 +1393,7 @@ public class RunCoordinationService {
         );
 
         if (proposal != null) {
-            estimateFacade.createInternalApproval(
-                    proposal.proposalVersionId(),
-                    actorMemberId,
-                    run.getCreatedBy() != null ? run.getCreatedBy() : actorMemberId,
-                    "PM 최종 승인",
-                    proposal.contentHash()
-            );
+            // 견적 v1은 초안(DRAFT) 상태로만 생성하고, 수신자·유효기간 입력 후 별도 내부 확인·승인을 거친다.
             estimateFacade.confirmEstimateLines(cr.reviewVersionId(), actorMemberId);
         }
     }
