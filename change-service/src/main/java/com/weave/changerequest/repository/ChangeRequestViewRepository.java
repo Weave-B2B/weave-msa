@@ -50,6 +50,12 @@ public interface ChangeRequestViewRepository extends JpaRepository<ChangeRequest
     long countNew(@Param("memberId") UUID memberId, @Param("projectIds") Collection<UUID> projectIds,
                   @Param("closedStatuses") Collection<String> closedStatuses, @Param("since") OffsetDateTime since);
 
+    /** 접근 가능한 프로젝트별 신규 수 (신규가 없는 프로젝트는 행이 없다). 행: [project_id, count] */
+    @Query(value = "SELECT cr.project_id, count(*) " + FROM_OPEN + " AND cr.project_id IN (:projectIds) AND " + NEW_CONDITION
+            + " GROUP BY cr.project_id", nativeQuery = true)
+    List<Object[]> countNewByProject(@Param("memberId") UUID memberId, @Param("projectIds") Collection<UUID> projectIds,
+                                     @Param("closedStatuses") Collection<String> closedStatuses, @Param("since") OffsetDateTime since);
+
     /** 주어진 요청 중 신규인 요청 ID */
     @Query(value = "SELECT cr.change_request_id " + FROM_OPEN + " AND cr.change_request_id IN (:changeRequestIds) AND " + NEW_CONDITION, nativeQuery = true)
     List<UUID> findNewIds(@Param("memberId") UUID memberId, @Param("changeRequestIds") Collection<UUID> changeRequestIds,

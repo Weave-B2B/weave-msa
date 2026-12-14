@@ -47,12 +47,14 @@ class ChangeRequestViewIntegrationTest {
         var closed = save(projectId, "CR-3", "CLOSED", since.plusSeconds(5), memberId);
 
         assertThat(viewService.countNew(memberId)).isEqualTo(1);
+        assertThat(viewService.countNewByProject(memberId)).containsExactly(java.util.Map.entry(projectId, 1L));
         assertThat(viewService.newIds(memberId, List.of(old, fresh, closed))).containsExactly(fresh.getChangeRequestId());
 
         viewService.markViewed(projectId, fresh.getChangeRequestId(), memberId);
         viewService.markViewed(projectId, fresh.getChangeRequestId(), memberId);
 
         assertThat(viewService.countNew(memberId)).isZero();
+        assertThat(viewService.countNewByProject(memberId)).isEmpty();
         assertThat(viewService.newIds(memberId, List.of(old, fresh, closed))).isEmpty();
 
         // 연 뒤에 메일 회신이 항목을 바꾸면(추가·수정·철회) 다시 신규 (가입 전에 만든 요청도), 다시 열면 빠진다.

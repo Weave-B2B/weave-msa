@@ -10,7 +10,7 @@
 
 ## API
 - `PUT /api/v1/projects/{projectId}/change-requests/{changeRequestId}/view` → 204. 조회 권한 필요. 이미 있으면 읽은 시각을 갱신한다.
-- `GET /api/v1/change-requests/new-count` → `200 {"count": n}`. 참여 중인 프로젝트 전체.
+- `GET /api/v1/change-requests/new-count` → `200 {"count": n, "byProject": {"<projectId>": n}}`. 참여 중인 프로젝트 전체. `byProject`는 프로젝트별 신규 수 (신규 없는 프로젝트는 빠짐), `count`는 그 합.
 - 목록(`GET /projects/{id}/change-requests`, `GET /change-requests`) Item에 `isNew`를 추가한다.
 
 ## 저장

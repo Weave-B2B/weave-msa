@@ -13,7 +13,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -55,17 +57,39 @@ public class ChangeRequestViewService {
     /** 참여 중인 프로젝트의 신규 요청 수 */
     @Transactional(readOnly = true)
     public long countNew(UUID actorMemberId) {
+        Set<UUID> projectIds = readableProjectIds(actorMemberId);
+        if (projectIds.isEmpty()) {
+            return 0;
+        }
+        return viewRepository.countNew(actorMemberId, projectIds, ProgressStatuses.CLOSED_STATUSES,
+                commonFacade.getMemberJoinedAt(actorMemberId));
+    }
+
+    /** 참여 중인 프로젝트별 신규 요청 수. 신규가 없는 프로젝트는 빠진다 */
+    @Transactional(readOnly = true)
+    public Map<UUID, Long> countNewByProject(UUID actorMemberId) {
+        Set<UUID> projectIds = readableProjectIds(actorMemberId);
+        if (projectIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, Long> counts = new LinkedHashMap<>();
+        for (Object[] row : viewRepository.countNewByProject(actorMemberId, projectIds, ProgressStatuses.CLOSED_STATUSES,
+                commonFacade.getMemberJoinedAt(actorMemberId))) {
+            counts.put((UUID) row[0], ((Number) row[1]).longValue());
+        }
+        return counts;
+    }
+
+    private Set<UUID> readableProjectIds(UUID actorMemberId) {
         if (actorMemberId == null) {
             throw new BusinessException(GlobalErrorCode.UNAUTHORIZED);
         }
         Set<UUID> projectIds = commonFacade.getProjectIdsOf(actorMemberId);
-        if (projectIds.isEmpty()) {
-            return 0;
+        if (!projectIds.isEmpty()) {
+            // 참여 목록은 회원 상태를 보지 않으므로, 한 프로젝트의 조회 권한 검사로 활성 회원인지 확인한다
+            commonFacade.assertChangeRequestPermission(actorMemberId, projectIds.iterator().next(), ChangeRequestAction.READ);
         }
-        // 참여 목록은 회원 상태를 보지 않으므로, 한 프로젝트의 조회 권한 검사로 활성 회원인지 확인한다
-        commonFacade.assertChangeRequestPermission(actorMemberId, projectIds.iterator().next(), ChangeRequestAction.READ);
-        return viewRepository.countNew(actorMemberId, projectIds, ProgressStatuses.CLOSED_STATUSES,
-                commonFacade.getMemberJoinedAt(actorMemberId));
+        return projectIds;
     }
 
     /** 목록 요청 중 신규인 요청 ID */
