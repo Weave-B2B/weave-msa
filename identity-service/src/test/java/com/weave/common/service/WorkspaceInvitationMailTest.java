@@ -16,7 +16,7 @@ class WorkspaceInvitationMailTest {
     @SuppressWarnings("unchecked")
     final ObjectProvider<JavaMailSender> provider = mock(ObjectProvider.class);
     final JavaMailSender sender = mock(JavaMailSender.class);
-    final AuthMailService mail = new AuthMailService(provider, "localhost", "weave@example.invalid", "Weave", false);
+    final AuthMailService mail = new AuthMailService(provider, "localhost", "weave@example.invalid", "Ziper", false);
 
     @Test void messageContainsWorkspaceRoleAndLoginLinkWithoutAutoAcceptance() throws Exception {
         var message = new MimeMessage(Session.getInstance(new Properties()));
@@ -24,7 +24,7 @@ class WorkspaceInvitationMailTest {
         when(sender.createMimeMessage()).thenReturn(message);
         mail.sendWorkspaceInvitation("guest@example.invalid", "테스트 회사", "ADMIN", "https://weave.example/?invitation=1#/onboarding-invitation");
         verify(sender).send(message);
-        assertEquals("[Weave] 워크스페이스 초대 안내", message.getSubject());
+        assertEquals("[Ziper] 워크스페이스 초대 안내", message.getSubject());
         assertEquals("guest@example.invalid", message.getAllRecipients()[0].toString());
         String body = (String) message.getContent();
         assertTrue(body.contains("테스트 회사"));
@@ -43,7 +43,7 @@ class WorkspaceInvitationMailTest {
     }
 
     @Test void productionMissingSmtpIsAnErrorInsteadOfFalseSuccess() {
-        var unconfigured = new AuthMailService(provider, "", "", "Weave", false);
+        var unconfigured = new AuthMailService(provider, "", "", "Ziper", false);
         assertEquals(CommonErrorCode.MAIL_NOT_CONFIGURED, assertThrows(BusinessException.class,
                 () -> unconfigured.sendWorkspaceInvitation("guest@example.invalid", "회사", "MEMBER", "https://weave.example/")).getErrorCode());
         verifyNoInteractions(provider);
