@@ -49,10 +49,11 @@ public class ProjectService {
     private final ProjectIdentityGateway projectIdentityGateway;
     private final ProjectChangeRequestGateway projectChangeRequestGateway;
 
-    /** A-04 프로젝트 등록 (회사 역할 ADMIN·PM) */
+    /** A-04 프로젝트 등록: 활성 회사 구성원은 생성 가능하며 생성자는 프로젝트 PM으로 등록한다. */
     @Transactional
     public ProjectCreateResponse create(CurrentMember member, ProjectCreateRequest request) {
-        accessChecker.requireCompanyRole(member, CompanyRole.ADMIN, CompanyRole.PM);
+        accessChecker.requireCompanyRole(member, CompanyRole.OWNER, CompanyRole.ADMIN, CompanyRole.COMPANY_ADMIN,
+                CompanyRole.PM, CompanyRole.APPROVER, CompanyRole.MEMBER);
         validatePeriod(request.startDate(), request.endDate());
 
         Project project = Project.create(member.companyId(), request.customerName().trim(),
@@ -69,6 +70,10 @@ public class ProjectService {
                 : request.pmCompanyMemberId();
         projectIdentityGateway.addProjectMember(member.companyId(), project.getProjectId(), projectManagerId,
                 ProjectRole.PM, member.companyMemberId());
+        if (!projectManagerId.equals(member.companyMemberId())) {
+            projectIdentityGateway.addProjectMember(member.companyId(), project.getProjectId(), member.companyMemberId(),
+                    ProjectRole.PM, member.companyMemberId());
+        }
         projectIdentityGateway.recordAudit(new AuditRecord(member.companyId(), project.getProjectId(), "PROJECT",
                 project.getProjectId(), "CREATE", member.companyMemberId(), Map.of(), projectSnapshot(project),
                 null, project.getCreatedAt()));
