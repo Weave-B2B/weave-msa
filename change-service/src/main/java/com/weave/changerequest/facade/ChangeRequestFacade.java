@@ -82,6 +82,15 @@ public class ChangeRequestFacade {
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
     }
 
+    /** Serialize creation of the single analysis run for an active change request. */
+    @Transactional
+    public void lockForRunCreation(UUID projectId, UUID changeRequestId) {
+        requireId(projectId);
+        requireId(changeRequestId);
+        changeRequestRepository.findForReviewCreation(projectId, changeRequestId)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
+    }
+
     public String findLatestMailThreadId(UUID changeRequestId) {
         requireId(changeRequestId);
         return requestSourceRepository.findAllByChangeRequestId(changeRequestId).stream()

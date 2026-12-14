@@ -95,6 +95,22 @@ class AgreementServiceTest {
     }
 
     @Test
+    void 조건_항목은_PM_범위_판단_없이도_협의안을_만들_수_있다() {
+        var review = changeRequests.getReviewItems(reviewId);
+        var condition = new ReviewItemsResponse.Item(UUID.randomUUID(), UUID.randomUUID(), "테스트 환경 제공",
+                "constraint", null, null, null, "CUSTOMER");
+        when(changeRequests.getReviewItems(reviewId)).thenReturn(new ReviewItemsResponse(
+                review.reviewVersionId(), review.changeRequestId(), review.projectId(), review.baselineId(),
+                review.sources(), List.of(review.items().getFirst(), condition)));
+        when(proposals.findFirstByReviewVersionIdOrderByProposalVersionNoDesc(reviewId)).thenReturn(Optional.empty());
+        when(proposals.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var response = service.createVersion(new ProposalCreateRequest(
+                reviewId, "고객 협의안", new BigDecimal("100.00"), "KRW"), actorId);
+        assertEquals(ProposalStatus.DRAFT, response.status());
+    }
+
+    @Test
     void 프로젝트_권한이_없으면_협의안을_조회할_수_없다() {
         doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN))
                 .when(common).assertProjectAccess(actorId, projectId);

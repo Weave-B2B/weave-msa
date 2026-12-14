@@ -435,9 +435,13 @@ class RunCoordinationToAgreementIntegrationTest {
         coordinationService.requestFinalReview(actorId, runId, new RequestFinalReviewRequest(6L, "op-review", bundle));
         coordinationService.finalReviewDecision(actorId, runId, new FinalReviewDecisionRequest(7L, "op-approve", bundle, "PM", "approve"));
 
-        // E 제안서 & D 내부승인 자동생성 확인
+        // E 제안서 초안 생성 확인 (내부 승인은 별도 절차로 진행)
         ProposalVersion generatedProposal = proposalRepository.findByReviewVersionIdOrderByProposalVersionNoDesc(reviewVersionId).get(0);
-        InternalApproval generatedApproval = internalApprovalRepository.findByProposalVersionIdIn(List.of(generatedProposal.getProposalVersionId())).get(0);
+        assertThat(internalApprovalRepository.findByProposalVersionIdIn(List.of(generatedProposal.getProposalVersionId()))).isEmpty();
+        var generatedApprovalResp = estimateService.createInternalApproval(
+                generatedProposal.getProposalVersionId(), actorId, actorId, "PM 최종 승인",
+                generatedProposal.getProposalContentHash());
+        InternalApproval generatedApproval = internalApprovalRepository.findById(generatedApprovalResp.internalApprovalId()).orElseThrow();
         assertThat(generatedApproval.getApprovedContentHash()).isEqualTo(generatedProposal.getProposalContentHash());
 
         // Step 5: E-06 전달 및 동결
@@ -527,7 +531,10 @@ class RunCoordinationToAgreementIntegrationTest {
 
         ProposalVersion p1 = proposalRepository.findByReviewVersionIdOrderByProposalVersionNoDesc(reviewVersionId).get(0);
         assertThat(p1.getProposedAmount()).isEqualByComparingTo(BigDecimal.valueOf(2800000));
-        InternalApproval approval1 = internalApprovalRepository.findByProposalVersionId(p1.getProposalVersionId()).orElseThrow();
+        assertThat(internalApprovalRepository.findByProposalVersionId(p1.getProposalVersionId())).isEmpty();
+        var approval1Resp = estimateService.createInternalApproval(
+                p1.getProposalVersionId(), actorId, actorId, "PM 최종 승인", p1.getProposalContentHash());
+        InternalApproval approval1 = internalApprovalRepository.findById(approval1Resp.internalApprovalId()).orElseThrow();
         assertThat(approval1.getInternalApprovalStatus()).isEqualTo("APPROVED");
 
         // Step 5: E 협의안 초안 문안을 수정 (PATCH) -> 기존 승인 무효화 (SUPERSEDED)

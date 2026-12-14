@@ -34,7 +34,7 @@ import java.util.TreeSet;
 public final class PricingCalculator {
 
     public static final String FORMULA_VERSION = "calc-v1";
-    private static final List<String> ROLES = List.of("PM", "UX", "FE", "BE", "QA");
+    private static final List<String> ROLES = List.of("PM", "UX", "FE", "BE", "QA", "AI", "INFRA", "SEC", "DEVOPS", "DBA", "SRE");
     private static final Set<String> POLICY_STATUSES = Set.of("SYNTHETIC", "UNCONFIRMED", "CONFIRMED");
     private static final Set<String> EXPENSE_STATES = Set.of("NOT_ENTERED", "CONFIRMED_NONE", "ENTERED");
     private static final BigDecimal TWO = BigDecimal.valueOf(2);

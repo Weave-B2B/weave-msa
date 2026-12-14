@@ -14,6 +14,7 @@ import com.weave.run.repository.*;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.Optional;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -53,6 +54,21 @@ class RunAuthorizationBoundaryTest {
                 .isSameAs(denied);
 
         verifyNoInteractions(runs, results, operations, resolutions, inputs, requests);
+    }
+
+    @Test
+    void creationLocksChangeRequestBeforeLookingForExistingRun() {
+        when(requests.getCurrentReviewItems(requestId)).thenReturn(
+                new com.weave.changerequest.dto.CurrentReviewItems(requestId, project, UUID.randomUUID(), List.of()));
+        RuntimeException stop = new RuntimeException("stop after lookup");
+        when(runs.findByChangeRequestId(requestId)).thenThrow(stop);
+
+        assertThatThrownBy(() -> stateService().create(actor, new CreateRunRequest(project, requestId)))
+                .isSameAs(stop);
+
+        var order = inOrder(requests, runs);
+        order.verify(requests).lockForRunCreation(project, requestId);
+        order.verify(runs).findByChangeRequestId(requestId);
     }
 
     @Test
