@@ -180,6 +180,35 @@ class OrchestrationBridgeServiceTest {
         assertThat(dispatcher.sent).containsExactly(actor + ":" + runId + ":12");
     }
 
+    @Test
+    @DisplayName("상태 조회 시 Agent 1 항목마다 검토 버전 요청 항목 ID(request_item_id)를 붙이고, 짝이 없으면 null로 둔다")
+    void statusViewAddsRequestItemIdToAgent1Items() {
+        UUID project = UUID.randomUUID(), cr = UUID.randomUUID(), actor = UUID.randomUUID();
+        AnalysisRun run = AnalysisRun.create(project, cr, actor, OffsetDateTime.now());
+        UUID runId = run.getRunId(), review = UUID.randomUUID(), requestItem = UUID.randomUUID();
+        given(analysisRunRepository.findByChangeRequestId(cr)).willReturn(Optional.of(run));
+        given(analysisRunRepository.findById(runId)).willReturn(Optional.of(run));
+        var a1Completed = new SupervisorViewResponse.AgentState("COMPLETED", "res-a1", 1, false);
+        given(aiOrchestrationClient.getSupervisorView(actor, runId.toString())).willReturn(
+                new SupervisorViewResponse("ready", null, null,
+                        new SupervisorViewResponse.RunStateSnapshot(runId.toString(), 1, "RUNNING", Map.of("agent1", a1Completed)),
+                        List.of(), Map.of(), null));
+        given(runResultRepository.findByRunIdAndResultId(runId, "res-a1")).willReturn(Optional.of(
+                com.weave.run.entity.RunResult.of(runId, com.weave.run.entity.AgentType.AGENT1, "res-a1", 1,
+                        com.weave.run.entity.ResultExecutionStatus.COMPLETED, List.of(),
+                        "{\"items\":[{\"item_id\":\"CR-1\",\"text\":\"쿠폰 조건 변경\"},{\"item_id\":\"CR-2\",\"text\":\"짝 없는 항목\"}]}",
+                        OffsetDateTime.now())));
+        given(changeRequestFacade.getCurrentReviewItems(cr)).willReturn(
+                new com.weave.changerequest.dto.CurrentReviewItems(cr, project, review, List.of(requestItem)));
+        given(runCoordinationService.runItemToReviewItemIds(run, review)).willReturn(Map.of("CR-1", requestItem.toString()));
+
+        var items = service.getStatus(project, cr, actor).items();
+
+        assertThat(items).hasSize(2);
+        assertThat(items.get(0)).containsEntry("request_item_id", requestItem.toString());
+        assertThat(items.get(1)).containsEntry("request_item_id", null);
+    }
+
     private SupervisorViewResponse view(UUID runId, String status, int revision, String runStatus) {
         return new SupervisorViewResponse(status, null, null,
                 new SupervisorViewResponse.RunStateSnapshot(runId.toString(), revision, runStatus, Map.of()),

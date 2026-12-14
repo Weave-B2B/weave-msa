@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.weave.changerequest.dto.ChangeRequestSourceContext;
+import com.weave.changerequest.dto.CurrentReviewItems;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.ai.dto.agent1.Agent1Request;
 import com.weave.run.integration.RunAuthorizationGateway;
@@ -441,6 +442,24 @@ public class OrchestrationBridgeService {
         authorizationGateway.assertCanReadChangeRequest(actorMemberId, projectId);
     }
 
+    /** 총괄 항목 ID → 현재 검토 버전 요청 항목 ID. 검토 버전·Run이 없거나 조회에 실패하면 빈 값(화면은 판단 저장을 막는다) */
+    private Map<String, String> requestItemIdsByRunItem(UUID runId) {
+        try {
+            Optional<AnalysisRun> run = analysisRunRepository.findById(runId);
+            if (run.isEmpty()) {
+                return Map.of();
+            }
+            CurrentReviewItems current = changeRequestFacade.getCurrentReviewItems(run.get().getChangeRequestId());
+            if (current == null || current.reviewVersionId() == null) {
+                return Map.of();
+            }
+            return runCoordinationService.runItemToReviewItemIds(run.get(), current.reviewVersionId());
+        } catch (RuntimeException e) {
+            log.warn("요청 항목 ID 매핑 실패: runId={}, {}", runId, e.getMessage());
+            return Map.of();
+        }
+    }
+
     private OrchestrationView buildOrchestrationView(UUID runId, SupervisorViewResponse supervisor) {
         Map<String, Object> agentStates = new LinkedHashMap<>();
         if (supervisor.state() != null && supervisor.state().agents() != null) {
@@ -476,6 +495,11 @@ public class OrchestrationBridgeService {
                     log.warn("Agent 1 결과 파싱 실패: {}", e.getMessage());
                 }
             });
+        }
+        // 화면이 판단 저장에 쓸 검토 버전 요청 항목 ID. 서버와 같은 짝짓기(유형·내용, 1:1)를 써서 중복 연결을 막는다
+        if (!items.isEmpty()) {
+            Map<String, String> requestItemIds = requestItemIdsByRunItem(runId);
+            items.forEach(item -> item.put("request_item_id", requestItemIds.get(String.valueOf(item.get("item_id")))));
         }
 
         // 2) Agent 2 결과에서 범위 및 근거 추출
