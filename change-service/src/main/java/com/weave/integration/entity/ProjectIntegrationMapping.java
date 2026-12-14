@@ -57,6 +57,14 @@ public class ProjectIntegrationMapping {
     @Column(name = "enabled", nullable = false)
     private boolean enabled;
 
+    @Column(name = "shared_with_project", nullable = false)
+    private boolean sharedWithProject;
+
+    public void setSharedWithProject(boolean shared, OffsetDateTime now) {
+        this.sharedWithProject = shared;
+        this.updatedAt = now;
+    }
+
     @Column(name = "last_tested_at")
     private OffsetDateTime lastTestedAt;
 
@@ -104,6 +112,12 @@ public class ProjectIntegrationMapping {
             String externalProjectKey,
             String externalProjectName,
             OffsetDateTime now) {
+        // A different external target must be explicitly shared again.
+        if (!java.util.Objects.equals(this.siteId, siteId)
+                || !java.util.Objects.equals(this.externalProjectId, externalProjectId)
+                || !java.util.Objects.equals(this.connection.getConnectionId(), connection.getConnectionId())) {
+            this.sharedWithProject = false;
+        }
         this.connection = connection;
         this.siteId = siteId;
         this.siteUrl = siteUrl;

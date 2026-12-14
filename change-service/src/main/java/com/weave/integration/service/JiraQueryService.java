@@ -3,6 +3,7 @@ package com.weave.integration.service;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.weave.global.exception.BusinessException;
+import com.weave.integration.client.AdfText;
 import com.weave.integration.client.JiraCloudClient;
 import com.weave.integration.client.JiraCloudClient.JiraClientException;
 import com.weave.integration.entity.ExternalOAuthConnection;
@@ -42,6 +43,12 @@ public class JiraQueryService {
     private static final Pattern DATE_PATTERN = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
     private static final Pattern JQL_SPECIAL_PATTERN = Pattern.compile("[+\\-&|!(){}\\[\\]^~*?\\\\:/\"']");
     private static final String DEFAULT_SPRINT_FIELD = "customfield_10020";
+    private static final java.util.Set<String> START_FIELD_NAMES = java.util.Set.of("start date", "시작일", "시작 날짜", "시작 일자");
+    private static final java.time.Duration START_FIELD_TTL = java.time.Duration.ofHours(1);
+    private static final java.time.format.DateTimeFormatter JIRA_DATE_TIME = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSXX");
+    private static final java.time.ZoneId SEOUL = java.time.ZoneId.of("Asia/Seoul");
+    private record CachedField(String id, java.time.Instant expiresAt) {}
+    private final Map<String, CachedField> startFields = new java.util.concurrent.ConcurrentHashMap<>();
 
     private static final List<String> SUMMARY_FIELDS = List.of(
             "summary", "status", "issuetype", "assignee", "parent", "labels", "components", "updated");
@@ -68,8 +75,7 @@ public class JiraQueryService {
     @Transactional(readOnly = true)
     public JiraScopeView getScope(UUID actorMemberId, UUID projectId) {
         authorizationGateway.assertProjectAccess(actorMemberId, projectId);
-        Optional<ProjectIntegrationMapping> opt = mappingRepository
-                .findByProjectIdAndCompanyMemberIdAndProvider(projectId, actorMemberId, IntegrationProvider.JIRA);
+        Optional<ProjectIntegrationMapping> opt = resolveMapping(actorMemberId, projectId);
         if (opt.isEmpty()) {
             return new JiraScopeView(false, List.of(), null, "프로젝트에 연결된 Jira가 없습니다.");
         }
@@ -152,6 +158,247 @@ public class JiraQueryService {
         return new EpicProgressDto(epicKey, title, byStatus, remainingHours, childKeys);
     }
 
+    private static final int MAX_WORKLOG_RECORDS = 200;
+    private static final int MAX_CHANGELOG_RECORDS = 200;
+    private static final int MAX_RELATED_ISSUES = 20;
+    private static final java.util.Set<String> TRACKED_CHANGELOG_FIELDS = java.util.Set.of(
+            "status", "assignee", "timeoriginalestimate", "timeestimate", "duedate");
+
+    @Transactional(noRollbackFor = BusinessException.class)
+    public List<JiraWorklogDto> getWorklogs(UUID actorMemberId, UUID projectId, String issueKey) {
+        ProjectIntegrationMapping mapping = requireActiveMapping(actorMemberId, projectId);
+        assertAllowedIssueKey(issueKey, mapping.getExternalProjectKey());
+
+        List<JiraWorklogDto> result = new ArrayList<>();
+        int startAt = 0;
+        int pageSize = 50;
+        while (result.size() < MAX_WORKLOG_RECORDS) {
+            int offset = startAt;
+            JsonNode page = executeWithRefresh(mapping.getConnection().getConnectionId(),
+                    token -> jiraClient.getIssueWorklogs(token, mapping.getSiteId(), issueKey, offset, pageSize));
+            if (page == null || !page.path("worklogs").isArray()) break;
+            JsonNode worklogs = page.get("worklogs");
+            if (worklogs.isEmpty()) break;
+            for (JsonNode w : worklogs) {
+                long seconds = w.path("timeSpentSeconds").asLong(0);
+                double hrs = Math.round((seconds / 3600.0) * 100.0) / 100.0;
+                String comment = AdfText.toText(w.path("comment"));
+                if (comment != null && comment.length() > 300) {
+                    comment = comment.substring(0, 300) + "…";
+                }
+                result.add(new JiraWorklogDto(
+                        issueKey,
+                        textOrNull(w.path("id")),
+                        textOrNull(w.path("author").path("displayName")),
+                        textOrNull(w.path("started")),
+                        seconds,
+                        hrs,
+                        textOrNull(w.path("created")),
+                        textOrNull(w.path("updated")),
+                        comment
+                ));
+                if (result.size() >= MAX_WORKLOG_RECORDS) break;
+            }
+            int total = page.path("total").asInt(0);
+            startAt += worklogs.size();
+            if (startAt >= total) break;
+        }
+        return result;
+    }
+
+    @Transactional(noRollbackFor = BusinessException.class)
+    public List<JiraChangelogEntryDto> getChangelog(UUID actorMemberId, UUID projectId, String issueKey) {
+        ProjectIntegrationMapping mapping = requireActiveMapping(actorMemberId, projectId);
+        assertAllowedIssueKey(issueKey, mapping.getExternalProjectKey());
+
+        List<JiraChangelogEntryDto> result = new ArrayList<>();
+        int startAt = 0;
+        int pageSize = 50;
+        while (result.size() < MAX_CHANGELOG_RECORDS) {
+            int offset = startAt;
+            JsonNode page = executeWithRefresh(mapping.getConnection().getConnectionId(),
+                    token -> jiraClient.getIssueChangelog(token, mapping.getSiteId(), issueKey, offset, pageSize));
+            if (page == null || !page.path("values").isArray()) break;
+            JsonNode histories = page.get("values");
+            if (histories.isEmpty()) break;
+            for (JsonNode h : histories) {
+                String historyId = textOrNull(h.path("id"));
+                String author = textOrNull(h.path("author").path("displayName"));
+                String createdAt = textOrNull(h.path("created"));
+                for (JsonNode item : h.path("items")) {
+                    String field = textOrNull(item.path("field"));
+                    if (field == null || !TRACKED_CHANGELOG_FIELDS.contains(field.toLowerCase(java.util.Locale.ROOT))) {
+                        continue;
+                    }
+                    result.add(new JiraChangelogEntryDto(
+                            issueKey,
+                            historyId,
+                            author,
+                            createdAt,
+                            field,
+                            textOrNull(item.path("fromString")),
+                            textOrNull(item.path("toString"))
+                    ));
+                    if (result.size() >= MAX_CHANGELOG_RECORDS) break;
+                }
+                if (result.size() >= MAX_CHANGELOG_RECORDS) break;
+            }
+            boolean isLast = page.path("isLast").asBoolean(true);
+            int total = page.path("total").asInt(0);
+            startAt += histories.size();
+            if (isLast || (total > 0 && startAt >= total)) break;
+        }
+        return result;
+    }
+
+    @Transactional(noRollbackFor = BusinessException.class)
+    public RelatedIssuesDto getRelatedIssues(UUID actorMemberId, UUID projectId, String issueKey) {
+        ProjectIntegrationMapping mapping = requireActiveMapping(actorMemberId, projectId);
+        String allowedProject = validateProjectKey(mapping.getExternalProjectKey());
+        assertAllowedIssueKey(issueKey, allowedProject);
+
+        JsonNode raw = executeWithRefresh(mapping.getConnection().getConnectionId(),
+                token -> jiraClient.getIssue(token, mapping.getSiteId(), issueKey, DETAIL_FIELDS));
+        JsonNode fields = raw.path("fields");
+
+        java.util.Set<String> visited = new java.util.HashSet<>();
+        visited.add(issueKey);
+        List<String> keysToFetch = new ArrayList<>();
+        Map<String, String> relationByKey = new LinkedHashMap<>();
+
+        String parentKey = textOrNull(fields.path("parent").path("key"));
+        if (parentKey != null && isAllowedKey(parentKey, allowedProject) && visited.add(parentKey)) {
+            keysToFetch.add(parentKey);
+            relationByKey.put(parentKey, "parent");
+        }
+        for (JsonNode sub : fields.path("subtasks")) {
+            String subKey = textOrNull(sub.path("key"));
+            if (subKey != null && isAllowedKey(subKey, allowedProject) && visited.add(subKey)
+                    && keysToFetch.size() < MAX_RELATED_ISSUES) {
+                keysToFetch.add(subKey);
+                relationByKey.put(subKey, "subtask");
+            }
+        }
+        for (JsonNode link : fields.path("issuelinks")) {
+            String linkTypeName = textOrNull(link.path("type").path("name"));
+            if (link.has("outwardIssue")) {
+                String outKey = textOrNull(link.path("outwardIssue").path("key"));
+                String rel = textOrNull(link.path("type").path("outward"));
+                if (outKey != null && isAllowedKey(outKey, allowedProject) && visited.add(outKey)
+                        && keysToFetch.size() < MAX_RELATED_ISSUES) {
+                    keysToFetch.add(outKey);
+                    relationByKey.put(outKey, rel != null ? rel : (linkTypeName != null ? linkTypeName : "related"));
+                }
+            }
+            if (link.has("inwardIssue")) {
+                String inKey = textOrNull(link.path("inwardIssue").path("key"));
+                String rel = textOrNull(link.path("type").path("inward"));
+                if (inKey != null && isAllowedKey(inKey, allowedProject) && visited.add(inKey)
+                        && keysToFetch.size() < MAX_RELATED_ISSUES) {
+                    keysToFetch.add(inKey);
+                    relationByKey.put(inKey, rel != null ? rel : (linkTypeName != null ? linkTypeName : "related"));
+                }
+            }
+        }
+
+        if (keysToFetch.isEmpty()) {
+            return new RelatedIssuesDto(issueKey, null, List.of(), List.of());
+        }
+
+        String jql = "project = " + allowedProject + " AND key in (" + String.join(", ", keysToFetch) + ")";
+        List<JsonNode> fetched = executeWithRefresh(mapping.getConnection().getConnectionId(),
+                token -> jiraClient.searchJql(token, mapping.getSiteId(), jql, SUMMARY_FIELDS, MAX_RELATED_ISSUES));
+
+        Map<String, JiraIssueDto> byKey = new LinkedHashMap<>();
+        for (JsonNode node : fetched) {
+            JiraIssueDto dto = toIssueDto(node, mapping.getSiteUrl(), false);
+            if (dto.key() != null) {
+                byKey.put(dto.key(), dto);
+            }
+        }
+
+        JiraIssueDto parent = parentKey != null ? byKey.get(parentKey) : null;
+        List<JiraIssueDto> subtasks = new ArrayList<>();
+        List<RelatedIssueLinkDto> links = new ArrayList<>();
+        for (String k : keysToFetch) {
+            JiraIssueDto dto = byKey.get(k);
+            if (dto == null) continue;
+            String rel = relationByKey.get(k);
+            if ("parent".equals(rel)) continue;
+            if ("subtask".equals(rel)) {
+                subtasks.add(dto);
+            } else {
+                links.add(new RelatedIssueLinkDto(rel, dto));
+            }
+        }
+        return new RelatedIssuesDto(issueKey, parent, subtasks, links);
+    }
+
+    @Transactional(noRollbackFor = BusinessException.class)
+    public List<JiraIssueDto> filterIssues(UUID actorMemberId, UUID projectId, FilterSearchRequest request) {
+        ProjectIntegrationMapping mapping = requireActiveMapping(actorMemberId, projectId);
+        String projectKey = validateProjectKey(mapping.getExternalProjectKey());
+        int limit = request.limit() == null ? 10 : Math.max(1, Math.min(request.limit(), 20));
+
+        List<String> clauses = new ArrayList<>();
+        clauses.add("project = " + projectKey);
+
+        if (StringUtils.hasText(request.statusCategory())) {
+            String mapped = STATUS_JQL_MAP.get(request.statusCategory());
+            if (mapped == null) {
+                throw new BusinessException(IntegrationErrorCode.INVALID_INPUT, "지원하지 않는 status_category입니다.");
+            }
+            clauses.add("statusCategory = \"" + mapped + "\"");
+        }
+        if (StringUtils.hasText(request.epicKey())) {
+            assertAllowedIssueKey(request.epicKey(), projectKey);
+            clauses.add("parent = " + request.epicKey());
+        }
+        if (StringUtils.hasText(request.component())) {
+            String safeComp = sanitizeJqlLiteral(request.component());
+            clauses.add("component = \"" + safeComp + "\"");
+        }
+        if (StringUtils.hasText(request.issueType())) {
+            String safeType = sanitizeJqlLiteral(request.issueType());
+            clauses.add("issuetype = \"" + safeType + "\"");
+        }
+        if (StringUtils.hasText(request.assignee())) {
+            String safeAssignee = sanitizeJqlLiteral(request.assignee());
+            clauses.add("assignee ~ \"" + safeAssignee + "\"");
+        }
+        if (StringUtils.hasText(request.updatedSince())) {
+            if (!DATE_PATTERN.matcher(request.updatedSince()).matches()) {
+                throw new BusinessException(IntegrationErrorCode.INVALID_INPUT, "updated_since는 YYYY-MM-DD 형식입니다.");
+            }
+            clauses.add("updated >= \"" + request.updatedSince() + "\"");
+        }
+        if (StringUtils.hasText(request.createdSince())) {
+            if (!DATE_PATTERN.matcher(request.createdSince()).matches()) {
+                throw new BusinessException(IntegrationErrorCode.INVALID_INPUT, "created_since는 YYYY-MM-DD 형식입니다.");
+            }
+            clauses.add("created >= \"" + request.createdSince() + "\"");
+        }
+
+        String jql = String.join(" AND ", clauses) + " ORDER BY updated DESC";
+        List<JsonNode> raw = executeWithRefresh(mapping.getConnection().getConnectionId(),
+                token -> jiraClient.searchJql(token, mapping.getSiteId(), jql, SUMMARY_FIELDS, limit));
+        return raw.stream().map(node -> toIssueDto(node, mapping.getSiteUrl(), false)).toList();
+    }
+
+    private static boolean isAllowedKey(String issueKey, String allowedProjectKey) {
+        Matcher m = ISSUE_KEY_PATTERN.matcher(issueKey == null ? "" : issueKey);
+        return m.matches() && m.group(1).equals(allowedProjectKey);
+    }
+
+    private static String sanitizeJqlLiteral(String value) {
+        String sanitized = JQL_SPECIAL_PATTERN.matcher(value.replaceAll("\\p{Cntrl}", " "))
+                .replaceAll(" ").trim().replaceAll("\\s+", " ");
+        if (sanitized.isEmpty()) {
+            throw new BusinessException(IntegrationErrorCode.INVALID_INPUT, "유효하지 않은 필터 값입니다.");
+        }
+        return sanitized.length() > 100 ? sanitized.substring(0, 100) : sanitized;
+    }
+
     @Transactional(noRollbackFor = BusinessException.class)
     public ProjectCatalogDto getCatalog(UUID actorMemberId, UUID projectId) {
         ProjectIntegrationMapping mapping = requireActiveMapping(actorMemberId, projectId);
@@ -178,7 +425,11 @@ public class JiraQueryService {
         return new ProjectCatalogDto(components, epics);
     }
 
-    public record WorkItem(JiraIssueDto issue, String dueDate) {}
+    /**
+     * 프론트 업무 화면용. startDate·assigneeAvatarUrl은 Agent 조회 DTO(JiraIssueDto)에 넣지 않는다(ai-agent가 모르는 필드를 거부).
+     * startDate는 Jira 시작일 필드, 비어 있으면 업무 생성일(서울 날짜)이다.
+     */
+    public record WorkItem(JiraIssueDto issue, String dueDate, String startDate, String assigneeAvatarUrl) {}
     public record WorkPage(JiraScopeView scope, List<WorkItem> items, String nextPageToken, java.time.Instant fetchedAt) {}
 
     @Transactional(noRollbackFor = BusinessException.class)
@@ -195,25 +446,78 @@ public class JiraQueryService {
             else jql += " AND summary ~ \"" + clean + "\"";
         }
         final String search = jql + " ORDER BY updated DESC";
-        var fields = new ArrayList<>(SUMMARY_FIELDS); fields.add("duedate");
+        var fields = new ArrayList<>(SUMMARY_FIELDS); fields.add("duedate"); fields.add("created");
+        String startField = startDateField(mapping);
+        if (startField != null) fields.add(startField);
         var page = executeWithRefresh(mapping.getConnection().getConnectionId(), token -> jiraClient.searchPage(token, mapping.getSiteId(), search, fields, cursor));
         page.issues().forEach(raw -> assertAllowedIssueKey(raw.path("key").asText(), mapping.getExternalProjectKey()));
-        var items = page.issues().stream().map(raw -> new WorkItem(toIssueDto(raw, mapping.getSiteUrl(), false), textOrNull(raw.path("fields").path("duedate")))).toList();
+        var items = page.issues().stream().map(raw -> new WorkItem(toIssueDto(raw, mapping.getSiteUrl(), false), textOrNull(raw.path("fields").path("duedate")), workStartDate(raw, startField), assigneeAvatarUrl(raw))).toList();
         return new WorkPage(scope, items, page.nextPageToken(), java.time.Instant.now());
     }
 
     @Transactional(noRollbackFor = BusinessException.class)
     public WorkItem workDetail(UUID actor, UUID projectId, String key) {
         var mapping = requireActiveMapping(actor, projectId); assertAllowedIssueKey(key, mapping.getExternalProjectKey());
-        var fields = new ArrayList<>(DETAIL_FIELDS); fields.add("duedate");
+        var fields = new ArrayList<>(DETAIL_FIELDS); fields.add("duedate"); fields.add("created");
+        String startField = startDateField(mapping);
+        if (startField != null) fields.add(startField);
         var raw = executeWithRefresh(mapping.getConnection().getConnectionId(), token -> jiraClient.getIssue(token, mapping.getSiteId(), key, fields));
-        return new WorkItem(toIssueDto(raw, mapping.getSiteUrl(), true), textOrNull(raw.path("fields").path("duedate")));
+        return new WorkItem(toIssueDto(raw, mapping.getSiteUrl(), true), textOrNull(raw.path("fields").path("duedate")), workStartDate(raw, startField), assigneeAvatarUrl(raw));
+    }
+
+    private Optional<ProjectIntegrationMapping> resolveMapping(UUID actorMemberId, UUID projectId) {
+        var personal = mappingRepository.findByProjectIdAndCompanyMemberIdAndProvider(
+                projectId, actorMemberId, IntegrationProvider.JIRA);
+        // Never replace an existing personal mapping, including expired/disabled ones.
+        if (personal.isPresent()) return personal;
+        return findSharedMapping(projectId);
+    }
+
+    private Optional<ProjectIntegrationMapping> findSharedMapping(UUID projectId) {
+        return mappingRepository.findByProjectIdAndProviderAndSharedWithProjectTrue(projectId, IntegrationProvider.JIRA)
+                .filter(ProjectIntegrationMapping::isSharedWithProject)
+                .filter(ProjectIntegrationMapping::isEnabled)
+                .filter(mapping -> mapping.getConnection().isActive())
+                .filter(mapping -> {
+                    try {
+                        authorizationGateway.assertCanShareProjectIntegration(mapping.getCompanyMemberId(), projectId);
+                        return true;
+                    } catch (BusinessException denied) {
+                        return false;
+                    }
+                });
+    }
+
+    /** Personal histories keep their original key. Shared histories are bound to the exact delegated connection and target. */
+    @Transactional(readOnly = true)
+    public String getHistoryScope(UUID actorMemberId, UUID projectId) {
+        authorizationGateway.assertProjectAccess(actorMemberId, projectId);
+        return resolveMapping(actorMemberId, projectId)
+                .filter(ProjectIntegrationMapping::isEnabled)
+                .filter(mapping -> mapping.getConnection().isActive())
+                .map(mapping -> actorMemberId.equals(mapping.getCompanyMemberId())
+                        ? mapping.getExternalProjectKey()
+                        : "shared:" + mapping.getMappingId() + ":" + mapping.getConnection().getConnectionId()
+                                + ":" + mapping.getSiteId() + ":" + mapping.getExternalProjectId())
+                .orElse(null);
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<com.weave.integration.dto.JiraIntegrationDtos.JiraMappingView> getSharedMapping(
+            UUID actorMemberId, UUID projectId) {
+        authorizationGateway.assertProjectAccess(actorMemberId, projectId);
+        var personal = mappingRepository.findByProjectIdAndCompanyMemberIdAndProvider(
+                projectId, actorMemberId, IntegrationProvider.JIRA);
+        // Do not advertise a fallback that would bypass an existing inactive personal mapping.
+        if (personal.isPresent() && (!personal.get().isEnabled() || !personal.get().getConnection().isActive())) {
+            return Optional.empty();
+        }
+        return findSharedMapping(projectId).map(com.weave.integration.dto.JiraIntegrationDtos.JiraMappingView::from);
     }
 
     private ProjectIntegrationMapping requireActiveMapping(UUID actorMemberId, UUID projectId) {
         authorizationGateway.assertProjectAccess(actorMemberId, projectId);
-        ProjectIntegrationMapping mapping = mappingRepository
-                .findByProjectIdAndCompanyMemberIdAndProvider(projectId, actorMemberId, IntegrationProvider.JIRA)
+        ProjectIntegrationMapping mapping = resolveMapping(actorMemberId, projectId)
                 .filter(ProjectIntegrationMapping::isEnabled)
                 .orElseThrow(() -> new BusinessException(IntegrationErrorCode.MAPPING_NOT_FOUND));
         if (!mapping.getConnection().isActive()) {
@@ -341,7 +645,7 @@ public class JiraQueryService {
         List<String> recentComments = List.of();
 
         if (detail) {
-            String desc = adfToText(f.path("description")).trim();
+            String desc = AdfText.toText(f.path("description")).trim();
             description = desc.isEmpty() ? null : desc;
 
             Map<String, Integer> subMap = new LinkedHashMap<>();
@@ -380,7 +684,7 @@ public class JiraQueryService {
                 int start = Math.max(0, commentsNode.size() - 3);
                 List<String> cmts = new ArrayList<>();
                 for (int i = start; i < commentsNode.size(); i++) {
-                    String body = adfToText(commentsNode.get(i).path("body")).trim();
+                    String body = AdfText.toText(commentsNode.get(i).path("body")).trim();
                     if (!body.isEmpty()) {
                         cmts.add(body);
                     }
@@ -413,6 +717,62 @@ public class JiraQueryService {
         );
     }
 
+    /** 사이트별 시작일 필드 ID. 찾지 못하면 null(생성일로 대신한다). 필드 목록 조회는 사이트마다 1시간 캐시 */
+    private String startDateField(ProjectIntegrationMapping mapping) {
+        String site = mapping.getSiteId();
+        CachedField cached = startFields.get(site);
+        if (cached != null && cached.expiresAt().isAfter(java.time.Instant.now())) return cached.id();
+        String id = null;
+        java.time.Duration ttl = START_FIELD_TTL;
+        try {
+            id = findStartDateField(executeWithRefresh(mapping.getConnection().getConnectionId(), token -> jiraClient.getFields(token, site)));
+        } catch (RuntimeException e) {
+            // 필드 목록을 못 읽어도 업무 조회는 계속한다(생성일 사용). 짧게 캐시해 매 요청 재시도를 막는다
+            log.warn("Jira 시작일 필드 조회 실패 site={}: {}", site, e.getMessage());
+            ttl = java.time.Duration.ofMinutes(5);
+        }
+        startFields.put(site, new CachedField(id, java.time.Instant.now().plus(ttl)));
+        return id;
+    }
+
+    /** 이름이 시작일인 날짜 필드(Jira Software 기본 'Start date' 등) */
+    public static String findStartDateField(List<JsonNode> fields) {
+        if (fields == null) return null;
+        for (JsonNode field : fields) {
+            String name = field.path("name").asText("").strip().toLowerCase(java.util.Locale.ROOT);
+            if ("date".equals(field.path("schema").path("type").asText()) && START_FIELD_NAMES.contains(name)) {
+                return textOrNull(field.path("id"));
+            }
+        }
+        return null;
+    }
+
+    /** 업무 시작일: 시작일 필드(yyyy-MM-dd), 없으면 생성 시각의 서울 날짜 */
+    public static String workStartDate(JsonNode raw, String startField) {
+        JsonNode f = raw.path("fields");
+        String start = startField == null ? null : textOrNull(f.path(startField));
+        if (start != null && DATE_PATTERN.matcher(start).matches()) return start;
+        String created = textOrNull(f.path("created"));
+        if (created == null) return null;
+        try {
+            return java.time.OffsetDateTime.parse(created, JIRA_DATE_TIME).atZoneSameInstant(SEOUL).toLocalDate().toString();
+        } catch (java.time.format.DateTimeParseException e) {
+            return created.length() >= 10 && DATE_PATTERN.matcher(created.substring(0, 10)).matches() ? created.substring(0, 10) : null;
+        }
+    }
+
+    /** 담당자 프로필 사진 주소(48px, 없으면 32px). https 주소만 돌려준다 */
+    public static String assigneeAvatarUrl(JsonNode raw) {
+        JsonNode urls = raw.path("fields").path("assignee").path("avatarUrls");
+        for (String size : List.of("48x48", "32x32")) {
+            String url = textOrNull(urls.path(size));
+            if (url != null && url.startsWith("https://")) {
+                return url;
+            }
+        }
+        return null;
+    }
+
     private static String textOrNull(JsonNode node) {
         return node.isTextual() && !node.asText().isBlank() ? node.asText() : null;
     }
@@ -422,28 +782,6 @@ public class JiraQueryService {
             return null;
         }
         return Math.round((secondsNode.asDouble() / 3600.0) * 100.0) / 100.0;
-    }
-
-    private static String adfToText(JsonNode node) {
-        if (node == null || node.isNull() || node.isMissingNode()) {
-            return "";
-        }
-        if (node.isTextual()) {
-            return node.asText();
-        }
-        if (node.isArray()) {
-            StringBuilder sb = new StringBuilder();
-            for (JsonNode child : node) {
-                sb.append(adfToText(child));
-            }
-            return sb.toString();
-        }
-        String type = node.path("type").asText("");
-        String text = "text".equals(type) ? node.path("text").asText("") : adfToText(node.path("content"));
-        if ("paragraph".equals(type) || "heading".equals(type) || "listItem".equals(type)) {
-            return text + "\n";
-        }
-        return text;
     }
 
     public record SearchRequest(
@@ -494,5 +832,50 @@ public class JiraQueryService {
     public record ProjectCatalogDto(
             List<String> components,
             List<JiraIssueDto> epics
+    ) {}
+
+    public record FilterSearchRequest(
+            String assignee,
+            @JsonProperty("status_category") String statusCategory,
+            @JsonProperty("epic_key") String epicKey,
+            String component,
+            @JsonProperty("issue_type") String issueType,
+            @JsonProperty("updated_since") String updatedSince,
+            @JsonProperty("created_since") String createdSince,
+            Integer limit
+    ) {}
+
+    public record JiraWorklogDto(
+            @JsonProperty("issue_key") String issueKey,
+            @JsonProperty("worklog_id") String worklogId,
+            String author,
+            @JsonProperty("started_at") String startedAt,
+            @JsonProperty("time_spent_seconds") long timeSpentSeconds,
+            @JsonProperty("time_spent_hours") double timeSpentHours,
+            @JsonProperty("created_at") String createdAt,
+            @JsonProperty("updated_at") String updatedAt,
+            String comment
+    ) {}
+
+    public record JiraChangelogEntryDto(
+            @JsonProperty("issue_key") String issueKey,
+            @JsonProperty("history_id") String historyId,
+            String author,
+            @JsonProperty("created_at") String createdAt,
+            String field,
+            @JsonProperty("from_value") String fromValue,
+            @JsonProperty("to_value") String toValue
+    ) {}
+
+    public record RelatedIssueLinkDto(
+            @JsonProperty("relation_type") String relationType,
+            JiraIssueDto issue
+    ) {}
+
+    public record RelatedIssuesDto(
+            @JsonProperty("source_issue_key") String sourceIssueKey,
+            JiraIssueDto parent,
+            List<JiraIssueDto> subtasks,
+            List<RelatedIssueLinkDto> links
     ) {}
 }

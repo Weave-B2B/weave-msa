@@ -2,6 +2,7 @@ package com.weave.changerequest.repository;
 
 import com.weave.changerequest.entity.RequestSource;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -13,6 +14,11 @@ import java.util.UUID;
 
 public interface RequestSourceRepository
         extends JpaRepository<RequestSource, UUID> {
+
+    /** 회신 분석이 요청 항목을 바꿨다 (신규 변경 요청 알림). 읽음 시각과 비교하므로 실제 시각을 쓴다 */
+    @Modifying
+    @Query(value = "UPDATE request_source SET item_changed_at = clock_timestamp() WHERE request_source_id = :id", nativeQuery = true)
+    void markItemChanged(@Param("id") UUID requestSourceId);
 
     @Query("""
             select s

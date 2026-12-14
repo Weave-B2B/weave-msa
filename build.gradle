@@ -64,6 +64,18 @@ subprojects {
         inputs.property('weaveDbTest', providers.environmentVariable('WEAVE_DB_TEST').orElse('false'))
     }
 
+    // 서비스 모듈의 실행 jar. CI는 빌드·테스트 job이 만든 이 jar를 이미지 job에 넘겨 Docker 안에서 다시 컴파일하지 않는다
+    // (<서비스>/Dockerfile의 JAR_SOURCE=prebuilt. 로컬 docker build·compose는 기본값 source로 Docker 안에서 이 태스크를 실행한다)
+    plugins.withId('org.springframework.boot') {
+        tasks.named('bootJar') {
+            // Dockerfile이 버전과 상관없이 찾을 수 있게 이름을 고정한다 (plain jar는 architecture-test가 쓰므로 그대로 둔다)
+            archiveFileName = 'app.jar'
+            // 로컬 비밀 설정(src/main/resources/application-secret.yml, git 제외)이 jar를 거쳐 이미지에 들어가지 않게 뺀다
+            // 로컬 bootRun은 jar가 아니라 build/resources를 읽으므로 영향이 없다
+            exclude '**/application-secret.yml'
+        }
+    }
+
     // 모듈 사이 의존 규칙: 서비스 모듈은 shared-lib만, shared-lib는 어떤 모듈도 의존하지 않는다.
     // 다른 서비스 모듈이나 루트(아직 안 나눈 코드)를 의존하면 그 코드를 import할 수 있게 되어
     // 나중에 레포를 나눌 수 없으므로 빌드를 실패시킨다. 서비스끼리는 HTTP API·이벤트로만 주고받는다.

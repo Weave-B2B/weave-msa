@@ -44,6 +44,7 @@ public class JiraIntegrationController {
 
     private final JiraIntegrationService jiraIntegrationService;
     private final IntegrationProperties properties;
+    private final com.weave.integration.service.JiraQueryService jiraQueryService;
 
     @GetMapping("/authorize-url")
     public ResponseEntity<AuthorizeUrlResponse> authorizeUrl(CurrentMember member) {
@@ -123,6 +124,21 @@ public class JiraIntegrationController {
             @PathVariable UUID projectId,
             @Valid @RequestBody SaveJiraMappingRequest request) {
         return ResponseEntity.ok(jiraIntegrationService.saveMapping(member.companyMemberId(), projectId, request));
+    }
+
+    @GetMapping("/mappings/{projectId}/shared")
+    public ResponseEntity<JiraMappingView> sharedMapping(CurrentMember member, @PathVariable UUID projectId) {
+        return jiraQueryService.getSharedMapping(member.companyMemberId(), projectId)
+                .map(ResponseEntity::ok).orElseGet(() -> ResponseEntity.noContent().build());
+    }
+
+    public record ShareMappingRequest(@jakarta.validation.constraints.NotNull Boolean shared) {}
+
+    @PutMapping("/mappings/{projectId}/shared")
+    public ResponseEntity<JiraMappingView> shareMapping(CurrentMember member, @PathVariable UUID projectId,
+            @Valid @RequestBody ShareMappingRequest request) {
+        return ResponseEntity.ok(jiraIntegrationService.setMappingShared(
+                member.companyMemberId(), projectId, request.shared()));
     }
 
     @DeleteMapping("/mappings/{projectId}")

@@ -90,7 +90,18 @@ public class OrchestrationDtos {
     public record RecalculateRequest(
             String rateCardId,
             String reason,
-            Boolean autoExecute
+            Boolean autoExecute,
+            Boolean preserveRateCard,
+            Long expectedStateRevision
+    ) {
+        public RecalculateRequest(String rateCardId, String reason, Boolean autoExecute) {
+            this(rateCardId, reason, autoExecute, null, null);
+        }
+    }
+
+    /** FE -> BE AI 재분석 또는 조건부 확인 질문의 별도 유상 공수·비용 산정 전환 요청 */
+    public record ReanalyzeRequest(
+            List<String> conditionalItemIds
     ) {}
 
     public record AnswerRequest(@NotNull @PositiveOrZero Integer expectedStateRevision,
@@ -140,7 +151,8 @@ public class OrchestrationDtos {
             List<Map<String, Object>> items,
             Map<String, Object> latestScopeAnalysis,
             Map<String, Object> estimateSummary,
-            List<JsonNode> assumptions
+            List<JsonNode> assumptions,
+            String failureCode
     ) {
         public OrchestrationView(
                 UUID runId,
@@ -155,7 +167,7 @@ public class OrchestrationDtos {
                 Map<String, Object> latestScopeAnalysis,
                 Map<String, Object> estimateSummary
         ) {
-            this(runId, status, action, reason, stateRevision, agentStates, questions, documents, items, latestScopeAnalysis, estimateSummary, List.of());
+            this(runId, status, action, reason, stateRevision, agentStates, questions, documents, items, latestScopeAnalysis, estimateSummary, List.of(), null);
         }
     }
 }

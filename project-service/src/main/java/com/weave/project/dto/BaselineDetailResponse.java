@@ -61,7 +61,18 @@ public record BaselineDetailResponse(
             LocalDate documentEffectiveDate,
             /** 등록일 (이 버전을 등록한 시각) */
             OffsetDateTime registeredAt,
-            ProcessingStatus processingStatus
+            ProcessingStatus processingStatus,
+            /** 이 문서를 넣은 근거 한 줄 (기준선 AI 추천 이후). 예전 기준선은 null */
+            String selectionReason
     ) {
+        public BaselineDocumentResponse(UUID documentId, String documentTitle, String documentCode, DocumentType documentType,
+                                        UUID documentVersionId, Integer documentVersionNo, Integer latestDocumentVersionNo,
+                                        DocumentApprovalStatus documentApprovalStatus, JudgmentRole judgmentRole,
+                                        DocumentRoleDisplay roleDisplay, LocalDate documentEffectiveDate,
+                                        OffsetDateTime registeredAt, ProcessingStatus processingStatus) {
+            this(documentId, documentTitle, documentCode, documentType, documentVersionId, documentVersionNo,
+                    latestDocumentVersionNo, documentApprovalStatus, judgmentRole, roleDisplay, documentEffectiveDate,
+                    registeredAt, processingStatus, null);
+        }
     }
 }

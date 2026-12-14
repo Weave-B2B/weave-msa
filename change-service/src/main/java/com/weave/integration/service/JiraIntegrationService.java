@@ -245,6 +245,25 @@ public class JiraIntegrationService {
     }
 
     @Transactional
+    public JiraMappingView setMappingShared(UUID companyMemberId, UUID projectId, boolean shared) {
+        authorizationGateway.assertCanShareProjectIntegration(companyMemberId, projectId);
+        ProjectIntegrationMapping mapping = mappingRepository
+                .findByProjectIdAndCompanyMemberIdAndProvider(projectId, companyMemberId, IntegrationProvider.JIRA)
+                .orElseThrow(() -> new BusinessException(IntegrationErrorCode.MAPPING_NOT_FOUND));
+        if (shared) {
+            if (!mapping.isEnabled() || !mapping.getConnection().isActive()) {
+                throw new BusinessException(IntegrationErrorCode.CONNECTION_EXPIRED);
+            }
+            var existing = mappingRepository.findByProjectIdAndProviderAndSharedWithProjectTrue(projectId, IntegrationProvider.JIRA);
+            if (existing.isPresent() && !existing.get().getMappingId().equals(mapping.getMappingId())) {
+                throw new BusinessException(IntegrationErrorCode.INVALID_INPUT, "다른 관리자가 이미 공유한 Jira 연결이 있습니다.");
+            }
+        }
+        mapping.setSharedWithProject(shared, now());
+        return JiraMappingView.from(mappingRepository.saveAndFlush(mapping));
+    }
+
+    @Transactional
     public void deleteMapping(UUID companyMemberId, UUID projectId) {
         authorizationGateway.assertProjectAccess(companyMemberId, projectId);
         mappingRepository.findByProjectIdAndCompanyMemberIdAndProvider(projectId, companyMemberId, IntegrationProvider.JIRA)

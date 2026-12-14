@@ -67,6 +67,12 @@ public class HttpChangeIdentityGateway implements ChangeIdentityGateway {
         return client.get("/internal/v1/auth/members/{memberId}/project-ids", new ParameterizedTypeReference<>() {}, memberId);
     }
 
+    @Override public java.time.OffsetDateTime getMemberJoinedAt(UUID memberId) {
+        java.util.Map<String, java.time.OffsetDateTime> body = client.get("/internal/v1/auth/members/{memberId}/joined-at",
+                new ParameterizedTypeReference<>() {}, memberId);
+        return body.get("joinedAt");
+    }
+
     private void checkProjectPermission(UUID actorMemberId, UUID projectId, String permission) {
         client.postNoContent("/internal/v1/auth/project-permissions/check",
                 new ProjectPermission(actorMemberId, projectId, permission));

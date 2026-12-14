@@ -295,6 +295,45 @@ class OrchestrationBridgeServiceTest {
     }
 
     @Test
+    void workbookRecoveryPreservesPinnedRateAndRevision() {
+        UUID project = UUID.randomUUID(), cr = UUID.randomUUID(), actor = UUID.randomUUID();
+        UUID card = UUID.randomUUID(), workbook = UUID.randomUUID();
+        AnalysisRun run = AnalysisRun.create(project, cr, actor, OffsetDateTime.now());
+        run.setRunStatus(RunStatus.FAILED);
+        given(analysisRunRepository.findByChangeRequestId(cr)).willReturn(Optional.of(run));
+        given(runStateService.getInputs(actor, run.getRunId())).willReturn(
+                new com.weave.run.dto.RunDtos.RunInputsView(run.getRunId(), null, card.toString(), null, null));
+        given(projectFacade.findRateCardById(project, card)).willReturn(Optional.of(new RateCardView(card, BusinessTime.today())));
+        given(projectFacade.findCurrentImpactWorkbook(project)).willReturn(Optional.of(new WorkbookReference(workbook, "a".repeat(64))));
+        given(runStateService.updateCalculationContext(eq(actor), eq(run.getRunId()), any()))
+                .willReturn(new StateChangeReceipt(run.getRunId(), "context", 5, RunStatus.FAILED, null, null, false));
+        given(runCoordinationService.resumeRun(eq(actor), eq(run.getRunId()), any()))
+                .willReturn(new StateChangeReceipt(run.getRunId(), "resume", 6, RunStatus.RUNNING, null, null, false));
+        given(aiOrchestrationClient.executeSupervisor(actor, run.getRunId().toString(), 6))
+                .willReturn(view(run.getRunId(), "ready", 6, "RUNNING"));
+        service.recalculateWithRateCard(project, cr, actor, new RecalculateRequest(null, "자료 변경", true, true, 4L));
+        var request = ArgumentCaptor.forClass(UpdateCalculationContextRequest.class);
+        verify(runStateService).updateCalculationContext(eq(actor), eq(run.getRunId()), request.capture());
+        assertThat(request.getValue().rateCardId()).isEqualTo(card.toString());
+        assertThat(request.getValue().workbookDocumentVersionId()).isEqualTo(workbook);
+        assertThat(request.getValue().expectedStateRevision()).isEqualTo(4L);
+        verify(projectFacade, never()).findCurrentRateCard(project);
+    }
+
+    @Test
+    void workbookRecoveryRequiresAnApprovedWorkbook() {
+        UUID project = UUID.randomUUID(), cr = UUID.randomUUID(), actor = UUID.randomUUID(), card = UUID.randomUUID();
+        AnalysisRun run = AnalysisRun.create(project, cr, actor, OffsetDateTime.now());
+        given(analysisRunRepository.findByChangeRequestId(cr)).willReturn(Optional.of(run));
+        given(runStateService.getInputs(actor, run.getRunId())).willReturn(
+                new com.weave.run.dto.RunDtos.RunInputsView(run.getRunId(), null, card.toString(), null, null));
+        given(projectFacade.findRateCardById(project, card)).willReturn(Optional.of(new RateCardView(card, BusinessTime.today())));
+        assertThatThrownBy(() -> service.recalculateWithRateCard(project, cr, actor,
+                new RecalculateRequest(null, "자료 변경", true, true, 4L))).hasMessageContaining("승인된 일정·공수 자료가 없습니다");
+        verify(runStateService, never()).updateCalculationContext(any(), any(), any());
+    }
+
+    @Test
     void recalculateDoesNotDispatchWhenResumeIsBlocked() {
         UUID project = UUID.randomUUID(), cr = UUID.randomUUID(), actor = UUID.randomUUID(), card = UUID.randomUUID();
         AnalysisRun run = AnalysisRun.create(project, cr, actor, OffsetDateTime.now());
@@ -327,6 +366,23 @@ class OrchestrationBridgeServiceTest {
         given(runResultRepository.findFirstByRunIdAndExecutionStatusOrderByCreatedAtDesc(run.getRunId(),
                 com.weave.run.entity.ResultExecutionStatus.FAILED)).willReturn(Optional.of(failure));
         assertThat(service.getStatus(project, cr, actor).reason()).contains("원본", "복구", "다시 시도");
+    }
+
+    @Test
+    void failedChangedWorkbookReturnsActionableFailureCode() {
+        UUID project = UUID.randomUUID(), cr = UUID.randomUUID(), actor = UUID.randomUUID();
+        AnalysisRun run = AnalysisRun.create(project, cr, actor, OffsetDateTime.now());
+        given(analysisRunRepository.findByChangeRequestId(cr)).willReturn(Optional.of(run));
+        given(aiOrchestrationClient.getSupervisorView(actor, run.getRunId().toString()))
+                .willReturn(view(run.getRunId(), "error", 5, "FAILED"));
+        var failure = com.weave.run.entity.RunResult.of(run.getRunId(), com.weave.run.entity.AgentType.AGENT3,
+                "failed", 1, com.weave.run.entity.ResultExecutionStatus.FAILED, List.of(),
+                "{\"error\":{\"code\":\"IMPACT_WORKBOOK_CHANGED\"}}", OffsetDateTime.now());
+        given(runResultRepository.findFirstByRunIdAndExecutionStatusOrderByCreatedAtDesc(run.getRunId(),
+                com.weave.run.entity.ResultExecutionStatus.FAILED)).willReturn(Optional.of(failure));
+        var result = service.getStatus(project, cr, actor);
+        assertThat(result.failureCode()).isEqualTo("IMPACT_WORKBOOK_CHANGED");
+        assertThat(result.reason()).contains("변경", "재산정");
     }
 
     @Test
@@ -486,6 +542,38 @@ class OrchestrationBridgeServiceTest {
                 .willReturn(view(run.getRunId(), "running", 10, "RUNNING"));
         assertThat(service.continueRun(project, cr, actor).stateRevision()).isEqualTo(10);
         assertThat(dispatcher.sent).containsExactly(actor + ":" + run.getRunId() + ":8", actor + ":" + run.getRunId() + ":9");
+    }
+
+    @Test
+    @DisplayName("conditionalItemIds 재분석 호출은 조건부 ID를 넘기고 buildOrchestrationView에 resultStatus와 conditional_item_ids를 노출한다")
+    void reanalyzeWithConditionalItemIdsDispatchesAndExposesResultStatus() {
+        dispatcher.async = true;
+        UUID project = UUID.randomUUID(), cr = UUID.randomUUID(), actor = UUID.randomUUID();
+        AnalysisRun run = AnalysisRun.create(project, cr, actor, OffsetDateTime.now());
+        UUID runId = run.getRunId();
+        given(analysisRunRepository.findByChangeRequestId(cr)).willReturn(Optional.of(run));
+        given(analysisRunRepository.findById(runId)).willReturn(Optional.of(run));
+        given(changeRequestFacade.getCurrentReviewItems(cr)).willReturn(null);
+        given(runCoordinationService.reanalyze(eq(actor), eq(runId), eq(run.getStateRevision()), any(),
+                eq(Map.of()), eq(List.of("CR-1-1")))).willReturn(
+                new StateChangeReceipt(runId, "op", 9L, RunStatus.RUNNING, null, null, false));
+        var a3Completed = new SupervisorViewResponse.AgentState("COMPLETED", "res-a3", 9, false);
+        given(aiOrchestrationClient.getSupervisorView(actor, runId.toString())).willReturn(
+                new SupervisorViewResponse("waiting_final_review", null, null,
+                        new SupervisorViewResponse.RunStateSnapshot(runId.toString(), 9, "WAITING_PM_REVIEW", Map.of("agent3", a3Completed)),
+                        List.of(), Map.of(), null));
+        given(runResultRepository.findByRunIdAndResultId(runId, "res-a3")).willReturn(Optional.of(
+                com.weave.run.entity.RunResult.of(runId, com.weave.run.entity.AgentType.AGENT3, "res-a3", 9,
+                        com.weave.run.entity.ResultExecutionStatus.COMPLETED, List.of(),
+                        "{\"status\":\"NOT_REQUIRED\",\"estimates\":[],\"source\":{\"conditional_item_ids\":[\"CR-1-1\"]}}",
+                        OffsetDateTime.now())));
+
+        var view = service.reanalyze(project, cr, actor,
+                new com.weave.run.dto.orchestration.OrchestrationDtos.ReanalyzeRequest(List.of("CR-1-1")));
+
+        assertThat(dispatcher.sent).containsExactly(actor + ":" + runId + ":9");
+        assertThat(view.estimateSummary()).containsEntry("resultStatus", "NOT_REQUIRED");
+        assertThat(view.estimateSummary().get("conditional_item_ids")).isEqualTo(List.of("CR-1-1"));
     }
 
 }

@@ -36,6 +36,14 @@ import java.util.UUID;
 public class BaselineController {
 
     private final BaselineService baselineService;
+    private final com.weave.project.service.BaselineRecommendationService recommendationService;
+
+    /** 기준선 AI 추천 — 지금 기준선을 출발점으로 사용중·추가·교체·제외·넣지 않은 후보. 저장하지 않는다 (PM) */
+    @PostMapping("/recommendation")
+    public com.weave.project.dto.BaselineRecommendationDtos.RecommendationResponse recommend(@PathVariable UUID projectId,
+            @RequestBody(required = false) com.weave.project.dto.BaselineRecommendationDtos.RecommendRequest body, CurrentMember member) {
+        return recommendationService.recommend(projectId, member, body == null ? java.util.Set.of() : body.documentIdSet());
+    }
 
     /** A-18 새 기준선 생성 — "새로운 기준 생성" / "기준 수정하기"(기준 문서 재선택, #N → #N+1) */
     @PostMapping

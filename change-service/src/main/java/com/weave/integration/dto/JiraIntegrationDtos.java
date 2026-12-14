@@ -70,7 +70,8 @@ public final class JiraIntegrationDtos {
             String jiraProjectName,
             boolean enabled,
             OffsetDateTime lastTestedAt,
-            OffsetDateTime updatedAt
+            OffsetDateTime updatedAt,
+            boolean sharedWithProject
     ) {
         public static JiraMappingView from(ProjectIntegrationMapping m) {
             return new JiraMappingView(
@@ -84,7 +85,8 @@ public final class JiraIntegrationDtos {
                     m.getExternalProjectName(),
                     m.isEnabled(),
                     m.getLastTestedAt(),
-                    m.getUpdatedAt()
+                    m.getUpdatedAt(),
+                    m.isSharedWithProject()
             );
         }
     }

@@ -8,6 +8,8 @@ public interface RunAuthorizationGateway {
 
     void assertCanApprove(UUID actorMemberId, UUID projectId);
 
+    void assertCanShareProjectIntegration(UUID actorMemberId, UUID projectId);
+
     void assertCanReadChangeRequest(UUID actorMemberId, UUID projectId);
 
     void assertCanAnalyzeChangeRequest(UUID actorMemberId, UUID projectId);

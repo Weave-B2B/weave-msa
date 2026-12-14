@@ -27,7 +27,9 @@ public enum ChangeRequestErrorCode implements ErrorCode {
     QUESTIONS_OUTDATED(HttpStatus.CONFLICT, "CR_QUESTIONS_OUTDATED",
             "질문·답변 목록이 변경되었습니다. 다시 조회해 주세요.", false),
     USED_IN_PROPOSAL(HttpStatus.CONFLICT, "CR_USED_IN_PROPOSAL",
-            "제안·합의에 쓰인 변경 요청은 기록을 지키기 위해 완전 삭제할 수 없습니다.", false);
+            "제안·합의에 쓰인 변경 요청은 기록을 지키기 위해 완전 삭제할 수 없습니다.", false),
+    ANALYSIS_STARTED(HttpStatus.CONFLICT, "CR_ANALYSIS_STARTED",
+            "AI 분석을 시작한 변경 요청은 제외할 수 없습니다.", false);
 
 
     private final HttpStatus status;

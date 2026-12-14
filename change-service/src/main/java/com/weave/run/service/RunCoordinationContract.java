@@ -23,6 +23,7 @@ public final class RunCoordinationContract {
 
     public static void preserveLegacyMetadata(ObjectNode oldState, ObjectNode newState) {
         if (!newState.has("question_hold") && oldState.has("question_hold")) newState.set("question_hold", oldState.get("question_hold").deepCopy());
+        if (!newState.has("conditional_item_ids") && oldState.has("conditional_item_ids")) newState.set("conditional_item_ids", oldState.get("conditional_item_ids").deepCopy());
         for (var q : newState.path("questions")) {
             for (var previous : oldState.path("questions")) {
                 if (q.path("question_id").equals(previous.path("question_id"))

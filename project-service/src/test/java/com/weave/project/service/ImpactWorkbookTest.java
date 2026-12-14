@@ -56,6 +56,36 @@ class ImpactWorkbookTest {
         assertThrows(BusinessException.class,()->service.issueUploadUrl(projectId,pm,new FileUploadUrlRequest("a.pdf","application/pdf",100L,"a".repeat(64),FilePurpose.IMPACT_WORKBOOK)));
         assertThrows(BusinessException.class,()->service.issueUploadUrl(projectId,pm,new FileUploadUrlRequest("a.xlsx",FileObjectService.XLSX_MIME,10_485_761L,"a".repeat(64),FilePurpose.IMPACT_WORKBOOK)));
     }
+    FileObjectService uploadServiceWith(DocumentVersionRepository versions) {
+        var repo=mock(FileObjectRepository.class); var storage=mock(ObjectStorage.class); var access=mock(ProjectAccessChecker.class);
+        when(access.getProjectAsPm(projectId,pm)).thenReturn(project);
+        when(repo.save(any())).thenAnswer(a->a.getArgument(0));
+        when(storage.presignUpload(anyString(),anyString())).thenReturn(new PresignedUrl("url",Instant.now()));
+        return new FileObjectService(repo,storage,access,versions);
+    }
+    FileUploadUrlRequest sameWorkbook() {
+        return new FileUploadUrlRequest("schedule.xlsx",FileObjectService.XLSX_MIME,100L,"a".repeat(64),FilePurpose.IMPACT_WORKBOOK);
+    }
+    @Test void 추출에_실패한_같은_파일은_다시_업로드_URL을_받는다() {   // #91
+        var versions=mock(DocumentVersionRepository.class); var failed=version();
+        failed.markProcessingFailed(ProcessingFailedStage.EXTRACT,"EXTRACT_FAILED","실패",true,null);
+        when(versions.findSameFileInProject(project,"a".repeat(64))).thenReturn(List.of(failed));
+        assertDoesNotThrow(()->uploadServiceWith(versions).issueUploadUrl(projectId,pm,sameWorkbook()));
+    }
+    @Test void 정상_처리된_같은_파일은_업로드를_막는다() {
+        var versions=mock(DocumentVersionRepository.class);
+        when(versions.findSameFileInProject(project,"a".repeat(64))).thenReturn(List.of(version()));
+        var e=assertThrows(BusinessException.class,()->uploadServiceWith(versions).issueUploadUrl(projectId,pm,sameWorkbook()));
+        assertEquals(com.weave.project.exception.ProjectErrorCode.DOCUMENT_DUPLICATE_FILE,e.getErrorCode());
+    }
+    @Test void 휴지통의_같은_파일은_추출에_실패했어도_복원을_안내한다() {
+        var versions=mock(DocumentVersionRepository.class); var failed=version();
+        failed.markProcessingFailed(ProcessingFailedStage.EXTRACT,"EXTRACT_FAILED","실패",true,null);
+        failed.getDocument().delete(pm.companyMemberId());
+        when(versions.findSameFileInProject(project,"a".repeat(64))).thenReturn(List.of(failed));
+        var e=assertThrows(BusinessException.class,()->uploadServiceWith(versions).issueUploadUrl(projectId,pm,sameWorkbook()));
+        assertTrue(e.getMessage().contains("휴지통"));
+    }
     @Test void 문서함_문서는_PM만_업로드_URL을_받고_요청_첨부는_멤버도_받는다() {
         var repo=mock(FileObjectRepository.class); var storage=mock(ObjectStorage.class); var access=mock(ProjectAccessChecker.class);
         var service=new FileObjectService(repo,storage,access,mock(com.weave.project.repository.DocumentVersionRepository.class));

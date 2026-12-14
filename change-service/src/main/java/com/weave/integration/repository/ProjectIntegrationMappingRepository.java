@@ -15,5 +15,8 @@ public interface ProjectIntegrationMappingRepository extends JpaRepository<Proje
     List<ProjectIntegrationMapping> findAllByCompanyMemberIdAndProviderOrderByUpdatedAtDesc(
             UUID companyMemberId, IntegrationProvider provider);
 
+    Optional<ProjectIntegrationMapping> findByProjectIdAndProviderAndSharedWithProjectTrue(
+            UUID projectId, IntegrationProvider provider);
+
     void deleteAllByCompanyMemberIdAndProvider(UUID companyMemberId, IntegrationProvider provider);
 }

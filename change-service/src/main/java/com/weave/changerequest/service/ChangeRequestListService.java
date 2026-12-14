@@ -54,6 +54,7 @@ public class ChangeRequestListService {
     private final ScopeFacade scopeFacade;
     private final OrchestrationFacade orchestrationFacade;
     private final ChangeRequestFavoriteRepository favoriteRepository;
+    private final ChangeRequestViewService viewService;
 
     /** 목록 항목에 싣는 원문 출처 최대 개수 (수신함 카드 하단 행) */
     private static final int MAX_LIST_SOURCES = 3;
@@ -222,6 +223,7 @@ public class ChangeRequestListService {
                 .map(ChangeRequest::getChangeRequestId).toList());
         Set<UUID> favorites = new java.util.HashSet<>(favoriteRepository.findFavoriteIds(actorMemberId,
                 content.stream().map(ChangeRequest::getChangeRequestId).toList()));
+        Set<UUID> newIds = viewService.newIds(actorMemberId, content);
 
         return content.stream()
                 .map(changeRequest -> {
@@ -250,7 +252,9 @@ public class ChangeRequestListService {
                                         .toList(),
                                 toRequestItems(changeRequest, itemsByReview, summaries.get(changeRequest.getChangeRequestId())),
                                 runStatuses.get(changeRequest.getChangeRequestId()),
-                                favorites.contains(changeRequest.getChangeRequestId())
+                                favorites.contains(changeRequest.getChangeRequestId()),
+                                intakeOf(changeRequest),
+                                newIds.contains(changeRequest.getChangeRequestId())
                         );
                 })
                 .toList();
@@ -281,5 +285,14 @@ public class ChangeRequestListService {
         return requestSourceRepository.findListSources(changeRequestIds).stream()
                 .collect(Collectors.groupingBy(RequestSourceRepository.ListSource::getChangeRequestId,
                         LinkedHashMap::new, Collectors.toList()));
+    }
+
+    private static ChangeRequestListResponse.IntakeResponse intakeOf(ChangeRequest changeRequest) {
+        if (changeRequest.getIntakeIntent() == null && !changeRequest.isIntakeReviewRequired()) {
+            return null;
+        }
+        return new ChangeRequestListResponse.IntakeResponse(changeRequest.getIntakeIntent(),
+                changeRequest.getIntakeConfidence(), changeRequest.getIntakeReason(),
+                changeRequest.isIntakeReviewRequired());
     }
 }

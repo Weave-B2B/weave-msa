@@ -582,4 +582,114 @@ class RunCoordinationWithEstimateTest {
             assertThat(run.getStateRevision()).isEqualTo(revision);
         }
     }
+
+    @Test
+    @DisplayName("conditionalItemIds 재산정 전환 시 DB requestItemId를 매핑해 conditional_item_ids에 저장하고 Agent 1/2는 유지한 채 Agent 3만 stale 처리한다")
+    void conditionalReanalyzeResolvesReviewItemIdMarksOnlyAgent3Stale() throws Exception {
+        AnalysisRun run = AnalysisRun.create(projectId, changeRequestId, actorId, now);
+        UUID id = run.getRunId();
+        advanceAgent(run, AgentType.AGENT1, "res-a1");
+        advanceAgent(run, AgentType.AGENT2, "res-a2");
+        advanceAgent(run, AgentType.AGENT3, "res-a3");
+        run.setRunStatus(RunStatus.WAITING_PM_REVIEW);
+
+        ObjectNode a1 = mapper.createObjectNode();
+        a1.putArray("items").addObject()
+                .put("item_id", "CR-1-1")
+                .put("item_type", "function")
+                .put("text", "신규 API 추가 여부 확인")
+                .put("intent", "confirmation");
+
+        ObjectNode a2 = mapper.createObjectNode();
+        ObjectNode assessment = a2.putArray("assessments").addObject()
+                .put("item_id", "CR-1-1")
+                .put("label", "out_of_scope");
+        assessment.putArray("evidence").addObject().put("quote", "신규 API 미포함").put("verified", true);
+
+        ObjectNode a3 = mapper.createObjectNode().put("status", "NOT_REQUIRED");
+        a3.putArray("estimates");
+
+        UUID requestItemId = UUID.randomUUID();
+        given(runs.findForUpdate(id)).willReturn(Optional.of(run));
+        given(operations.findByRunIdAndOperationId(any(), any())).willReturn(Optional.empty());
+        given(results.findByRunIdAndResultId(id, "res-a1")).willReturn(Optional.of(
+                RunResult.of(id, AgentType.AGENT1, "res-a1", 1, ResultExecutionStatus.COMPLETED, List.of(), a1.toString(), now)));
+        given(results.findByRunIdAndResultId(id, "res-a2")).willReturn(Optional.of(
+                RunResult.of(id, AgentType.AGENT2, "res-a2", 2, ResultExecutionStatus.COMPLETED, List.of("res-a1"), a2.toString(), now)));
+        given(results.findByRunIdAndResultId(id, "res-a3")).willReturn(Optional.of(
+                RunResult.of(id, AgentType.AGENT3, "res-a3", 3, ResultExecutionStatus.COMPLETED, List.of("res-a1", "res-a2"), a3.toString(), now)));
+
+        RunCoordination coord = RunCoordination.of(id, "{\"contract_version\":\"run-coordination/1\"}", "{}", null, now);
+        given(coordinations.findByRunId(id)).willReturn(Optional.of(coord));
+        given(changeRequestFacade.getCurrentReviewItems(changeRequestId)).willReturn(
+                new CurrentReviewItems(changeRequestId, projectId, reviewVersionId, List.of(requestItemId)));
+        given(changeRequestFacade.getReviewItems(reviewVersionId)).willReturn(
+                new com.weave.changerequest.dto.ReviewItemsResponse(
+                        reviewVersionId, changeRequestId, projectId, null, List.of(),
+                        List.of(new com.weave.changerequest.dto.ReviewItemsResponse.Item(
+                                requestItemId, UUID.randomUUID(), "신규 API 추가 여부 확인", "function",
+                                null, null, null, "AI_EXTRACTED")),
+                        1L, 1L));
+
+        StateChangeReceipt receipt = coordinationService.reanalyze(
+                actorId, id, run.getStateRevision(), "cond-switch-1", Map.of(), List.of(requestItemId.toString()));
+
+        assertThat(receipt.status()).isEqualTo(RunStatus.RUNNING);
+        assertThat(run.agent(AgentType.AGENT1).getCurrentResultId()).isEqualTo("res-a1");
+        assertThat(run.agent(AgentType.AGENT1).isStale()).isFalse();
+        assertThat(run.agent(AgentType.AGENT2).getCurrentResultId()).isEqualTo("res-a2");
+        assertThat(run.agent(AgentType.AGENT2).isStale()).isFalse();
+        assertThat(run.agent(AgentType.AGENT3).isStale()).isTrue();
+        var storedCoord = mapper.readTree(coord.getCoordinationState());
+        assertThat(storedCoord.path("conditional_item_ids")).hasSize(1);
+        assertThat(storedCoord.path("conditional_item_ids").get(0).asText()).isEqualTo("CR-1-1");
+    }
+
+    @Test
+    @DisplayName("conditionalItemIds는 out_of_scope 및 검증된 근거 조건을 만족하지 않으면 거부된다")
+    void conditionalReanalyzeRejectsIneligibleItemsAndAllowsCompletedNotRequired() {
+        AnalysisRun run = AnalysisRun.create(projectId, changeRequestId, actorId, now);
+        UUID id = run.getRunId();
+        advanceAgent(run, AgentType.AGENT1, "res-a1");
+        advanceAgent(run, AgentType.AGENT2, "res-a2");
+        advanceAgent(run, AgentType.AGENT3, "res-a3");
+        run.setRunStatus(RunStatus.COMPLETED);
+
+        ObjectNode a1 = mapper.createObjectNode();
+        ArrayNode items = a1.putArray("items");
+        items.addObject().put("item_id", "CR-1-1").put("item_type", "function").put("text", "확인 항목").put("intent", "confirmation");
+        items.addObject().put("item_id", "CR-1-2").put("item_type", "function").put("text", "근거 없는 확인").put("intent", "confirmation");
+
+        ObjectNode a2 = mapper.createObjectNode();
+        ArrayNode assessments = a2.putArray("assessments");
+        assessments.addObject().put("item_id", "CR-1-1").put("label", "out_of_scope")
+                .putArray("evidence").addObject().put("quote", "제외").put("verified", true);
+        assessments.addObject().put("item_id", "CR-1-2").put("label", "out_of_scope")
+                .putArray("evidence").addObject().put("quote", "미검증").put("verified", false);
+
+        ObjectNode a3NotRequired = mapper.createObjectNode().put("status", "NOT_REQUIRED");
+
+        given(runs.findForUpdate(id)).willReturn(Optional.of(run));
+        given(operations.findByRunIdAndOperationId(any(), any())).willReturn(Optional.empty());
+        given(results.findByRunIdAndResultId(id, "res-a1")).willReturn(Optional.of(
+                RunResult.of(id, AgentType.AGENT1, "res-a1", 1, ResultExecutionStatus.COMPLETED, List.of(), a1.toString(), now)));
+        given(results.findByRunIdAndResultId(id, "res-a2")).willReturn(Optional.of(
+                RunResult.of(id, AgentType.AGENT2, "res-a2", 2, ResultExecutionStatus.COMPLETED, List.of("res-a1"), a2.toString(), now)));
+        given(results.findByRunIdAndResultId(id, "res-a3")).willReturn(Optional.of(
+                RunResult.of(id, AgentType.AGENT3, "res-a3", 3, ResultExecutionStatus.COMPLETED, List.of("res-a1", "res-a2"), a3NotRequired.toString(), now)));
+        RunCoordination coord = RunCoordination.of(id, "{\"contract_version\":\"run-coordination/1\"}", "{}", null, now);
+        given(coordinations.findByRunId(id)).willReturn(Optional.of(coord));
+        given(changeRequestFacade.getCurrentReviewItems(changeRequestId)).willReturn(
+                new CurrentReviewItems(changeRequestId, projectId, reviewVersionId, List.of()));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> coordinationService.reanalyze(
+                actorId, id, run.getStateRevision(), "cond-unverified", Map.of(), List.of("CR-1-2")))
+                .isInstanceOf(com.weave.run.exception.RunStateException.class)
+                .hasMessageContaining("검증된 근거");
+
+        StateChangeReceipt receipt = coordinationService.reanalyze(
+                actorId, id, run.getStateRevision(), "cond-completed-switch", Map.of(), List.of("CR-1-1"));
+        assertThat(receipt.status()).isEqualTo(RunStatus.RUNNING);
+        assertThat(run.agent(AgentType.AGENT3).isStale()).isTrue();
+    }
 }

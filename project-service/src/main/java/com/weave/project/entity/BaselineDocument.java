@@ -36,6 +36,15 @@ public class BaselineDocument {
     @Column(name = "judgment_role", nullable = false, length = 30)
     private JudgmentRole judgmentRole = JudgmentRole.BASELINE;
 
+    /** 이 문서를 넣은 근거 한 줄 (기준선 AI 추천 또는 사람이 고친 것). 예전 기준선은 비어 있다 */
+    @Column(name = "selection_reason", length = 500)
+    private String selectionReason;
+
+    public BaselineDocument withSelectionReason(String reason) {
+        this.selectionReason = reason == null || reason.isBlank() ? null : reason.strip();
+        return this;
+    }
+
     public static BaselineDocument create(Baseline baseline, DocumentVersion documentVersion) {
         return create(baseline, documentVersion, JudgmentRole.BASELINE);
     }

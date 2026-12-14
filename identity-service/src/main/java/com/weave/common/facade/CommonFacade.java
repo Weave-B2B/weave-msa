@@ -14,6 +14,7 @@ import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.common.integration.ProjectMembershipGateway;
 import com.weave.common.service.RolePermissionService;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -45,6 +46,17 @@ public class CommonFacade {
         requireActiveMember(companyMemberId);
         if (!projectMemberRepository.existsByProjectIdAndCompanyMember_CompanyMemberIdAndRemovedAtIsNull(
                 projectId, companyMemberId)) throw new BusinessException(GlobalErrorCode.FORBIDDEN);
+    }
+
+    /** Shared external reads require an active administrator assigned to this project. */
+    @Transactional(readOnly = true)
+    public void assertCanShareProjectIntegration(UUID memberId, UUID projectId) {
+        CompanyMember member = requireActiveMember(memberId);
+        assertProjectAccess(memberId, projectId);
+        assertProjectNotReadOnly(memberId, projectId);
+        if (!java.util.Set.of("OWNER", "ADMIN", "COMPANY_ADMIN").contains(member.getMemberRole().toUpperCase(java.util.Locale.ROOT))) {
+            throw new BusinessException(GlobalErrorCode.FORBIDDEN);
+        }
     }
 
     @Transactional(readOnly = true)
@@ -142,6 +154,12 @@ public class CommonFacade {
         requireActiveMember(companyMemberId);
         return projectMemberRepository.findAllByCompanyMember_CompanyMemberIdAndRemovedAtIsNull(companyMemberId).stream()
                 .map(ProjectMember::getProjectId).collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    /** 회사 구성원이 된 시각 (초대받은 시각, 워크스페이스를 만든 사람은 만든 시각). 신규 변경 요청 알림 기준 */
+    @Transactional(readOnly = true)
+    public OffsetDateTime getMemberJoinedAt(UUID companyMemberId) {
+        return requireActiveMember(companyMemberId).getCreatedAt();
     }
 
     @Transactional(readOnly = true)

@@ -32,6 +32,10 @@ public enum MailErrorCode implements ErrorCode {
             "이 Gmail 계정은 다른 구성원이 이미 연결했습니다.", false),
     CONNECTION_REVOKED(HttpStatus.CONFLICT, "MAIL_CONNECTION_REVOKED",
             "Gmail 접근 권한이 해제되었습니다. 다시 연결해 주세요.", false),
+    SEND_IN_PROGRESS(HttpStatus.CONFLICT, "MAIL_SEND_IN_PROGRESS",
+            "이미 메일을 발송 중입니다. 잠시 후 다시 확인해 주세요.", false),
+    INVALID_RECIPIENT(HttpStatus.BAD_REQUEST, "MAIL_INVALID_RECIPIENT",
+            "수신자 이메일 주소가 올바르지 않습니다.", false),
     GMAIL_UNAVAILABLE(HttpStatus.BAD_GATEWAY, "MAIL_GMAIL_UNAVAILABLE",
             "Gmail 서버와 통신하지 못했습니다. 잠시 후 다시 시도해 주세요.", true);
 

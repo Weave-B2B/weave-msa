@@ -75,6 +75,24 @@ public class ChangeRequest {
     @Column(name = "deleted_by")
     private UUID deletedBy;
 
+    // 수집 메일 의도 분류 결과 (#85). 수동 등록 CR은 null
+    @Column(name = "intake_intent", length = 30)
+    private String intakeIntent;
+
+    @Column(name = "intake_confidence")
+    private Double intakeConfidence;
+
+    @Column(name = "intake_reason", length = 500)
+    private String intakeReason;
+
+    // 분류 확신이 낮거나 분류에 실패해 사람이 판단해야 함
+    @Column(name = "intake_review_required", nullable = false)
+    private boolean intakeReviewRequired;
+
+    // 메일 자동 수집 CR의 오케스트레이션 자동 시작 실패 사유 (#90). 실패가 없거나 이후 시작에 성공하면 null
+    @Column(name = "auto_start_failure_reason", length = 500)
+    private String autoStartFailureReason;
+
     /**
      * 신규 변경 요청을 생성한다.
      *
@@ -161,6 +179,16 @@ public class ChangeRequest {
         needsReanalysis = true;
     }
 
+    /** 자동 시작 실패 사유를 남긴다 (#90) */
+    public void recordAutoStartFailure(String reason) {
+        String value = reason == null || reason.isBlank() ? "AI 분석을 자동으로 시작하지 못했습니다." : reason.strip();
+        this.autoStartFailureReason = value.length() <= 500 ? value : value.substring(0, 500);
+    }
+
+    public void clearAutoStartFailure() {
+        this.autoStartFailureReason = null;
+    }
+
     /** 현재 입력과 일치하는 분석의 완료를 확인한 경우에만 호출한다. */
     public void clearNeedsReanalysis() {
         needsReanalysis = false;
@@ -172,5 +200,18 @@ public class ChangeRequest {
             throw new IllegalArgumentException("진행 상태가 올바르지 않습니다.");
         }
         this.progressStatus = progressStatus;
+    }
+
+    /** 수집 메일 분류 결과 기록. intent가 null이면 분류 실패 */
+    public void recordIntake(String intent, Double confidence, String reason, boolean reviewRequired) {
+        this.intakeIntent = intent;
+        this.intakeConfidence = confidence;
+        this.intakeReason = reason == null || reason.length() <= 500 ? reason : reason.substring(0, 500);
+        this.intakeReviewRequired = reviewRequired;
+    }
+
+    /** 사람이 분류를 확인함 (변경요청 확정 또는 제외) */
+    public void confirmIntake() {
+        this.intakeReviewRequired = false;
     }
 }

@@ -2,6 +2,7 @@ package com.weave.mail.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -16,6 +17,8 @@ import com.weave.common.ai.facade.Agent1Facade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.mail.client.GmailApiClient;
+import com.weave.mail.client.MailIntentClient;
+import com.weave.mail.dto.MailIntent;
 import com.weave.mail.dto.ParsedMail;
 import com.weave.mail.entity.MailConnection;
 import com.weave.mail.entity.MailSenderRule;
@@ -39,7 +42,9 @@ class MailIngestServiceTest {
     private final ExternalMailIntakeFacade intake = mock(ExternalMailIntakeFacade.class);
     private final Agent1Facade agent1 = mock(Agent1Facade.class);
     private final MailAttachmentStore attachmentStore = mock(MailAttachmentStore.class);
-    private final MailIngestService service = new MailIngestService(gmail, parser, rules, intake, agent1, attachmentStore);
+    private final MailIntentClient intentClient = mock(MailIntentClient.class);
+    private final MailIngestService service = new MailIngestService(gmail, parser, rules, intake, agent1, attachmentStore,
+            intentClient);
 
     private final OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
     private final UUID memberId = UUID.randomUUID();
@@ -56,6 +61,9 @@ class MailIngestServiceTest {
                 "Client <client@example.com>", "pm@weave.io", "결제 요청", now, "카드 결제 추가", List.of()));
         when(intake.register(any(), any(), any())).thenReturn(
                 new ExternalMailIntakeResult(projectId, crId, UUID.randomUUID(), reviewId, false, "RECEIVED"));
+        when(intentClient.classify(any(), any(), any(), any()))
+                .thenReturn(new MailIntent("CHANGE_REQUEST", 0.95, "기능 추가 요청", false));
+        when(intake.applyIntake(any(), any(), any(), any(), anyBoolean())).thenReturn("RECEIVED");
     }
 
     private void allowSender() {
@@ -143,5 +151,72 @@ class MailIngestServiceTest {
         assertThat(service.ingest(connection, "rt", "m1")).isEqualTo(Outcome.SENDER_NOT_ALLOWED);
         verify(gmail, never()).getAttachment(any(), any(), any());
         verify(attachmentStore, never()).store(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void 새_메일은_의도_분류_결과를_CR에_기록한다() {
+        allowSender();
+
+        service.ingest(connection, "rt", "m1");
+
+        verify(intentClient).classify("결제 요청", "카드 결제 추가", "Client <client@example.com>", null);
+        verify(intake).applyIntake(crId, "CHANGE_REQUEST", 0.95, "기능 추가 요청", false);
+    }
+
+    @Test
+    void 변경요청이_아니면_DISMISSED로_두고_분해하지_않는다() {
+        allowSender();
+        when(intentClient.classify(any(), any(), any(), any()))
+                .thenReturn(new MailIntent("ACKNOWLEDGEMENT", 0.9, "확인 회신", false));
+        when(intake.applyIntake(any(), any(), any(), any(), anyBoolean())).thenReturn("DISMISSED");
+
+        assertThat(service.ingest(connection, "rt", "m1")).isEqualTo(Outcome.DISMISSED);
+        verify(agent1, never()).requestDecomposition(any(), any(), any(), any());
+    }
+
+    @Test
+    void 분류_확신이_낮거나_실패하면_검토_필요로_두고_분해하지_않는다() {
+        allowSender();
+        when(intentClient.classify(any(), any(), any(), any())).thenReturn(MailIntent.failed("분류 실패"));
+
+        assertThat(service.ingest(connection, "rt", "m1")).isEqualTo(Outcome.REVIEW_REQUIRED);
+        verify(intake).applyIntake(crId, null, null, "분류 실패", true);
+        verify(agent1, never()).requestDecomposition(any(), any(), any(), any());
+    }
+
+    @Test
+    void 자동_발송_메일은_모델을_부르지_않고_제외한다() {
+        allowSender();
+        when(parser.parse(any())).thenReturn(new ParsedMail("m1", "t1", "client@example.com",
+                "Client <client@example.com>", "pm@weave.io", "알림", now, "자동 알림", List.of(), true));
+        when(intake.applyIntake(any(), any(), any(), any(), anyBoolean())).thenReturn("DISMISSED");
+
+        assertThat(service.ingest(connection, "rt", "m1")).isEqualTo(Outcome.DISMISSED);
+        verify(intentClient, never()).classify(any(), any(), any(), any());
+        verify(intake).applyIntake(crId, "OTHER", 1.0, "자동 발송 메일", false);
+    }
+
+    @Test
+    void 진행_중_CR의_회신은_분류하지_않고_바로_분해한다() {
+        allowSender();
+        when(intake.register(any(), any(), any())).thenReturn(
+                new ExternalMailIntakeResult(projectId, crId, UUID.randomUUID(), reviewId, true, "RECEIVED"));
+
+        assertThat(service.ingest(connection, "rt", "m1")).isEqualTo(Outcome.COLLECTED);
+        verify(intentClient, never()).classify(any(), any(), any(), any());
+        verify(agent1).requestDecomposition(projectId, crId, reviewId, memberId);
+    }
+
+    @Test
+    void 제외된_CR의_회신은_이전_메일_요약과_함께_다시_분류한다() {
+        allowSender();
+        when(intake.register(any(), any(), any())).thenReturn(
+                new ExternalMailIntakeResult(projectId, crId, UUID.randomUUID(), reviewId, true, "DISMISSED"));
+        when(intake.isDismissed(crId)).thenReturn(true);
+        when(intake.getThreadSummary(crId)).thenReturn("견적서 수신 확인");
+
+        assertThat(service.ingest(connection, "rt", "m1")).isEqualTo(Outcome.COLLECTED);
+        verify(intentClient).classify("결제 요청", "카드 결제 추가", "Client <client@example.com>", "견적서 수신 확인");
+        verify(agent1).requestDecomposition(projectId, crId, reviewId, memberId);
     }
 }

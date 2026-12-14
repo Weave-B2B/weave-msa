@@ -1,11 +1,14 @@
 package com.weave.scope.facade;
 
 import com.weave.scope.dto.ConfirmedJudgmentView;
+import com.weave.scope.dto.ScopeAnalysisResponse;
 import com.weave.scope.dto.ScopeSummary;
 import com.weave.scope.dto.ScopeSummaryQuery;
 import com.weave.scope.service.JudgmentService;
+import com.weave.scope.service.ScopeAnalysisService;
 import com.weave.scope.service.ScopeSummaryService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
@@ -23,7 +26,12 @@ public class ScopeFacade {
 
     private final ScopeSummaryService scopeSummaryService;
     private final JudgmentService judgmentService;
+    private final ObjectProvider<ScopeAnalysisService> scopeAnalysisServiceProvider;
     private final com.weave.scope.service.DocumentJudgmentRefService documentJudgmentRefService;
+
+    public ScopeAnalysisResponse findScopeAnalysis(UUID projectId, UUID changeRequestId, UUID actorMemberId) {
+        return scopeAnalysisServiceProvider.getObject().findResult(projectId, changeRequestId, null, actorMemberId);
+    }
 
     /**
      * 여러 CR의 범위 요약 (B CR-02 목록 화면의 "범위 판단" 표시용).

@@ -171,6 +171,20 @@ public class DocumentVersion {
         markProcessingFailed(null, STOPPED_ERROR_CODE, "사용자가 색인을 중단했습니다.", true, null);
     }
 
+    /** 다른 문서로 옮긴다 (자동 등록 되돌리기: 분리·옮기기). 버전 번호는 옮긴 문서에서 다시 매긴다 */
+    public void moveTo(Document target, int versionNo, String note) {
+        this.document = target;
+        this.documentVersionNo = versionNo;
+        if (note != null) {
+            String merged = versionNote == null || versionNote.isBlank() ? note : versionNote + "\n" + note;
+            this.versionNote = merged.length() > 1000 ? merged.substring(0, 1000) : merged;
+        }
+    }
+
+    public void renumber(int versionNo) {
+        this.documentVersionNo = versionNo;
+    }
+
     public void changeApprovalStatus(DocumentApprovalStatus approvalStatus) {
         this.documentApprovalStatus = approvalStatus;
     }

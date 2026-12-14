@@ -14,6 +14,7 @@ import java.util.Base64;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
@@ -37,6 +38,8 @@ public class MailMessageParser {
     private static final Pattern PREFORMATTED =
             Pattern.compile("(?i)white-space\\s*:\\s*(pre|pre-wrap|pre-line|break-spaces)\\b|<pre[\\s>]");
 
+    private static final Pattern NO_REPLY = Pattern.compile("^(no-?reply|do-?not-?reply|mailer-daemon|postmaster)[@+.]");
+
     public ParsedMail parse(Message message) {
         MessagePart payload = message.getPayload();
         List<MessagePartHeader> headers = payload == null || payload.getHeaders() == null ? List.of() : payload.getHeaders();
@@ -46,7 +49,24 @@ public class MailMessageParser {
                 ? OffsetDateTime.now(ZoneOffset.UTC)
                 : Instant.ofEpochMilli(message.getInternalDate()).atOffset(ZoneOffset.UTC);
         return new ParsedMail(message.getId(), message.getThreadId(), emailOf(from), from, header(headers, "To"),
-                header(headers, "Subject"), receivedAt, stripQuoted(body), attachments(payload));
+                header(headers, "Subject"), receivedAt, stripQuoted(body), attachments(payload),
+                isAutomated(headers, emailOf(from)));
+    }
+
+    /** 자동 발송·대량 메일 (RFC 3834 Auto-Submitted, 메일링 리스트·대량 발송 헤더, noreply 발신자) */
+    static boolean isAutomated(List<MessagePartHeader> headers, String fromEmail) {
+        String autoSubmitted = header(headers, "Auto-Submitted");
+        if (autoSubmitted != null && !"no".equalsIgnoreCase(autoSubmitted.strip())) {
+            return true;
+        }
+        if (header(headers, "List-Unsubscribe") != null || header(headers, "List-Id") != null) {
+            return true;
+        }
+        String precedence = header(headers, "Precedence");
+        if (precedence != null && Set.of("bulk", "list", "junk").contains(precedence.strip().toLowerCase(Locale.ROOT))) {
+            return true;
+        }
+        return fromEmail != null && NO_REPLY.matcher(fromEmail).find();
     }
 
     static String emailOf(String fromHeader) {

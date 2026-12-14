@@ -12,6 +12,7 @@ import com.weave.project.dto.FileUploadUrlResponse;
 import com.weave.project.entity.FileObject;
 import com.weave.project.entity.Project;
 import com.weave.project.entity.enums.FilePurpose;
+import com.weave.project.entity.enums.ProcessingStatus;
 import com.weave.project.exception.ProjectErrorCode;
 import com.weave.project.repository.FileObjectRepository;
 import lombok.RequiredArgsConstructor;
@@ -59,8 +60,11 @@ public class FileObjectService {
         }
 
         // 문서·일정 자료는 같은 내용의 파일을 저장소에 두 번 올리지 않는다 (등록 때도 한 번 더 확인)
+        // 추출에 실패한 등록본은 다시 올릴 수 있어야 하므로 막지 않는다 (등록 시 확인과 같은 기준, #91)
         if ((impact || request.filePurpose() == FilePurpose.CONTRACT_DOCUMENT) && request.sha256() != null) {
-            documentVersionRepository.findSameFileInProject(project, request.sha256()).stream().findFirst().ifPresent(v -> {
+            documentVersionRepository.findSameFileInProject(project, request.sha256()).stream()
+                    .filter(v -> v.getDocument().isDeleted() || v.getExtractionStatus() != ProcessingStatus.FAILED)
+                    .findFirst().ifPresent(v -> {
                 var d = v.getDocument();
                 throw new BusinessException(ProjectErrorCode.DOCUMENT_DUPLICATE_FILE, d.isDeleted()
                         ? "같은 내용의 파일이 휴지통에 있는 " + d.getDocumentCode() + " 문서의 V" + v.getDocumentVersionNo() + "(" + v.getFileObject().getOriginalFilename() + ")로 올라가 있어요. 휴지통에서 복원해 주세요."
@@ -117,9 +121,37 @@ public class FileObjectService {
         if (!file.isUploaded()) {
             throw new BusinessException(ProjectErrorCode.FILE_NOT_UPLOADED);
         }
-        PresignedUrl url = objectStorage.presignDownload(file.getObjectKey(), file.getOriginalFilename(),
-                file.getMimeType(), inline);
-        return new FileDownloadUrlResponse(url.url(), file.getOriginalFilename(), file.getMimeType(), url.expiresAt());
+        String filename = downloadFilename(file);
+        PresignedUrl url = objectStorage.presignDownload(file.getObjectKey(), filename, file.getMimeType(), inline);
+        return new FileDownloadUrlResponse(url.url(), filename, file.getMimeType(), url.expiresAt());
+    }
+
+    private static final java.util.regex.Pattern UNSAFE_FILENAME = java.util.regex.Pattern.compile("[\\\\/:*?\"<>|\\p{Cntrl}]");
+
+    /**
+     * 내려받기 이름. 문서 버전에 쓰인 파일이면 {문서 코드}_{문서명}_v{버전}.{확장자}로 정리하고(원본 이름은 버전 기록에 남는다),
+     * 문서에 쓰이지 않은 파일은 원본 이름 그대로다. 문서명·버전을 고치면 다음 내려받기부터 따라 바뀐다.
+     */
+    String downloadFilename(FileObject file) {
+        return documentVersionRepository.findByFileObject(file).stream()
+                .filter(v -> v.getDocument() != null && v.getDocument().getDeletedAt() == null)
+                .findFirst()
+                .map(v -> organizedFilename(v.getDocument().getDocumentCode(), v.getDocument().getDocumentTitle(),
+                        v.getDocumentVersionNo(), file.getOriginalFilename()))
+                .orElse(file.getOriginalFilename());
+    }
+
+    static String organizedFilename(String documentCode, String title, Integer versionNo, String originalFilename) {
+        String original = originalFilename == null ? "" : originalFilename;
+        int dot = original.lastIndexOf('.');
+        String ext = dot > 0 && dot < original.length() - 1 ? original.substring(dot) : "";
+        StringBuilder name = new StringBuilder();
+        if (documentCode != null && !documentCode.isBlank()) name.append(documentCode.trim()).append('_');
+        name.append(title == null || title.isBlank() ? "문서" : title.trim());
+        if (versionNo != null) name.append("_v").append(versionNo);
+        String safe = UNSAFE_FILENAME.matcher(name).replaceAll("_");
+        if (safe.length() > 200) safe = safe.substring(0, 200);
+        return safe + ext;
     }
 
     /**
@@ -128,6 +160,13 @@ public class FileObjectService {
      */
     public FileObject getContractDocumentFile(Project project, UUID fileObjectId) {
         return getDocumentFile(project, fileObjectId, false);
+    }
+
+    /** 자동 등록 판단에 쓸 파일 — 계약 문서(PDF)나 일정·공수 자료(XLSX) 중 하나 */
+    public FileObject getRegistrableFile(Project project, UUID fileObjectId) {
+        FileObject file = fileObjectRepository.findByFileObjectIdAndCompanyId(fileObjectId, project.getCompanyId())
+                .orElseThrow(() -> new BusinessException(ProjectErrorCode.FILE_NOT_FOUND));
+        return getDocumentFile(project, fileObjectId, file.getFilePurpose() == FilePurpose.IMPACT_WORKBOOK);
     }
 
     public FileObject getImpactWorkbookFile(Project project, UUID fileObjectId) {

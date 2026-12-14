@@ -25,9 +25,11 @@ public class ChangeRequestController {
     private final ChangeRequestService changeRequestService;
     private final String initialProgressStatus;
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
+    private final com.weave.changerequest.service.ChangeRequestViewService viewService;
 
     public ChangeRequestController(
             ChangeRequestService changeRequestService,
+            com.weave.changerequest.service.ChangeRequestViewService viewService,
             @Value("${weave.changerequest.initial-progress-status:RECEIVED}")
             String initialProgressStatus,
             org.springframework.context.ApplicationEventPublisher eventPublisher
@@ -35,6 +37,7 @@ public class ChangeRequestController {
         this.changeRequestService = changeRequestService;
         this.initialProgressStatus = initialProgressStatus;
         this.eventPublisher = eventPublisher;
+        this.viewService = viewService;
     }
 
     @PostMapping("/projects/{projectId}/change-requests")
@@ -59,6 +62,9 @@ public class ChangeRequestController {
                 initialProgressStatus,
                 request
         );
+
+        // 직접 등록한 사람에게는 신규 알림을 띄우지 않는다 (메일 수집은 이 경로를 거치지 않는다)
+        viewService.markCreated(response.changeRequestId(), actorMemberId);
 
         URI location = URI.create(
                 "/api/v1/projects/" + projectId

@@ -15,6 +15,8 @@ public interface ChangeIdentityGateway {
     void recordAudit(AuditRecord record);
     java.util.List<MemberSummary> getApprovers(UUID projectId);
     java.util.Set<UUID> getProjectIdsOf(UUID memberId);
+    /** 회사 구성원이 된 시각. 이 시각 이후 등록된 요청만 신규 알림 대상이다 */
+    OffsetDateTime getMemberJoinedAt(UUID memberId);
 
     enum ChangeRequestAction { READ, CREATE, UPDATE, ASSIGN, ANALYZE }
 

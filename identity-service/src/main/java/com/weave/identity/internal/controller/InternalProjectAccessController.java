@@ -65,6 +65,10 @@ public class InternalProjectAccessController {
                 commonFacade.validateExecutionPermission(request.companyMemberId(), request.projectId());
             }
             case "AI_ANALYSIS_READ" -> commonFacade.assertAiAnalysisReadAccess(request.companyMemberId(), request.projectId());
+            case "SHARE_PROJECT_INTEGRATION" -> {
+                requireProjectId(request.projectId());
+                commonFacade.assertCanShareProjectIntegration(request.companyMemberId(), request.projectId());
+            }
             // 사용자 토큰 없이 들어온 서비스 내부 호출(AI 서버의 최종 승인 등)에서 읽기 전용(VIEWER)이 아닌지 확인한다
             case "WRITE" -> {
                 requireProjectId(request.projectId());
@@ -98,6 +102,12 @@ public class InternalProjectAccessController {
     @GetMapping("/members/{companyMemberId}/project-ids")
     public List<UUID> projectIds(@PathVariable UUID companyMemberId) {
         return List.copyOf(commonFacade.getProjectIdsOf(companyMemberId));
+    }
+
+    @GetMapping("/members/{companyMemberId}/joined-at")
+    public Map<String, String> joinedAt(@PathVariable UUID companyMemberId) {
+        // ISO-8601 문자열로 고정한다 (직렬화 설정에 따라 숫자 타임스탬프로 바뀌지 않게)
+        return Map.of("joinedAt", commonFacade.getMemberJoinedAt(companyMemberId).toString());
     }
 
     @PostMapping("/project-managers/query")

@@ -43,7 +43,8 @@ class ErrorCodeConventionTest {
             Map.entry("common", "COMMON"),
             Map.entry("run", "RUN"),
             Map.entry("mail", "MAIL"),
-            Map.entry("integration", "INTEGRATION")
+            Map.entry("integration", "INTEGRATION"),
+            Map.entry("chat", "CHAT")
     );
 
     @Test

@@ -44,8 +44,19 @@ public record ChangeRequestListResponse(
             // AI 분석 실행 상태 (QUEUED·RUNNING이면 진행 중). 실행이 없으면 null
             String analysisRunStatus,
             // 로그인 사용자의 즐겨찾기 여부
-            boolean favorite
+            boolean favorite,
+            // 수집 메일 의도 분류 결과 (#85). 분류하지 않은 요청(수동 등록 등)은 null
+            IntakeResponse intake,
+            // 로그인 사용자에게 신규(구성원이 된 뒤 등록, 아직 열지 않음)
+            boolean isNew
     ) {
+    }
+
+    /**
+     * @param intent         CHANGE_REQUEST · INQUIRY · ACKNOWLEDGEMENT · OTHER. 분류 실패면 null
+     * @param reviewRequired 사람이 변경요청 여부를 판단해야 함
+     */
+    public record IntakeResponse(String intent, Double confidence, String reason, boolean reviewRequired) {
     }
 
     public record RequestItemResponse(UUID requestItemId, String content, ScopeStatus pmStatus, AiScopeLabel aiLabel) {

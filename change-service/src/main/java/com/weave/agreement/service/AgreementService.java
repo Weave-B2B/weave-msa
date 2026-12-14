@@ -364,11 +364,22 @@ public class AgreementService {
                         "동일 변경 항목의 현재 범위 판단이 중복되었습니다.");
             }
         }
-        if (reviewItems.items().isEmpty()) {
+        var scopeItems = reviewItems.items().stream().filter(item -> {
+            if (item.itemType() == null) {
+                return true;
+            }
+            String type = item.itemType().toLowerCase(java.util.Locale.ROOT);
+            if (java.util.Set.of("constraint", "deadline", "dependency").contains(type)) {
+                return false;
+            }
+            // question 항목도 범위 판단/산정 대상(confirmation 등)으로 판단이 기록된 경우 협의 항목에 포함한다.
+            return !"question".equals(type) || judgmentByItem.containsKey(item.requestItemId());
+        }).toList();
+        if (scopeItems.isEmpty()) {
             throw new BusinessException(AgreementErrorCode.SCOPE_JUDGMENT_REQUIRED,
                     "협의할 변경 항목이 없습니다.");
         }
-        for (var item : reviewItems.items()) {
+        for (var item : scopeItems) {
             ConfirmedJudgmentView judgment = judgmentByItem.get(item.requestItemId());
             if (judgment == null || judgment.pmJudgmentId() == null || judgment.scopeStatus() == null) {
                 throw new BusinessException(AgreementErrorCode.SCOPE_JUDGMENT_REQUIRED);
