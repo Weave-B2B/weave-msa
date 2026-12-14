@@ -83,6 +83,24 @@ class GmailDraftFacadeReplyTest {
     }
 
     @Test
+    void sendsOneQuotationPdfAndPreservesThreadAndBody() throws Exception {
+        activeComposeConnection();
+        when(gmail.sendMessage(eq("plain-refresh-token"), anyString(), eq("thread-quote")))
+                .thenReturn(new SentMessageResult("msg-quote", "thread-quote"));
+        var pdf = new byte[] {37, 80, 68, 70, 1};
+        facade.sendReply(memberId, "client@example.com", "변경견적서 안내", "견적서를 검토해 주세요.", "thread-quote",
+                java.util.List.of(new GmailDraftFacade.Attachment("QUO-CR-62.pdf", pdf)));
+        var raw = ArgumentCaptor.forClass(String.class);
+        verify(gmail).sendMessage(eq("plain-refresh-token"), raw.capture(), eq("thread-quote"));
+        var message = new MimeMessage(Session.getInstance(new Properties()),
+                new ByteArrayInputStream(Base64.getUrlDecoder().decode(raw.getValue())));
+        var parts = (jakarta.mail.internet.MimeMultipart) message.getContent();
+        assertThat(parts.getCount()).isEqualTo(2);
+        assertThat(parts.getBodyPart(1).getFileName()).isEqualTo("QUO-CR-62.pdf");
+        assertThat(parts.getBodyPart(1).getInputStream().readAllBytes()).isEqualTo(pdf);
+    }
+
+    @Test
     void revokedConnectionThrowsConnectionRevoked() {
         when(properties.refreshTokenTtlDays()).thenReturn(null);
         var conn = MailConnection.connect(memberId, "pm@weave.test", "enc-token", OffsetDateTime.now(clock));

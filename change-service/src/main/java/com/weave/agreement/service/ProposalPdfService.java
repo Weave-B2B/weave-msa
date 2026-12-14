@@ -27,7 +27,7 @@ public class ProposalPdfService {
     private final ChangeProjectGateway projects;
     private final ProposalPdfRenderer renderer;
 
-    public enum DocumentKind { QUOTATION, AGREEMENT_DRAFT }
+    public enum DocumentKind { QUOTATION }
     public record Pdf(String fileName, byte[] bytes) {}
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -67,10 +67,8 @@ public class ProposalPdfService {
         var project = projects.getProjectLabels(java.util.List.of(review.projectId())).get(review.projectId());
         String requestNumber = present(request.crNumber(), review.changeRequestId().toString());
         String suffix = requestNumber + "-r" + review.reviewVersionNo() + "-v" + proposal.versionNo();
-        boolean agreement = kind == DocumentKind.AGREEMENT_DRAFT;
-        String documentNumber = (agreement ? "CO-DRAFT-" : "QUO-") + suffix;
-        String heading = agreement ? "변경협의서 초안"
-                : present(details == null ? null : details.title(), "변경 견적서");
+        String documentNumber = "QUO-" + suffix;
+        String heading = present(details == null ? null : details.title(), request.title());
         var billable = estimate.lines().stream().filter(line -> !Boolean.FALSE.equals(line.billable())).toList();
         var lines = billable.stream().map(line -> new ProposalPdfRenderer.Line(line.task(), line.jobRoleCode(),
                         decimal(line.estimatedMd()), money(line.sellingRateSnapshot(), estimate.currency()),
@@ -84,7 +82,7 @@ public class ProposalPdfService {
         String contract = review.baselineId() == null ? ""
                 : projects.getBaselineContractReferences(review.projectId(), review.baselineId());
         var data = new ProposalPdfRenderer.Document(
-                agreement, internallyApproved, heading, documentNumber, requestNumber,
+                internallyApproved, heading, documentNumber, requestNumber,
                 project.projectName(), present(project.customerName(), "확인 필요"),
                 present(details == null ? null : details.recipient(), "확인 필요"),
                 proposal.createdAt().atZoneSameInstant(KST).toLocalDate().toString(),
@@ -99,7 +97,7 @@ public class ProposalPdfService {
                 adjustment(estimate.pricing().path("surcharge_amount").isNumber()
                         ? estimate.pricing().get("surcharge_amount").decimalValue() : null, estimate.currency(), false),
                 money(estimate.supplyAmount(), estimate.currency()), money(estimate.vat(), estimate.currency()),
-                money(estimate.grandTotal(), estimate.currency()), lines);
+                money(estimate.grandTotal(), estimate.currency()), lines, present(proposal.proposalText(), "상세 검토 내용은 담당자에게 확인해 주세요."));
         return new Pdf(documentNumber + ".pdf", renderer.render(data));
     }
 
