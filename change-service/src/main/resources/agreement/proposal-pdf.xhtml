@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:th="http://www.thymeleaf.org" lang="ko">
 <head>
-    <title th:text="${doc.title()}">변경 견적서</title>
+    <title>변경견적서</title>
     <style>
         @page { size: A4; margin: 20mm 17mm 18mm; border-bottom: 0.5pt solid #9aabbb;
             @bottom-right { content: counter(page); font-size: 8pt; color: #506279; } }
@@ -21,24 +21,26 @@
         .money { text-align: right; }
         .multiline { white-space: pre-wrap; }
         .next-page { page-break-before: always; }
+        .narrative { margin: 0 0 2mm; white-space: pre-wrap; word-wrap: break-word; }
         tr { page-break-inside: avoid; }
     </style>
 </head>
 <body>
     <div class="kicker" th:text="${doc.project()}">프로젝트</div>
-    <h1 th:text="${doc.title()}">문서 제목</h1>
+    <h1>변경견적서</h1>
+    <div class="multiline" style="text-align: center" th:text="|건명: ${doc.title()}|"></div>
     <div class="subtitle" th:text="${doc.number()}">문서번호</div>
     <table class="metadata">
         <tbody>
-            <tr><th>프로젝트</th><td th:text="${doc.project()}"></td><th>문서 구분</th><td th:text="${doc.agreement() ? '변경협의서 초안' : '견적서'}"></td></tr>
+            <tr><th>프로젝트</th><td th:text="${doc.project()}"></td><th>문서 구분</th><td>변경견적서</td></tr>
             <tr><th>변경 요청</th><td th:text="${doc.requestNumber()}"></td><th>작성일</th><td th:text="${doc.createdAt()}"></td></tr>
             <tr><th>고객사</th><td th:text="${doc.customer()}"></td><th>수신</th><td th:text="${doc.recipient()}"></td></tr>
             <tr><th>유효 기간</th><td th:text="${doc.validUntil()}"></td><th>내부 확인</th><td th:text="${doc.internallyApproved() ? '완료' : '검토 초안'}"></td></tr>
         </tbody>
     </table>
-    <p class="notice" th:if="${doc.agreement()}">고객 협의용 초안입니다. 협의 결과에 따라 범위, 금액과 일정이 변경될 수 있습니다.</p>
-    <p class="notice" th:if="${!doc.agreement() and !doc.internallyApproved()}">검토 초안 · 내부 확인 전</p>
-    <h2 th:text="${doc.agreement() ? '변경 배경과 적용 범위' : '검토안 요약'}">검토안 요약</h2>
+    <p class="notice" th:if="${!doc.internallyApproved()}">검토 초안 · 내부 확인 전</p>
+    <p class="notice">고객 검토 및 협의용 변경견적서입니다. 적용일·검수·지급 조건은 협의 후 확정하며, 고객 합의·서명 완료를 의미하지 않습니다.</p>
+    <h2>변경 요청과 검토 요약</h2>
     <table>
         <tbody>
             <tr><th style="width: 23%">원계약 참조</th><td class="multiline" th:text="${doc.contract()}"></td></tr>
@@ -46,11 +48,11 @@
             <tr><th>납기 영향</th><td class="multiline" th:text="${doc.deliveryImpact()}"></td></tr>
         </tbody>
     </table>
-    <h3 th:if="${doc.agreement()}">변경 대상 작업</h3>
-    <ul th:if="${doc.agreement()}"><li th:each="line : ${doc.lines()}" th:text="${line.task()}"></li></ul>
+    <h3>견적 대상 작업</h3>
+    <ul><li th:each="line : ${doc.lines()}" th:text="${line.task()}"></li></ul>
 
     <section class="next-page">
-        <h2 th:text="${doc.agreement() ? '변경 공수 및 제안 금액' : '과업별 공수와 검토 견적'}">과업별 공수와 검토 견적</h2>
+        <h2>과업별 공수와 제안 금액</h2>
         <table>
             <colgroup><col style="width: 45%" /><col style="width: 9%" /><col style="width: 9%" /><col style="width: 18%" /><col style="width: 19%" /></colgroup>
             <thead><tr><th>작업</th><th>직군</th><th>MD</th><th>단가 / MD</th><th>공급가액</th></tr></thead>
@@ -78,16 +80,20 @@
     </section>
 
     <section class="next-page">
-        <h2 th:text="${doc.agreement() ? '검수·청구 조건 및 효력' : '일정 가정과 검토 조건'}">일정 가정과 검토 조건</h2>
+        <h2>상세 검토 내용과 협의 사항</h2>
+        <p>변경 범위·산정 가정·고객 확인 사항입니다. 공수·단가·최종 금액은 과업별 견적 표와 금액 집계를 기준으로 확인해 주세요.</p>
+        <th:block th:each="paragraph : ${paragraphs}">
+            <h3 th:if="${paragraph.heading()}" th:text="${paragraph.text()}"></h3>
+            <p th:unless="${paragraph.heading()}" class="narrative" th:text="${paragraph.text()}"></p>
+        </th:block>
+        <h3>일정 및 협의 조건</h3>
         <table>
             <tbody>
                 <tr><th style="width: 27%">납기 영향</th><td class="multiline" th:text="${doc.deliveryImpact()}"></td></tr>
                 <tr><th>예상 완료일</th><td th:text="${doc.estimatedCompletion()}"></td></tr>
-                <tr th:if="${doc.agreement()}"><th>검수 기준 및 청구 조건</th><td>협의 후 확정</td></tr>
-                <tr th:if="${doc.agreement()}"><th>효력일 및 서명</th><td>미확정</td></tr>
+                <tr><th>적용일·검수·지급 조건</th><td>위 본문에 기재된 협의 내용을 확인해 주세요. 미정 항목은 별도 협의가 필요합니다.</td></tr>
             </tbody>
         </table>
     </section>
 </body>
 </html>
-

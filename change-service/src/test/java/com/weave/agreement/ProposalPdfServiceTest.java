@@ -55,6 +55,7 @@ class ProposalPdfServiceTest {
         when(proposal.currency()).thenReturn("KRW");
         when(proposal.createdAt()).thenReturn(date);
         when(proposal.versionNo()).thenReturn(1);
+        when(proposal.proposalText()).thenReturn("검토된 범위와 협의 조건");
         when(proposal.registrationDetails()).thenReturn(new RegistrationDetails("변경 견적서", "고객 담당자", LocalDate.of(2026, 12, 31), "2영업일"));
         when(agreements.getProposal(proposalId, actor)).thenReturn(proposal);
         when(requests.getReviewContext(reviewId)).thenReturn(new ReviewContext(reviewId, projectId, null, date, requestId, 1, true));
@@ -85,12 +86,13 @@ class ProposalPdfServiceTest {
 
     @Test
     void draftUsesOfficialAmountsAndBillableRowsOnly() {
-        var result = service.generate(member, proposalId, DocumentKind.AGREEMENT_DRAFT, "content", null, false);
-        assertThat(result.fileName()).isEqualTo("CO-DRAFT-CR-42-r1-v1.pdf");
+        var result = service.generate(member, proposalId, DocumentKind.QUOTATION, "content", null, false);
+        assertThat(result.fileName()).isEqualTo("QUO-CR-42-r1-v1.pdf");
         var doc = ArgumentCaptor.forClass(ProposalPdfRenderer.Document.class);
         verify(renderer).render(doc.capture());
-        assertThat(doc.getValue().title()).isEqualTo("변경협의서 초안");
+        assertThat(doc.getValue().title()).isEqualTo("변경 견적서");
         assertThat(doc.getValue().internallyApproved()).isFalse();
+        assertThat(doc.getValue().body()).isEqualTo("검토된 범위와 협의 조건");
         assertThat(doc.getValue().lines()).extracting(ProposalPdfRenderer.Line::task).containsExactly("표시 과업");
         assertThat(doc.getValue().total()).isEqualTo("440,000원");
     }
@@ -114,7 +116,7 @@ class ProposalPdfServiceTest {
         assertThatThrownBy(() -> service.generate(member, proposalId, DocumentKind.QUOTATION, "content", approvalId, true))
                 .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(AgreementErrorCode.APPROVAL_REQUIRED));
         service.generate(member, proposalId, DocumentKind.QUOTATION, "content", approvalId, true);
-        verify(renderer).render(argThat(doc -> doc.internallyApproved() && !doc.agreement()));
+        verify(renderer).render(argThat(doc -> doc.internallyApproved()));
     }
 }
 

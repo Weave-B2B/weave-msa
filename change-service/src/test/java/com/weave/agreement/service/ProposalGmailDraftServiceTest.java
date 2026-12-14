@@ -56,12 +56,10 @@ class ProposalGmailDraftServiceTest {
     }
 
     @Test
-    void createsDraftWithBothApprovedPdfs() throws Exception {
+    void createsDraftWithOneApprovedUnifiedQuotation() throws Exception {
         connection(true);
         when(pdfs.generate(member, proposal, DocumentKind.QUOTATION, "hash", approval, true))
                 .thenReturn(new ProposalPdfService.Pdf("quote.pdf", "quote".getBytes()));
-        when(pdfs.generate(member, proposal, DocumentKind.AGREEMENT_DRAFT, "hash", approval, true))
-                .thenReturn(new ProposalPdfService.Pdf("agreement.pdf", "agreement".getBytes()));
         when(cipher.decrypt("encrypted")).thenReturn("token");
         when(gmail.createDraft(eq("token"), anyString())).thenReturn("draft-id");
         assertThat(service.create(member, proposal, "hash", approval, "customer@example.com", "제목", "본문")).isEqualTo("draft-id");
@@ -71,9 +69,10 @@ class ProposalGmailDraftServiceTest {
         assertThat(message.getSubject()).isEqualTo("제목");
         assertThat(message.getAllRecipients()[0].toString()).isEqualTo("customer@example.com");
         var parts = (MimeMultipart) message.getContent();
-        assertThat(parts.getCount()).isEqualTo(3);
+        assertThat(parts.getCount()).isEqualTo(2);
         assertThat(parts.getBodyPart(1).getFileName()).isEqualTo("quote.pdf");
-        assertThat(parts.getBodyPart(2).getFileName()).isEqualTo("agreement.pdf");
+        assertThat(parts.getBodyPart(1).getInputStream().readAllBytes()).isEqualTo("quote".getBytes());
+        verify(pdfs, times(1)).generate(member, proposal, DocumentKind.QUOTATION, "hash", approval, true);
     }
 
     @Test

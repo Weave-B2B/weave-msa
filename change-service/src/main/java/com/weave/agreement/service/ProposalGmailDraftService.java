@@ -27,10 +27,9 @@ public class ProposalGmailDraftService {
         if (versions.isEmpty() || !proposalId.equals(versions.get(0).proposalVersionId())) {
             throw new BusinessException(AgreementErrorCode.PROPOSAL_PDF_STALE);
         }
-        // 다운로드와 동일한 접근·승인·최신성 검사를 두 PDF 모두에 적용한다.
+        // 통합 변경견적서에 다운로드와 동일한 접근·승인·최신성 검사를 적용한다.
         var quote = pdfs.generate(member, proposalId, DocumentKind.QUOTATION, contentHash, approvalId, true);
-        var agreement = pdfs.generate(member, proposalId, DocumentKind.AGREEMENT_DRAFT, contentHash, approvalId, true);
         return gmailDrafts.create(member.companyMemberId(), to, subject, body,
-                quote.fileName(), quote.bytes(), agreement.fileName(), agreement.bytes());
+                quote.fileName(), quote.bytes());
     }
 }

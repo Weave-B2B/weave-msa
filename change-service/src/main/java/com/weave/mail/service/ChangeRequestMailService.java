@@ -29,6 +29,7 @@ public class ChangeRequestMailService {
     private final GmailDraftFacade gmailDraftFacade;
     private final ChangeRequestMailReplyStore replyStore;
     private final ChangeRequestMailReplyRepository replyRepository;
+    private final ChangeRequestQuotationAttachmentService quotationAttachments;
 
     public record DraftResult(String draftId, String threadId) {}
 
@@ -59,10 +60,17 @@ public class ChangeRequestMailService {
             String subject,
             String body
     ) {
+        return createDraft(member, projectId, changeRequestId, to, subject, body, null);
+    }
+
+    public DraftResult createDraft(CurrentMember member, UUID projectId, UUID changeRequestId,
+            String to, String subject, String body, ChangeRequestQuotationAttachmentService.QuotationRef quotation) {
         verifyAccess(member, projectId, changeRequestId, ChangeRequestAction.UPDATE);
+        var attachments = quotationAttachments.prepare(member, projectId, changeRequestId, quotation);
         String threadId = resolveLatestThreadId(changeRequestId);
-        String draftId = gmailDraftFacade.createReplyDraft(
-                member.companyMemberId(), to.strip(), subject.strip(), body, threadId);
+        String draftId = attachments.isEmpty()
+                ? gmailDraftFacade.createReplyDraft(member.companyMemberId(), to.strip(), subject.strip(), body, threadId)
+                : gmailDraftFacade.createReplyDraft(member.companyMemberId(), to.strip(), subject.strip(), body, threadId, attachments);
         return new DraftResult(draftId, threadId);
     }
 
@@ -75,6 +83,12 @@ public class ChangeRequestMailService {
             String body,
             String idempotencyKey
     ) {
+        return sendReply(member, projectId, changeRequestId, to, subject, body, idempotencyKey, null);
+    }
+
+    public SendResult sendReply(CurrentMember member, UUID projectId, UUID changeRequestId,
+            String to, String subject, String body, String idempotencyKey,
+            ChangeRequestQuotationAttachmentService.QuotationRef quotation) {
         verifyAccess(member, projectId, changeRequestId, ChangeRequestAction.UPDATE);
         // 연결·권한·토큰 만료 여부를 먼저 확인해 불필요한 발송 이력을 남기지 않는다.
         gmailDraftFacade.requireCompose(member.companyMemberId());
@@ -107,8 +121,10 @@ public class ChangeRequestMailService {
         UUID mailReplyId = ((Reservation.Reserved) reservation).mailReplyId();
         String threadId = resolveLatestThreadId(changeRequestId);
         try {
-            var sent = gmailDraftFacade.sendReply(
-                    member.companyMemberId(), normalizedTo, normalizedSubject, body, threadId);
+            var attachments = quotationAttachments.prepare(member, projectId, changeRequestId, quotation);
+            var sent = attachments.isEmpty()
+                    ? gmailDraftFacade.sendReply(member.companyMemberId(), normalizedTo, normalizedSubject, body, threadId)
+                    : gmailDraftFacade.sendReply(member.companyMemberId(), normalizedTo, normalizedSubject, body, threadId, attachments);
             OffsetDateTime sentAt = replyStore.markSent(
                     mailReplyId, sent.fromEmail(), sent.messageId(), sent.threadId());
             return new SendResult(
@@ -142,6 +158,12 @@ public class ChangeRequestMailService {
                         r.getGmailThreadId(),
                         r.getSentAt()))
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public ChangeRequestQuotationAttachmentService.AttachmentView attachment(CurrentMember member, UUID projectId, UUID changeRequestId) {
+        verifyAccess(member, projectId, changeRequestId, ChangeRequestAction.READ);
+        return quotationAttachments.view(member, projectId, changeRequestId);
     }
 
     private void verifyAccess(CurrentMember member, UUID projectId, UUID changeRequestId, ChangeRequestAction action) {

@@ -18,11 +18,22 @@ import org.thymeleaf.templateresolver.ClassLoaderTemplateResolver;
 @Component
 public class ProposalPdfRenderer {
     public record Line(String task, String role, String md, String sellingRate, String amount) {}
-    public record Document(boolean agreement, boolean internallyApproved, String title, String number, String requestNumber,
+    public record Document(boolean internallyApproved, String title, String number, String requestNumber,
             String project, String customer, String recipient, String createdAt, String validUntil, String contract,
             String deliveryImpact, String estimatedCompletion, String hoursPerMd, String totalMd,
             String subtotal, String discount, String contingency, String surcharge,
-            String supply, String tax, String total, List<Line> lines) {}
+            String supply, String tax, String total, List<Line> lines, String body) {}
+
+    public record Paragraph(boolean heading, String text) {}
+
+    static List<Paragraph> paragraphs(String body) {
+        if (body == null || body.isBlank()) return List.of();
+        return body.lines().map(String::strip).filter(line -> !line.isEmpty())
+                .filter(line -> !line.matches("^#\\s+변경(?:합의서|협의서) 초안$"))
+                .map(line -> new Paragraph(line.startsWith("#"),
+                        line.replaceFirst("^#{1,6}\\s+", "").replaceFirst("^[-*]\\s+", "• ")))
+                .toList();
+    }
 
     private final TemplateEngine templates;
 
@@ -39,6 +50,7 @@ public class ProposalPdfRenderer {
     public byte[] render(Document document) {
         var context = new Context(Locale.KOREA);
         context.setVariable("doc", document);
+        context.setVariable("paragraphs", paragraphs(document.body()));
         String html = templates.process("proposal-pdf", context);
         try (var output = new ByteArrayOutputStream()) {
             var builder = new PdfRendererBuilder();

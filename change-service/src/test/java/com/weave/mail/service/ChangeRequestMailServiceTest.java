@@ -33,12 +33,15 @@ class ChangeRequestMailServiceTest {
     private final ChangeRequestMailReplyStore replyStore = mock(ChangeRequestMailReplyStore.class);
     private final ChangeRequestMailReplyRepository replyRepository = mock(ChangeRequestMailReplyRepository.class);
 
+    private final ChangeRequestQuotationAttachmentService attachments = mock(ChangeRequestQuotationAttachmentService.class);
+
     private final ChangeRequestMailService service = new ChangeRequestMailService(
             identityGateway,
             changeRequestFacade,
             gmailDraftFacade,
             replyStore,
-            replyRepository
+            replyRepository,
+            attachments
     );
 
     private final UUID companyId = UUID.randomUUID();
@@ -104,6 +107,33 @@ class ChangeRequestMailServiceTest {
                 .isEqualTo(MailErrorCode.GMAIL_UNAVAILABLE);
 
         verify(replyStore).markFailed(replyId, "MAIL_GMAIL_UNAVAILABLE");
+    }
+
+    @Test
+    void estimatedReplyForwardsValidatedQuotationToGmail() {
+        var ref = new ChangeRequestQuotationAttachmentService.QuotationRef(UUID.randomUUID(), "hash", UUID.randomUUID());
+        var pdfs = java.util.List.of(new GmailDraftFacade.Attachment("quote.pdf", new byte[]{1}));
+        when(attachments.prepare(member, projectId, changeRequestId, ref)).thenReturn(pdfs);
+        UUID replyId = UUID.randomUUID();
+        when(replyStore.reserve(projectId, changeRequestId, memberId, "quote", "client@example.com", "제목"))
+                .thenReturn(new Reservation.Reserved(replyId));
+        when(gmailDraftFacade.sendReply(memberId, "client@example.com", "제목", "본문", null, pdfs))
+                .thenReturn(new ReplySendResult("msg", null, "sender@example.com"));
+        service.sendReply(member, projectId, changeRequestId, "client@example.com", "제목", "본문", "quote", ref);
+        verify(gmailDraftFacade).sendReply(memberId, "client@example.com", "제목", "본문", null, pdfs);
+        verify(gmailDraftFacade, never()).sendReply(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void attachmentValidationFailureNeverCallsGmail() {
+        when(replyStore.reserve(projectId, changeRequestId, memberId, "blocked", "client@example.com", "제목"))
+                .thenReturn(new Reservation.Reserved(UUID.randomUUID()));
+        when(attachments.prepare(member, projectId, changeRequestId, null))
+                .thenThrow(new BusinessException(com.weave.agreement.exception.AgreementErrorCode.APPROVAL_REQUIRED));
+        assertThatThrownBy(() -> service.sendReply(member, projectId, changeRequestId,
+                "client@example.com", "제목", "본문", "blocked")).isInstanceOf(BusinessException.class);
+        verify(gmailDraftFacade, never()).sendReply(any(), any(), any(), any(), any());
+        verify(gmailDraftFacade, never()).sendReply(any(), any(), any(), any(), any(), any());
     }
 
     @Test

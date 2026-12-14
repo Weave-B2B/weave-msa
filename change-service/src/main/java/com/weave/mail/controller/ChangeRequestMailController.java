@@ -2,6 +2,8 @@ package com.weave.mail.controller;
 
 import com.weave.global.auth.CurrentMember;
 import com.weave.mail.service.ChangeRequestMailService;
+import com.weave.mail.service.ChangeRequestQuotationAttachmentService.QuotationRef;
+import com.weave.mail.service.ChangeRequestQuotationAttachmentService.AttachmentView;
 import com.weave.mail.service.ChangeRequestMailService.DraftResult;
 import com.weave.mail.service.ChangeRequestMailService.ReplyHistoryItem;
 import com.weave.mail.service.ChangeRequestMailService.SendResult;
@@ -34,14 +36,16 @@ public class ChangeRequestMailController {
     public record DraftRequest(
             @NotBlank @Email @Size(max = 320) @Pattern(regexp = "[^\\r\\n,;<>]*") String to,
             @NotBlank @Size(max = 300) @Pattern(regexp = "[^\\r\\n]*") String subject,
-            @NotBlank @Size(max = 20000) String body
+            @NotBlank @Size(max = 20000) String body,
+            @Valid QuotationRef quotation
     ) {}
 
     public record SendRequest(
             @NotBlank @Email @Size(max = 320) @Pattern(regexp = "[^\\r\\n,;<>]*") String to,
             @NotBlank @Size(max = 300) @Pattern(regexp = "[^\\r\\n]*") String subject,
             @NotBlank @Size(max = 20000) String body,
-            @NotBlank @Size(max = 100) @Pattern(regexp = "[A-Za-z0-9_.:-]+") String idempotencyKey
+            @NotBlank @Size(max = 100) @Pattern(regexp = "[A-Za-z0-9_.:-]+") String idempotencyKey,
+            @Valid QuotationRef quotation
     ) {}
 
     @PostMapping("/gmail-drafts")
@@ -51,7 +55,7 @@ public class ChangeRequestMailController {
             @PathVariable UUID changeRequestId,
             @Valid @RequestBody DraftRequest request
     ) {
-        return mailService.createDraft(member, projectId, changeRequestId, request.to(), request.subject(), request.body());
+        return mailService.createDraft(member, projectId, changeRequestId, request.to(), request.subject(), request.body(), request.quotation());
     }
 
     @PostMapping("/gmail-send")
@@ -68,8 +72,14 @@ public class ChangeRequestMailController {
                 request.to(),
                 request.subject(),
                 request.body(),
-                request.idempotencyKey()
+                request.idempotencyKey(),
+                request.quotation()
         );
+    }
+
+    @GetMapping("/gmail-attachment")
+    public AttachmentView attachment(CurrentMember member, @PathVariable UUID projectId, @PathVariable UUID changeRequestId) {
+        return mailService.attachment(member, projectId, changeRequestId);
     }
 
     @GetMapping("/gmail-replies")

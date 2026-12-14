@@ -58,24 +58,31 @@ public class GmailDraftFacade {
     }
 
     public String create(UUID memberId, String to, String subject, String body,
-                         String quoteName, byte[] quote, String agreementName, byte[] agreement) {
+                         String quoteName, byte[] quote) {
         var connection = connection(memberId);
         String raw = buildRawMessage(connection.getEmailAddress(), to, subject, body,
-                List.of(new Attachment(quoteName, quote), new Attachment(agreementName, agreement)));
+                List.of(new Attachment(quoteName, quote)));
         return executeGmailCall(() -> gmail.createDraft(cipher.decrypt(connection.getRefreshTokenEnc()), raw));
     }
 
     /** 견적·합의서 첨부 없이 일반 회신 초안을 Gmail 임시보관함에 저장한다. */
     public String createReplyDraft(UUID memberId, String to, String subject, String body, String threadId) {
+        return createReplyDraft(memberId, to, subject, body, threadId, List.of());
+    }
+
+    public String createReplyDraft(UUID memberId, String to, String subject, String body, String threadId, List<Attachment> attachments) {
         var connection = connection(memberId);
-        String raw = buildRawMessage(connection.getEmailAddress(), to, subject, body, List.of());
+        String raw = buildRawMessage(connection.getEmailAddress(), to, subject, body, attachments);
         return executeGmailCall(() -> gmail.createDraft(cipher.decrypt(connection.getRefreshTokenEnc()), raw, threadId));
     }
 
-    /** 견적·합의서 첨부 없이 고객 회신 메일을 Gmail API(users.messages.send)로 발송한다. */
     public ReplySendResult sendReply(UUID memberId, String to, String subject, String body, String threadId) {
+        return sendReply(memberId, to, subject, body, threadId, List.of());
+    }
+
+    public ReplySendResult sendReply(UUID memberId, String to, String subject, String body, String threadId, List<Attachment> attachments) {
         var connection = connection(memberId);
-        String raw = buildRawMessage(connection.getEmailAddress(), to, subject, body, List.of());
+        String raw = buildRawMessage(connection.getEmailAddress(), to, subject, body, attachments);
         SentMessageResult sent = executeGmailCall(() ->
                 gmail.sendMessage(cipher.decrypt(connection.getRefreshTokenEnc()), raw, threadId));
         return new ReplySendResult(sent.messageId(), sent.threadId(), connection.getEmailAddress());
