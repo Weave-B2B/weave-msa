@@ -25,6 +25,9 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -55,10 +58,12 @@ public class ChangeRequestListService {
     private final OrchestrationFacade orchestrationFacade;
     private final ChangeRequestFavoriteRepository favoriteRepository;
     private final ChangeRequestViewService viewService;
+    private final PlatformTransactionManager transactionManager;
 
     /** 목록 항목에 싣는 원문 출처 최대 개수 (수신함 카드 하단 행) */
     private static final int MAX_LIST_SOURCES = 3;
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public ChangeRequestListResponse getList(
             UUID projectId,
             UUID actorMemberId,
@@ -112,27 +117,24 @@ public class ChangeRequestListService {
                 )
         );
 
-        var result = changeRequestRepository.findAll(
-                ChangeRequestSpecifications.forProject(projectId, query),
-                pageable
-        );
-
-        var items = toItems(result.getContent(), actorMemberId);
-
-        return new ChangeRequestListResponse(
-                items,
-                result.getNumber(),
-                result.getSize(),
-                result.getTotalElements(),
-                result.getTotalPages(),
-                result.hasNext()
-        );
+        var joinedAt = commonFacade.getMemberJoinedAt(actorMemberId);
+        var read = new TransactionTemplate(transactionManager);
+        read.setReadOnly(true);
+        // reviewVersion 지연 로딩과 신규 표시 조회를 여기서 끝내고 응답 객체만 반환한다.
+        return read.execute(status -> {
+            var result = changeRequestRepository.findAll(
+                    ChangeRequestSpecifications.forProject(projectId, query), pageable);
+            var items = toItems(result.getContent(), actorMemberId, joinedAt);
+            return new ChangeRequestListResponse(items, result.getNumber(), result.getSize(),
+                    result.getTotalElements(), result.getTotalPages(), result.hasNext());
+        });
     }
 
     /**
      * #124: 워크스페이스 전체 변경 요청 목록. 로그인 사용자가 참여 중인 프로젝트의 요청만 보여 준다.
      * 프로젝트 필터에 접근 권한이 없는 ID가 섞이면 그 ID는 무시한다.
      */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public WorkspaceChangeRequestListResponse getWorkspaceList(UUID actorMemberId, WorkspaceChangeRequestListQuery query) {
         if (actorMemberId == null) {
             throw new BusinessException(GlobalErrorCode.UNAUTHORIZED);
@@ -158,25 +160,36 @@ public class ChangeRequestListService {
         // 참여 목록은 회원 상태를 보지 않으므로, 한 프로젝트의 조회 권한 검사로 활성 회원인지 확인한다
         commonFacade.assertChangeRequestPermission(actorMemberId, accessible.iterator().next(), ChangeRequestAction.READ);
 
+        var joinedAt = commonFacade.getMemberJoinedAt(actorMemberId);
         Sort.Direction direction = query.oldestFirst() ? Sort.Direction.ASC : Sort.Direction.DESC;
-        var result = changeRequestRepository.findAll(
-                ChangeRequestSpecifications.forProjects(accessible, query.keyword(), query.progressStatus()),
-                PageRequest.of(query.page(), query.size(),
-                        Sort.by(new Sort.Order(direction, "createdAt"), new Sort.Order(direction, "changeRequestId"))));
-
-        var labels = projectFacade.getProjectLabels(result.getContent().stream().map(ChangeRequest::getProjectId).distinct().toList());
-        var items = toItems(result.getContent(), actorMemberId).stream().map(item -> {
+        var read = new TransactionTemplate(transactionManager);
+        read.setReadOnly(true);
+        // 엔티티·reviewVersion은 여기서만 읽고 항목·페이지·프로젝트 ID만 이름표 조회에 넘긴다.
+        var page = read.execute(status -> {
+            var result = changeRequestRepository.findAll(
+                    ChangeRequestSpecifications.forProjects(accessible, query.keyword(), query.progressStatus()),
+                    PageRequest.of(query.page(), query.size(),
+                            Sort.by(new Sort.Order(direction, "createdAt"), new Sort.Order(direction, "changeRequestId"))));
+            var items = toItems(result.getContent(), actorMemberId, joinedAt);
+            return new WorkspacePage(new ChangeRequestListResponse(items, result.getNumber(), result.getSize(),
+                    result.getTotalElements(), result.getTotalPages(), result.hasNext()),
+                    result.getContent().stream().map(ChangeRequest::getProjectId).distinct().toList());
+        });
+        var labels = projectFacade.getProjectLabels(page.projectIds());
+        var response = page.response();
+        var items = response.items().stream().map(item -> {
             var label = labels.get(item.projectId());
             return new WorkspaceChangeRequestListResponse.ItemResponse(item,
                     label == null ? null : label.projectName(), label == null ? null : label.customerName());
         }).toList();
-
-        return new WorkspaceChangeRequestListResponse(items, result.getNumber(), result.getSize(),
-                result.getTotalElements(), result.getTotalPages(), result.hasNext());
+        return new WorkspaceChangeRequestListResponse(items, response.page(), response.size(),
+                response.totalElements(), response.totalPages(), response.hasNext());
     }
 
+    private record WorkspacePage(ChangeRequestListResponse response, List<UUID> projectIds) {}
+
     /** 변경 요청 → 목록 항목 (범위 요약·첫 원문 출처를 일괄 조회해 붙인다) */
-    private List<ChangeRequestListResponse.ItemResponse> toItems(List<ChangeRequest> content, UUID actorMemberId) {
+    private List<ChangeRequestListResponse.ItemResponse> toItems(List<ChangeRequest> content, UUID actorMemberId, java.time.OffsetDateTime joinedAt) {
         if (content.isEmpty()) {
             return List.of();
         }
@@ -223,7 +236,7 @@ public class ChangeRequestListService {
                 .map(ChangeRequest::getChangeRequestId).toList());
         Set<UUID> favorites = new java.util.HashSet<>(favoriteRepository.findFavoriteIds(actorMemberId,
                 content.stream().map(ChangeRequest::getChangeRequestId).toList()));
-        Set<UUID> newIds = viewService.newIds(actorMemberId, content);
+        Set<UUID> newIds = viewService.newIds(actorMemberId, content, joinedAt);
 
         return content.stream()
                 .map(changeRequest -> {

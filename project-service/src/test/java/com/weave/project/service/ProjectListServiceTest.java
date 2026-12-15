@@ -61,7 +61,7 @@ class ProjectListServiceTest {
     void setUp() {
         when(provider.getObject()).thenReturn(commonFacade);
         service = new ProjectListService(projectRepository, org.mockito.Mockito.mock(com.weave.project.repository.BaselineRepository.class), provider, changeRequestFacade, billingGateway,
-                preferences, attention);
+                preferences, attention, com.weave.testing.ReadTransactionTestSupport.manager());
         when(billingGateway.getProjectUnbilledSummaries(any())).thenReturn(Map.of());
         mono = project("모노마켓 커머스 구축", "모노마켓", LocalDate.of(2026, 9, 1), LocalDate.of(2026, 11, 27),
                 ProjectStatus.IN_PROGRESS);
@@ -183,6 +183,34 @@ class ProjectListServiceTest {
         assertNull(all.content().get(0).needsReviewCount());
         org.junit.jupiter.api.Assertions.assertThrows(com.weave.global.exception.BusinessException.class,
                 () -> service.list(me, new ProjectListQuery(null, ProjectListTab.NEEDS_REVIEW, null, null, null), 0, 20));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @org.junit.jupiter.api.DisplayName("목록·내보내기는 DB 조회를 읽기 트랜잭션에서 끝내고 외부 호출을 실행한다")
+    void readsBeforeGatewaysInReadOnlyTransactions(boolean export) {
+        when(projectRepository.findByCompanyIdOrderByCreatedAtDesc(companyId)).thenAnswer(call -> {
+            org.assertj.core.api.Assertions.assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
+            org.assertj.core.api.Assertions.assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isCurrentTransactionReadOnly()).isTrue();
+            return List.of(mono, route, done);
+        });
+        when(preferences.findAllByCompanyMemberIdAndProject_ProjectIdIn(any(), any())).thenAnswer(call -> {
+            org.assertj.core.api.Assertions.assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
+            return List.of(preference(mono, true, null));
+        });
+        when(changeRequestFacade.countChangeRequests(any())).thenAnswer(call -> {
+            org.assertj.core.api.Assertions.assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            return Map.of();
+        });
+        if (export) service.export(me, new ProjectListQuery(null, null, null, null, null));
+        else service.list(me, new ProjectListQuery(null, null, null, null, null), 0, 20);
+        var order = org.mockito.Mockito.inOrder(commonFacade, projectRepository, preferences, attention, changeRequestFacade);
+        order.verify(commonFacade).getProjectIdsOf(me.companyMemberId());
+        order.verify(projectRepository).findByCompanyIdOrderByCreatedAtDesc(companyId);
+        order.verify(preferences).findAllByCompanyMemberIdAndProject_ProjectIdIn(any(), any());
+        order.verify(attention).read(any(), any());
+        order.verify(changeRequestFacade).countChangeRequests(any());
+        order.verify(commonFacade).getProjectManagers(any());
     }
 
     private com.weave.project.entity.ProjectMemberPreference preference(Project project, boolean favorite,

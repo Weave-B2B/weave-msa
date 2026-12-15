@@ -45,6 +45,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.annotation.Propagation;
 import lombok.RequiredArgsConstructor;
 
@@ -68,6 +70,7 @@ public class OrchestrationBridgeService {
     private final OrchestrationDispatcher orchestrationDispatcher;
     private final RunCoordinationService runCoordinationService;
     private final com.weave.scope.facade.ScopeFacade scopeFacade;
+    private final PlatformTransactionManager transactionManager;
 
     /**
      * 오케스트레이션 시작/실행 트리거
@@ -125,7 +128,7 @@ public class OrchestrationBridgeService {
         UUID runId = UUID.fromString(runIdStr);
 
         // 기존 미완료 Run의 계산 컨텍스트가 현재 단가표와 다르면 명시적 계산 컨텍스트 리비전을 추가한다.
-        Optional<AnalysisRun> existingRun = analysisRunRepository.findById(runId);
+        Optional<RunSnapshot> existingRun = readRunById(runId);
         if (existingRun.isPresent() && existingRun.get().getStatus() != RunStatus.COMPLETED) {
             RunInputsView currentInputs = runStateService.getInputs(actorMemberId, runId);
             if (currentInputs.calculationContext() == null || !rateCardId.equals(currentInputs.rateCardId())) {
@@ -167,7 +170,7 @@ public class OrchestrationBridgeService {
     ) {
         validateAnalysisAccess(projectId, changeRequestId, actorMemberId);
 
-        AnalysisRun run = analysisRunRepository.findByChangeRequestId(changeRequestId)
+        RunSnapshot run = readRunByChangeRequestId(changeRequestId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND,
                         "해당 변경 요청의 분석 Run이 존재하지 않습니다."));
         if (!run.getProjectId().equals(projectId)) {
@@ -263,17 +266,14 @@ public class OrchestrationBridgeService {
     /**
      * 현재 오케스트레이션 상태 및 결과 조회
      */
-    @Transactional(readOnly = true)
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public OrchestrationView getStatus(UUID projectId, UUID changeRequestId, UUID actorMemberId) {
         validateAccess(projectId, changeRequestId, actorMemberId);
-
-        AnalysisRun run = analysisRunRepository.findByChangeRequestId(changeRequestId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "해당 변경 요청의 분석 Run이 존재하지 않습니다."));
-        SupervisorViewResponse supervisorView = aiOrchestrationClient.getSupervisorView(
-                actorMemberId, run.getRunId().toString()
-        );
-
-        return buildOrchestrationView(run.getRunId(), supervisorView);
+        UUID runId = readRunByChangeRequestId(changeRequestId)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "해당 변경 요청의 분석 Run이 존재하지 않습니다."))
+                .getRunId();
+        SupervisorViewResponse supervisorView = aiOrchestrationClient.getSupervisorView(actorMemberId, runId.toString());
+        return buildOrchestrationView(runId, supervisorView);
     }
 
     /**
@@ -288,7 +288,7 @@ public class OrchestrationBridgeService {
     ) {
         validateAnalysisAccess(projectId, changeRequestId, actorMemberId);
 
-        AnalysisRun run = analysisRunRepository.findByChangeRequestId(changeRequestId)
+        RunSnapshot run = readRunByChangeRequestId(changeRequestId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "해당 변경 요청의 분석 Run이 존재하지 않습니다."));
         if (orchestrationDispatcher.async()) {
             // 단계를 화면이 하나씩 실행하지 않는다. 멈춰 있으면 이어 실행을 맡긴다
@@ -376,7 +376,7 @@ public class OrchestrationBridgeService {
     public OrchestrationView reanalyze(UUID projectId, UUID changeRequestId, UUID actor, ReanalyzeRequest request) {
         UUID runId = requireRun(projectId, changeRequestId, actor);
         authorizationGateway.assertCanAnalyzeChangeRequest(actor, projectId);
-        AnalysisRun run = analysisRunRepository.findById(runId)
+        RunSnapshot run = readRunById(runId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "분석 Run을 찾을 수 없습니다."));
         List<String> conditionalItemIds = request != null ? request.conditionalItemIds() : null;
         Map<UUID, String> judgments = confirmedJudgments(changeRequestId);
@@ -421,10 +421,37 @@ public class OrchestrationBridgeService {
 
     private UUID requireRun(UUID projectId, UUID changeRequestId, UUID actor) {
         validateAccess(projectId, changeRequestId, actor);
-        var run = analysisRunRepository.findByChangeRequestId(changeRequestId)
+        var run = readRunByChangeRequestId(changeRequestId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "분석 Run이 없습니다."));
         if (!run.getProjectId().equals(projectId)) throw new BusinessException(GlobalErrorCode.NOT_FOUND);
         return run.getRunId();
+    }
+
+    private Optional<RunSnapshot> readRunByChangeRequestId(UUID changeRequestId) {
+        return readRunSnapshot(() -> analysisRunRepository.findByChangeRequestId(changeRequestId));
+    }
+
+    private Optional<RunSnapshot> readRunById(UUID runId) {
+        return readRunSnapshot(() -> analysisRunRepository.findById(runId));
+    }
+
+    private Optional<RunSnapshot> readRunSnapshot(java.util.function.Supplier<Optional<AnalysisRun>> query) {
+        var read = new TransactionTemplate(transactionManager);
+        read.setReadOnly(true);
+        // 인터페이스 선언 조회도 명시적 경계에서 끝내 연결을 반환하고 AI·다른 서비스에는 엔티티 대신 값만 넘긴다.
+        return read.execute(status -> query.get().map(RunSnapshot::from));
+    }
+
+    @lombok.Value
+    private static class RunSnapshot {
+        UUID runId;
+        UUID projectId;
+        RunStatus status;
+        long stateRevision;
+
+        static RunSnapshot from(AnalysisRun run) {
+            return new RunSnapshot(run.getRunId(), run.getProjectId(), run.getStatus(), run.getStateRevision());
+        }
     }
 
     private void validateAnalysisAccess(UUID projectId, UUID changeRequestId, UUID actorMemberId) {
@@ -461,6 +488,13 @@ public class OrchestrationBridgeService {
     }
 
     private OrchestrationView buildOrchestrationView(UUID runId, SupervisorViewResponse supervisor) {
+        var read = new TransactionTemplate(transactionManager);
+        read.setReadOnly(true);
+        // 모든 호출 경로에서 결과·agents 지연 로딩을 여기서 끝내 요청 항목 ID 매핑까지 같은 읽기 경계로 보장한다.
+        return read.execute(status -> readOrchestrationView(runId, supervisor));
+    }
+
+    private OrchestrationView readOrchestrationView(UUID runId, SupervisorViewResponse supervisor) {
         Map<String, Object> agentStates = new LinkedHashMap<>();
         if (supervisor.state() != null && supervisor.state().agents() != null) {
             supervisor.state().agents().forEach((k, v) -> {

@@ -451,7 +451,9 @@ class EstimatePersistenceIntegrationTest {
         var line = estimateLineRepository.findById(id).orElseThrow();
         assertThat(line.getEstimateStatus()).isEqualTo("CONFIRMED");
         assertThat(line.getEstimateEditReason()).isEqualTo("PM 수정");
-        assertThat(internalApprovalRepository.findByProposalVersionId(proposalId)).isPresent();
+        // RunCoordinationService 최종 승인 처리(#121): "견적 v1은 초안(DRAFT) 상태로만 생성하고, 수신자·유효기간 입력 후 별도 내부 확인·승인을 거친다."
+        // 그래서 최종 승인 직후에는 내부 승인이 없다.
+        assertThat(internalApprovalRepository.findByProposalVersionId(proposalId)).isEmpty();
     }
 
     @Autowired private com.weave.run.repository.RunResultRepository runResultRepository;

@@ -79,7 +79,7 @@ class OrchestrationBridgeServiceTest {
         service = new OrchestrationBridgeService(
                 changeRequestFacade, analysisRunRepository, runResultRepository,
                 authorizationGateway, projectFacade, runStateService,
-                aiOrchestrationClient, objectMapper, dispatcher, runCoordinationService, scopeFacade);
+                aiOrchestrationClient, objectMapper, dispatcher, runCoordinationService, scopeFacade, com.weave.testing.ReadTransactionTestSupport.manager());
     }
 
     @Test
@@ -603,6 +603,90 @@ class OrchestrationBridgeServiceTest {
         assertThat(dispatcher.sent).containsExactly(actor + ":" + runId + ":9");
         assertThat(view.estimateSummary()).containsEntry("resultStatus", "NOT_REQUIRED");
         assertThat(view.estimateSummary().get("conditional_item_ids")).isEqualTo(List.of("CR-1-1"));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    @DisplayName("상태 조회·답변 응답이 읽기 트랜잭션에서 항목·요청 항목 ID·범위·견적을 유지한다")
+    void preservesCommittedResultsInReadTransaction(boolean answer) {
+        UUID project = UUID.randomUUID(), cr = UUID.randomUUID(), actor = UUID.randomUUID();
+        var run = AnalysisRun.create(project, cr, actor, OffsetDateTime.now());
+        var itemId = UUID.randomUUID();
+        given(analysisRunRepository.findByChangeRequestId(cr)).willAnswer(call -> {
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isCurrentTransactionReadOnly()).isTrue();
+            return Optional.of(run);
+        });
+        given(analysisRunRepository.findById(run.getRunId())).willReturn(Optional.of(run));
+        given(changeRequestFacade.getCurrentReviewItems(cr)).willReturn(
+                new com.weave.changerequest.dto.CurrentReviewItems(cr, project, UUID.randomUUID(), List.of()));
+        given(runCoordinationService.runItemToReviewItemIds(eq(run), any())).willAnswer(call -> {
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isCurrentTransactionReadOnly()).isTrue();
+            return Map.of("CR-1", itemId.toString());
+        });
+        var agents = Map.of("agent1", new SupervisorViewResponse.AgentState("COMPLETED", "a1", 1, false),
+                "agent2", new SupervisorViewResponse.AgentState("COMPLETED", "a2", 2, false),
+                "agent3", new SupervisorViewResponse.AgentState("COMPLETED", "a3", 3, false));
+        var supervisor = new SupervisorViewResponse("completed", "done", "완료", new SupervisorViewResponse.RunStateSnapshot(
+                run.getRunId().toString(), 3, "COMPLETED", agents), List.of(), Map.of(), null);
+        if (answer) {
+            given(aiOrchestrationClient.answerSupervisor(eq(actor), eq(run.getRunId().toString()), any())).willAnswer(call -> {
+                assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+                return supervisor;
+            });
+        } else {
+            given(aiOrchestrationClient.getSupervisorView(actor, run.getRunId().toString())).willAnswer(call -> {
+                assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+                return supervisor;
+            });
+        }
+        var payloads = Map.of("a1", "{\"items\":[{\"item_id\":\"CR-1\",\"text\":\"검색\"}]}",
+                "a2", "{\"label\":\"IN_SCOPE\"}", "a3", "{\"totals\":{\"md\":2}}");
+        payloads.forEach((id, payload) -> given(runResultRepository.findByRunIdAndResultId(run.getRunId(), id))
+                .willAnswer(call -> {
+                    assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
+                    assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isCurrentTransactionReadOnly()).isTrue();
+                    return Optional.of(com.weave.run.entity.RunResult.of(run.getRunId(),
+                            com.weave.run.entity.AgentType.valueOf("AGENT" + id.substring(1)), id, 1,
+                            com.weave.run.entity.ResultExecutionStatus.COMPLETED, List.of(), payload, OffsetDateTime.now()));
+                }));
+        var result = answer ? service.answer(project, cr, actor,
+                new com.weave.run.dto.orchestration.OrchestrationDtos.AnswerRequest(3, "answer-1", "q1", "검색 허용", "provided"))
+                : service.getStatus(project, cr, actor);
+        assertThat(result.items()).containsExactly(Map.of("item_id", "CR-1", "text", "검색", "request_item_id", itemId.toString()));
+        assertThat(result.latestScopeAnalysis()).containsExactlyEntriesOf(Map.of("label", "IN_SCOPE"));
+        assertThat(result.estimateSummary()).containsExactlyEntriesOf(Map.of("md", 2));
+        assertThat(result.runId()).isEqualTo(run.getRunId());
+        assertThat(result.status()).isEqualTo("completed");
+        assertThat(result.stateRevision()).isEqualTo(3);
+        var order = org.mockito.Mockito.inOrder(authorizationGateway, analysisRunRepository, aiOrchestrationClient, runResultRepository);
+        order.verify(authorizationGateway).assertCanReadChangeRequest(actor, project);
+        order.verify(analysisRunRepository).findByChangeRequestId(cr);
+        if (answer) {
+            order.verify(aiOrchestrationClient).answerSupervisor(eq(actor), eq(run.getRunId().toString()), any());
+        } else {
+            order.verify(aiOrchestrationClient).getSupervisorView(actor, run.getRunId().toString());
+        }
+        order.verify(runResultRepository).findByRunIdAndResultId(run.getRunId(), "a1");
+    }
+
+    @Test
+    @DisplayName("상태 조회의 권한 확인과 AI 호출은 트랜잭션 밖이다")
+    void statusCallsGatewaysOutsideTransaction() {
+        UUID project = UUID.randomUUID(), cr = UUID.randomUUID(), actor = UUID.randomUUID();
+        var run = AnalysisRun.create(project, cr, actor, OffsetDateTime.now());
+        given(analysisRunRepository.findByChangeRequestId(cr)).willReturn(Optional.of(run));
+        org.mockito.Mockito.doAnswer(call -> {
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            return null;
+        }).when(authorizationGateway).assertCanReadChangeRequest(actor, project);
+        given(aiOrchestrationClient.getSupervisorView(actor, run.getRunId().toString())).willAnswer(call -> {
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            return view(run.getRunId(), "ready", 0, "QUEUED");
+        });
+        var manager = com.weave.testing.ReadTransactionTestSupport.manager();
+        com.weave.testing.ReadTransactionTestSupport.proxy(service, manager).getStatus(project, cr, actor);
     }
 
 }
