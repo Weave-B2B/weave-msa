@@ -672,6 +672,26 @@ class OrchestrationBridgeServiceTest {
     }
 
     @Test
+    void ordinaryStatusNeverIncludesFailedResultDiagnostics() throws Exception {
+        UUID project = UUID.randomUUID(), cr = UUID.randomUUID(), actor = UUID.randomUUID();
+        var run = AnalysisRun.create(project, cr, actor, OffsetDateTime.now());
+        given(analysisRunRepository.findByChangeRequestId(cr)).willReturn(Optional.of(run));
+        given(aiOrchestrationClient.getSupervisorView(actor, run.getRunId().toString())).willReturn(
+                new SupervisorViewResponse("error", null, "실패", new SupervisorViewResponse.RunStateSnapshot(
+                        run.getRunId().toString(), 5, "FAILED", Map.of("agent2",
+                        new SupervisorViewResponse.AgentState("FAILED", "failure", 1, false))), List.of(), Map.of(), null));
+        var failure = com.weave.run.entity.RunResult.of(run.getRunId(), com.weave.run.entity.AgentType.AGENT2,
+                "failure", 1, com.weave.run.entity.ResultExecutionStatus.FAILED, List.of(),
+                "{\"error\":{\"code\":\"TOOL_EXECUTION_FAILED\",\"diagnostic\":{\"message\":\"PRIVATE\"}}}", OffsetDateTime.now());
+        given(runResultRepository.findByRunIdAndResultId(run.getRunId(), "failure")).willReturn(Optional.of(failure));
+        given(runResultRepository.findFirstByRunIdAndExecutionStatusOrderByCreatedAtDesc(run.getRunId(),
+                com.weave.run.entity.ResultExecutionStatus.FAILED)).willReturn(Optional.of(failure));
+        var result = service.getStatus(project, cr, actor);
+        assertThat(result.latestScopeAnalysis()).isEmpty();
+        assertThat(objectMapper.writeValueAsString(result)).doesNotContain("diagnostic", "PRIVATE");
+    }
+
+    @Test
     @DisplayName("상태 조회의 권한 확인과 AI 호출은 트랜잭션 밖이다")
     void statusCallsGatewaysOutsideTransaction() {
         UUID project = UUID.randomUUID(), cr = UUID.randomUUID(), actor = UUID.randomUUID();

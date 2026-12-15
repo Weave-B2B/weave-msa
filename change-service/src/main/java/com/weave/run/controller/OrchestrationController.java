@@ -26,6 +26,14 @@ import org.springframework.web.bind.annotation.RestController;
 public class OrchestrationController {
 
     private final OrchestrationBridgeService orchestrationBridgeService;
+    private final com.weave.run.service.RunDiagnosticsService runDiagnosticsService;
+
+    @GetMapping("/diagnostics")
+    public ResponseEntity<com.weave.run.dto.RunDiagnostics> diagnostics(
+            @PathVariable UUID projectId, @PathVariable UUID changeRequestId, CurrentMember member) {
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(runDiagnosticsService.get(projectId, changeRequestId, member));
+    }
 
     /**
      * AI 분석/오케스트레이션 전체 실행 시작
