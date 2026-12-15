@@ -372,8 +372,10 @@ public class AgreementService {
             if (java.util.Set.of("constraint", "deadline", "dependency").contains(type)) {
                 return false;
             }
-            // question 항목도 범위 판단/산정 대상(confirmation 등)으로 판단이 기록된 경우 협의 항목에 포함한다.
-            return !"question".equals(type) || judgmentByItem.containsKey(item.requestItemId());
+            // question 항목도 범위 판단/산정 대상(confirmation 등)으로 실제 판단이 기록된 경우에만 협의 항목에 포함한다.
+            ConfirmedJudgmentView existing = judgmentByItem.get(item.requestItemId());
+            return !"question".equals(type)
+                    || (existing != null && existing.pmJudgmentId() != null && existing.scopeStatus() != null);
         }).toList();
         if (scopeItems.isEmpty()) {
             throw new BusinessException(AgreementErrorCode.SCOPE_JUDGMENT_REQUIRED,

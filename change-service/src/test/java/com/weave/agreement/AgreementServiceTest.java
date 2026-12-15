@@ -95,6 +95,38 @@ class AgreementServiceTest {
     }
 
     @Test
+    void 비대상_constraint와_미판단_question이_함께_있어도_협의안을_생성한다() {
+        UUID changeRequestId = UUID.randomUUID();
+        UUID fnItemId = UUID.randomUUID();
+        UUID constraintItemId = UUID.randomUUID();
+        UUID questionItemId = UUID.randomUUID();
+        UUID fnKey = UUID.randomUUID();
+        UUID constraintKey = UUID.randomUUID();
+        UUID questionKey = UUID.randomUUID();
+
+        when(changeRequests.getReviewItems(reviewId)).thenReturn(new ReviewItemsResponse(
+                reviewId, changeRequestId, projectId, baselineId, List.of(),
+                List.of(
+                        new ReviewItemsResponse.Item(fnItemId, fnKey, "관리자 승인 기능 추가", "function", null, null, null, "CUSTOMER"),
+                        new ReviewItemsResponse.Item(constraintItemId, constraintKey, "관리자 웹 화면 1개", "constraint", null, null, null, "CUSTOMER"),
+                        new ReviewItemsResponse.Item(questionItemId, questionKey, "견적 요청", "question", null, null, null, "CUSTOMER")
+                )));
+        when(scopes.getConfirmedJudgments(reviewId)).thenReturn(List.of(
+                new ConfirmedJudgmentView(fnItemId, fnKey, UUID.randomUUID(), ScopeStatus.OUT_OF_SCOPE, "범위 밖", null, OffsetDateTime.now()),
+                new ConfirmedJudgmentView(constraintItemId, constraintKey, null, null, null, null, null),
+                new ConfirmedJudgmentView(questionItemId, questionKey, null, null, null, null, null)
+        ));
+        when(proposals.findFirstByReviewVersionIdOrderByProposalVersionNoDesc(reviewId)).thenReturn(Optional.empty());
+        when(proposals.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        ProposalResponse response = service.createVersion(new ProposalCreateRequest(
+                reviewId, "고객 협의안", new BigDecimal("100.00"), "KRW"), actorId);
+
+        assertEquals(1, response.versionNo());
+        assertEquals(ProposalStatus.DRAFT, response.status());
+    }
+
+    @Test
     void 조건_항목은_PM_범위_판단_없이도_협의안을_만들_수_있다() {
         var review = changeRequests.getReviewItems(reviewId);
         var condition = new ReviewItemsResponse.Item(UUID.randomUUID(), UUID.randomUUID(), "테스트 환경 제공",
