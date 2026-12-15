@@ -51,6 +51,15 @@ public class AgreementFacade {
         return agreementServiceProvider.getObject().getForApproval(id, actorId);
     }
 
+    /** 메일 발송 성공 후 견적 전달 이력 기록 및 버전 동결 */
+    @Transactional
+    public com.weave.agreement.dto.AgreementDtos.DeliveryResponse recordDelivery(
+            UUID proposalId,
+            com.weave.agreement.dto.AgreementDtos.DeliveryCreateRequest request,
+            UUID actorId) {
+        return agreementServiceProvider.getObject().recordDelivery(proposalId, request, actorId);
+    }
+
     /** F: 실행·청구 판단에 필요한 확정 합의 항목을 조회한다. */
     /** 기준선 삭제 판단용(프로젝트 서비스): 이 기준선들 중 변경 합의의 근거로 쓰인 것 */
     @org.springframework.transaction.annotation.Transactional(readOnly = true)

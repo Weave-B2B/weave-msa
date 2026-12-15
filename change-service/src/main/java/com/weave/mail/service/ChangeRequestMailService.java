@@ -27,12 +27,15 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ChangeRequestMailService {
 
+    private static final String UNAPPROVED_DRAFT_NOTICE = "[내부 승인 전 임시 초안 — 금액·조건 확정 전 발송 금지]";
+
     private final ChangeIdentityGateway identityGateway;
     private final ChangeRequestFacade changeRequestFacade;
     private final GmailDraftFacade gmailDraftFacade;
     private final ChangeRequestMailReplyStore replyStore;
     private final ChangeRequestMailReplyRepository replyRepository;
     private final ProposalMailAttachmentFacade quotationAttachments;
+    private final com.weave.agreement.facade.AgreementFacade agreementFacade;
 
     public record DraftResult(String draftId, String threadId) {}
 
@@ -69,11 +72,17 @@ public class ChangeRequestMailService {
     public DraftResult createDraft(CurrentMember member, UUID projectId, UUID changeRequestId,
             String to, String subject, String body, QuotationRef quotation) {
         verifyAccess(member, projectId, changeRequestId, ChangeRequestAction.UPDATE);
-        var attachments = quotationAttachments.prepare(member, projectId, changeRequestId, quotation);
+        var attachmentView = quotationAttachments.view(member, projectId, changeRequestId);
+        var attachments = quotationAttachments.prepareForDraft(member, projectId, changeRequestId, quotation);
+        String effectiveBody = body;
+        if (attachmentView.required() && attachments.isEmpty()
+                && !effectiveBody.startsWith(UNAPPROVED_DRAFT_NOTICE)) {
+            effectiveBody = UNAPPROVED_DRAFT_NOTICE + "\n\n" + effectiveBody;
+        }
         String threadId = resolveLatestThreadId(changeRequestId);
         String draftId = attachments.isEmpty()
-                ? gmailDraftFacade.createReplyDraft(member.companyMemberId(), to.strip(), subject.strip(), body, threadId)
-                : gmailDraftFacade.createReplyDraft(member.companyMemberId(), to.strip(), subject.strip(), body, threadId, attachments);
+                ? gmailDraftFacade.createReplyDraft(member.companyMemberId(), to.strip(), subject.strip(), effectiveBody, threadId)
+                : gmailDraftFacade.createReplyDraft(member.companyMemberId(), to.strip(), subject.strip(), effectiveBody, threadId, attachments);
         return new DraftResult(draftId, threadId);
     }
 
@@ -130,6 +139,24 @@ public class ChangeRequestMailService {
                     : gmailDraftFacade.sendReply(member.companyMemberId(), normalizedTo, normalizedSubject, body, threadId, attachments);
             OffsetDateTime sentAt = replyStore.markSent(
                     mailReplyId, sent.fromEmail(), sent.messageId(), sent.threadId());
+            if (quotation != null) {
+                try {
+                    agreementFacade.recordDelivery(
+                            quotation.proposalId(),
+                            new com.weave.agreement.dto.AgreementDtos.DeliveryCreateRequest(
+                                    quotation.approvalId(),
+                                    normalizedTo,
+                                    com.weave.agreement.domain.DeliveryChannel.EMAIL,
+                                    sentAt,
+                                    "고객 회신 메일 발송 (messageId: " + sent.messageId() + ")"
+                            ),
+                            member.companyMemberId()
+                    );
+                } catch (RuntimeException deliveryEx) {
+                    log.error("메일 발송 후 견적 전달 상태(DeliveryRecord) 자동 기록 실패: proposalId={}, changeRequestId={}",
+                            quotation.proposalId(), changeRequestId, deliveryEx);
+                }
+            }
             return new SendResult(
                     sent.messageId(),
                     sent.threadId(),

@@ -38,12 +38,12 @@ public class ChangeRequestQuotationAttachmentService {
             return new AttachmentView(true, null, null, "변경요청 재분석 및 최신 견적서 확인이 필요합니다.");
         }
         var versions = agreements.listVersions(request.reviewVersionId(), member.companyMemberId());
-        if (versions.isEmpty()) return new AttachmentView(true, null, null, "변경견적서를 저장하고 내부 확인을 완료해 주세요.");
+        if (versions.isEmpty()) return new AttachmentView(true, null, null, "변경견적서의 내부 확인(승인)을 완료해 주세요.");
         var proposal = versions.get(0);
         try {
             var approval = estimates.getInternalApproval(proposal.proposalVersionId(), member.companyMemberId());
             if (!"APPROVED".equals(approval.internalApprovalStatus())) {
-                return new AttachmentView(true, null, null, "최신 변경견적서의 내부 확인을 완료해 주세요.");
+                return new AttachmentView(true, null, null, "최신 변경견적서의 내부 확인(승인)을 완료해 주세요.");
             }
             var ref = new QuotationRef(proposal.proposalVersionId(), proposal.contentHash(), approval.internalApprovalId());
             var pdf = pdfs.generate(member, ref.proposalId(), DocumentKind.QUOTATION, ref.contentHash(), ref.approvalId(), true);
@@ -69,6 +69,25 @@ public class ChangeRequestQuotationAttachmentService {
         }
         var pdf = pdfs.generate(member, expected.proposalId(), DocumentKind.QUOTATION,
                 expected.contentHash(), expected.approvalId(), true);
+        return List.of(new Attachment(pdf.fileName(), pdf.bytes()));
+    }
+
+    /**
+     * Gmail 임시저장용 첨부 준비:
+     * 내부 승인 완료 시에는 승인된 견적서 PDF를 첨부하고, 미승인 상태에서는 PDF 첨부 없이 본문만 임시저장하도록 빈 목록을 반환한다.
+     */
+    @Transactional(readOnly = true)
+    public List<Attachment> prepareForDraft(CurrentMember member, UUID projectId, UUID requestId, QuotationRef expected) {
+        var current = view(member, projectId, requestId);
+        if (!current.required() || current.blockedReason() != null || current.quotation() == null) {
+            return List.of();
+        }
+        QuotationRef target = expected != null ? expected : current.quotation();
+        if (!Objects.equals(target, current.quotation())) {
+            throw new BusinessException(AgreementErrorCode.PROPOSAL_PDF_STALE);
+        }
+        var pdf = pdfs.generate(member, target.proposalId(), DocumentKind.QUOTATION,
+                target.contentHash(), target.approvalId(), true);
         return List.of(new Attachment(pdf.fileName(), pdf.bytes()));
     }
 }
