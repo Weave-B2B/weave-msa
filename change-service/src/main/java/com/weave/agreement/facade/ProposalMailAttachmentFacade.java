@@ -23,4 +23,8 @@ public class ProposalMailAttachmentFacade {
     public List<Attachment> prepare(CurrentMember member, UUID projectId, UUID requestId, QuotationRef expected) {
         return attachments.prepare(member, projectId, requestId, expected);
     }
+
+    public List<Attachment> prepareForDraft(CurrentMember member, UUID projectId, UUID requestId, QuotationRef expected) {
+        return attachments.prepareForDraft(member, projectId, requestId, expected);
+    }
 }

@@ -322,6 +322,13 @@ public class ChangeRequestFacade {
         return true;
     }
 
+    /** 오케스트레이션 최종 검토 승인 완료 시 재분석 필요 플래그를 해제한다. */
+    @Transactional
+    public void clearNeedsReanalysis(UUID changeRequestId) {
+        changeRequestRepository.findActiveById(changeRequestId)
+                .ifPresent(req -> req.clearNeedsReanalysis());
+    }
+
     /** 현재 유효 항목만 반환한다. */
     public ReviewItemsResponse getReviewItems(UUID reviewVersionId) {
         return buildReviewItems(reviewVersionId, false);

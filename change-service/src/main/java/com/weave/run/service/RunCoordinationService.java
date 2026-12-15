@@ -642,6 +642,9 @@ public class RunCoordinationService {
                         run.clearPendingReview(now);
                         reviewBundle = null;
                         tryCreateProposalAndApproval(run, actorMemberId);
+                        if (changeRequestFacade != null) {
+                            changeRequestFacade.clearNeedsReanalysis(run.getChangeRequestId());
+                        }
                     } else if ("reject".equalsIgnoreCase(request.decision())) {
                         run.setRunStatus(RunStatus.RUNNING);
                         run.clearPendingReview(now);
@@ -1386,9 +1389,38 @@ public class RunCoordinationService {
         changeRequestFacade.freezeReviewVersion(run.getProjectId(), run.getChangeRequestId(), cr.reviewVersionId(),
                 reviewItems.itemRevision(), reviewItems.questionRevision(), actorMemberId);
 
+        var detail = changeRequestFacade.getDetailForMember(run.getProjectId(), run.getChangeRequestId(), actorMemberId);
+        String defaultTitle = (detail != null && detail.title() != null && !detail.title().isBlank())
+                ? detail.title().strip()
+                : "변경 견적서";
+        String defaultRecipient = "";
+        if (detail != null && detail.sources() != null) {
+            defaultRecipient = detail.sources().stream()
+                    .map(s -> s.requester() != null && !s.requester().isBlank() ? s.requester().strip() : "")
+                    .filter(r -> !r.isBlank())
+                    .findFirst()
+                    .orElse("");
+        }
+        if (defaultRecipient.isBlank()) {
+            defaultRecipient = "고객사 담당자";
+        }
+        String defaultDeliveryImpact = a3Node.path("documents").path("agreement").path("delivery_impact").asText("");
+        if (defaultDeliveryImpact.isBlank()) {
+            defaultDeliveryImpact = a3Node.path("draft").path("schedule_impact").asText("");
+        }
+        if (defaultDeliveryImpact.isBlank()) {
+            defaultDeliveryImpact = "산정 결과 기준 일정 협의";
+        }
+        var defaultDetails = new com.weave.agreement.dto.AgreementDtos.RegistrationDetails(
+                defaultTitle.length() > 300 ? defaultTitle.substring(0, 300) : defaultTitle,
+                defaultRecipient.length() > 500 ? defaultRecipient.substring(0, 500) : defaultRecipient,
+                java.time.LocalDate.now(com.weave.global.util.BusinessTime.BUSINESS_ZONE).plusDays(14),
+                defaultDeliveryImpact.length() > 1000 ? defaultDeliveryImpact.substring(0, 1000) : defaultDeliveryImpact
+        );
+
         ProposalResponse proposal = agreementFacade.createProposalVersion(
                 new ProposalCreateRequest(cr.reviewVersionId(), proposalText, totalProposedAmount, "KRW",
-                        a3Node.path("pricing").path("input_hash").asText(null)),
+                        a3Node.path("pricing").path("input_hash").asText(null), defaultDetails),
                 actorMemberId
         );
 

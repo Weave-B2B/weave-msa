@@ -9,8 +9,12 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.weave.agreement.facade.ProposalMailAttachmentFacade;
+import com.weave.agreement.dto.AgreementDtos.DeliveryCreateRequest;
+import com.weave.agreement.dto.ProposalMailAttachmentDtos.AttachmentView;
 import com.weave.agreement.dto.ProposalMailAttachmentDtos.QuotationRef;
+import com.weave.agreement.domain.DeliveryChannel;
+import com.weave.agreement.facade.AgreementFacade;
+import com.weave.agreement.facade.ProposalMailAttachmentFacade;
 import com.weave.change.integration.ChangeIdentityGateway;
 import com.weave.change.integration.ChangeIdentityGateway.ChangeRequestAction;
 import com.weave.changerequest.facade.ChangeRequestFacade;
@@ -36,6 +40,7 @@ class ChangeRequestMailServiceTest {
     private final ChangeRequestMailReplyRepository replyRepository = mock(ChangeRequestMailReplyRepository.class);
 
     private final ProposalMailAttachmentFacade attachments = mock(ProposalMailAttachmentFacade.class);
+    private final AgreementFacade agreementFacade = mock(AgreementFacade.class);
 
     private final ChangeRequestMailService service = new ChangeRequestMailService(
             identityGateway,
@@ -43,7 +48,8 @@ class ChangeRequestMailServiceTest {
             gmailDraftFacade,
             replyStore,
             replyRepository,
-            attachments
+            attachments,
+            agreementFacade
     );
 
     private final UUID companyId = UUID.randomUUID();
@@ -121,9 +127,11 @@ class ChangeRequestMailServiceTest {
                 .thenReturn(new Reservation.Reserved(replyId));
         when(gmailDraftFacade.sendReply(memberId, "client@example.com", "제목", "본문", null, pdfs))
                 .thenReturn(new ReplySendResult("msg", null, "sender@example.com"));
+        when(replyStore.markSent(replyId, "sender@example.com", "msg", null)).thenReturn(OffsetDateTime.now());
         service.sendReply(member, projectId, changeRequestId, "client@example.com", "제목", "본문", "quote", ref);
         verify(gmailDraftFacade).sendReply(memberId, "client@example.com", "제목", "본문", null, pdfs);
         verify(gmailDraftFacade, never()).sendReply(any(), any(), any(), any(), any());
+        verify(agreementFacade).recordDelivery(eq(ref.proposalId()), any(DeliveryCreateRequest.class), eq(memberId));
     }
 
     @Test
@@ -140,6 +148,7 @@ class ChangeRequestMailServiceTest {
 
     @Test
     void createDraftUsesLatestExternalThreadId() {
+        when(attachments.view(member, projectId, changeRequestId)).thenReturn(new AttachmentView(false, null, null, null));
         when(changeRequestFacade.findLatestMailThreadId(changeRequestId)).thenReturn("thread-draft");
         when(gmailDraftFacade.createReplyDraft(memberId, "client@example.com", "제목", "본문", "thread-draft"))
                 .thenReturn("draft-55");
@@ -149,5 +158,23 @@ class ChangeRequestMailServiceTest {
 
         assertThat(result.draftId()).isEqualTo("draft-55");
         assertThat(result.threadId()).isEqualTo("thread-draft");
+    }
+
+    @Test
+    void createDraftPrependsNoticeAndSkipsPdfWhenQuotationIsUnapproved() {
+        when(attachments.view(member, projectId, changeRequestId))
+                .thenReturn(new AttachmentView(true, null, null, "최신 변경견적서의 내부 승인을 완료해 주세요."));
+        when(attachments.prepareForDraft(member, projectId, changeRequestId, null)).thenReturn(java.util.List.of());
+        when(changeRequestFacade.findLatestMailThreadId(changeRequestId)).thenReturn("thread-draft");
+        String expectedBody = "[내부 승인 전 임시 초안 — 금액·조건 확정 전 발송 금지]\n\n견적 본문";
+        when(gmailDraftFacade.createReplyDraft(memberId, "client@example.com", "제목", expectedBody, "thread-draft"))
+                .thenReturn("draft-unapproved");
+
+        var result = service.createDraft(member, projectId, changeRequestId,
+                "client@example.com", "제목", "견적 본문");
+
+        assertThat(result.draftId()).isEqualTo("draft-unapproved");
+        verify(gmailDraftFacade).createReplyDraft(memberId, "client@example.com", "제목", expectedBody, "thread-draft");
+        verify(gmailDraftFacade, never()).createReplyDraft(any(), any(), any(), any(), any(), any());
     }
 }
