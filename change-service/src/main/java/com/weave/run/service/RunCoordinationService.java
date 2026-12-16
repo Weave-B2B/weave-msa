@@ -1210,7 +1210,7 @@ public class RunCoordinationService {
         if (items.isEmpty()) {
             return;
         }
-        changeRequestFacade.saveRequestItems(cr.projectId(), run.getChangeRequestId(), cr.reviewVersionId(),
+        changeRequestFacade.saveRunRequestItems(cr.projectId(), run.getChangeRequestId(), cr.reviewVersionId(),
                 actorMemberId, new SaveRequestItemsRequest(draft.itemRevision(), "총괄 Agent 1 요청 구조화 반영", items));
     }
 
