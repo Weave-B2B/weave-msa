@@ -44,6 +44,10 @@ public class RequestItem {
     @Column(name = "change_kind", length = 30)
     private String changeKind;
 
+    /** 고객 의도(change_request·confirmation·inform 등). NULL이면 이전 기준으로 분석된 항목 (ItemIntents) */
+    @Column(name = "intent", length = 30)
+    private String intent;
+
     @Column(name = "content", nullable = false, columnDefinition = "text")
     private String content;
 
@@ -98,7 +102,7 @@ public class RequestItem {
 
     public static RequestItem createManual(
             ReviewVersion review, RequestSource source, UUID stableItemKey,
-            String type, String changeKind, String content, Integer start, Integer end,
+            String type, String changeKind, String intent, String content, Integer start, Integer end,
             String reason, List<UUID> predecessors, OffsetDateTime at, UUID actorId
     ) {
         RequestItem item = new RequestItem();
@@ -107,6 +111,7 @@ public class RequestItem {
         item.stableItemKey = stableItemKey;
         item.itemType = type;
         item.changeKind = changeKind;
+        item.intent = intent;
         item.content = content;
         item.sourceStart = start;
         item.sourceEnd = end;
@@ -130,6 +135,7 @@ public class RequestItem {
         copy.stableItemKey = stableItemKey;
         copy.itemType = itemType;
         copy.changeKind = changeKind;
+        copy.intent = intent;
         copy.content = content;
         copy.sourceStart = sourceStart;
         copy.sourceEnd = sourceEnd;

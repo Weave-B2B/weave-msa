@@ -233,7 +233,7 @@ public class ExternalMailIntakeFacade {
                     kept.remove(change.targetItemId());
                     SaveRequestItemsRequest.Item n = change.item();
                     added.add(new SaveRequestItemsRequest.Item(null, n.itemType(), n.content(), n.requestSourceId(),
-                            n.sourceStart(), n.sourceEnd(), List.of(change.targetItemId()), n.changeKind()));
+                            n.sourceStart(), n.sourceEnd(), List.of(change.targetItemId()), n.changeKind(), n.intent()));
                 }
                 case NEW -> {
                     if (change.action() != ThreadItemChange.Action.RETRACT) {
@@ -270,7 +270,7 @@ public class ExternalMailIntakeFacade {
             UUID sourceId = origin.getRequestSource() == null ? null : origin.getRequestSource().getRequestSourceId();
             base.put(item.getRequestItemId(), new SaveRequestItemsRequest.Item(item.getRequestItemId(),
                     origin.getItemType(), origin.getContent(), sourceId, origin.getSourceStart(), origin.getSourceEnd(),
-                    null, origin.getChangeKind()));
+                    null, origin.getChangeKind(), origin.getIntent()));
         }
         return base;
     }

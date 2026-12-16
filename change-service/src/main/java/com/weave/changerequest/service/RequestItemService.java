@@ -2,6 +2,7 @@ package com.weave.changerequest.service;
 
 import com.weave.changerequest.dto.ReviewDetailResponse;
 import com.weave.changerequest.dto.SaveRequestItemsRequest;
+import com.weave.changerequest.dto.ItemIntents;
 import com.weave.changerequest.entity.RequestItem;
 import com.weave.changerequest.entity.QuestionAnswer;
 import com.weave.changerequest.entity.RequestSource;
@@ -119,7 +120,8 @@ public class RequestItemService {
         var newItems = new ArrayList<RequestItem>();
         for (var input : request.items()) {
             var old = input.requestItemId() == null ? null : byId.get(input.requestItemId());
-            if (old != null && unchanged(old, input)) {
+            String intent = resolveIntent(old, input);
+            if (old != null && unchanged(old, input, intent)) {
                 unchangedIds.add(old.getRequestItemId());
                 continue;
             }
@@ -128,7 +130,7 @@ public class RequestItemService {
             newItems.add(RequestItem.createManual(
                     review, input.requestSourceId() == null ? null : sources.get(input.requestSourceId()),
                     old == null ? UUID.randomUUID() : old.getStableItemKey(),
-                    input.itemType(), input.changeKind(), input.content(), input.sourceStart(), input.sourceEnd(),
+                    input.itemType(), input.changeKind(), intent, input.content(), input.sourceStart(), input.sourceEnd(),
                     request.reason(), parents, now, actorMemberId
             ));
         }
@@ -171,10 +173,25 @@ public class RequestItemService {
         return result;
     }
 
-    private boolean unchanged(RequestItem old, SaveRequestItemsRequest.Item input) {
+    /**
+     * 저장할 intent (#127). 요청에 있으면 그 값, 없으면 유형이 같은 기존 항목의 값을 유지한다.
+     * 새 항목·유형을 바꾼 항목은 유형 기본값(function=change_request, 일정·조건·의존=inform)을 쓴다.
+     */
+    static String resolveIntent(RequestItem old, SaveRequestItemsRequest.Item input) {
+        if (input.intent() != null && !input.intent().isBlank()) {
+            return input.intent();
+        }
+        if (old != null && Objects.equals(old.getItemType(), input.itemType())) {
+            return old.getIntent();
+        }
+        return ItemIntents.defaultIntent(input.itemType());
+    }
+
+    private boolean unchanged(RequestItem old, SaveRequestItemsRequest.Item input, String intent) {
         UUID oldSourceId = old.getRequestSource() == null ? null : old.getRequestSource().getRequestSourceId();
         return Objects.equals(old.getItemType(), input.itemType())
                 && Objects.equals(old.getChangeKind(), input.changeKind())
+                && Objects.equals(old.getIntent(), intent)
                 && Objects.equals(old.getContent(), input.content())
                 && Objects.equals(oldSourceId, input.requestSourceId())
                 && Objects.equals(old.getSourceStart(), input.sourceStart())

@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.weave.changerequest.dto.ChangeRequestSourceContext;
 import com.weave.changerequest.dto.DraftReviewContext;
 import com.weave.changerequest.dto.ReviewContext;
+import com.weave.changerequest.dto.ReviewItemsResponse;
 import com.weave.changerequest.dto.SaveRequestItemsRequest;
 import com.weave.changerequest.dto.ThreadItemChange;
 import com.weave.changerequest.facade.ChangeRequestFacade;
@@ -94,8 +95,9 @@ public class DecompositionResultHandler implements AiResultHandler {
                     requestedBy, new SaveRequestItemsRequest(draft.itemRevision(), "AI Agent 1 요청 구조화 자동 반영", items));
         }
         changeRequestFacade.updateSourceAnalysis(review.changeRequestId(), reference, response.summary(), response.title());
+        // 범위 판정 대상 수 (#127): 기능 확인·변경·결함 항목. 일정·견적·알림만 있는 메일은 자동 분석하지 않는다
         int functionCount = (int) changeRequestFacade.getReviewItems(reviewVersionId).items().stream()
-                .filter(i -> DEFAULT_ITEM_TYPE.equalsIgnoreCase(i.itemType()))
+                .filter(ReviewItemsResponse.Item::scopeTarget)
                 .count();
         eventPublisher.publishEvent(new DecompositionCompletedEvent(review.projectId(), review.changeRequestId(),
                 reviewVersionId, requestedBy, functionCount));
@@ -190,7 +192,12 @@ public class DecompositionResultHandler implements AiResultHandler {
                 start,
                 end,
                 List.of(),
-                DEFAULT_ITEM_TYPE.equals(itemType) ? item.changeKind() : null
+                DEFAULT_ITEM_TYPE.equals(itemType) ? item.changeKind() : null,
+                blankToNull(item.intent())
         );
+    }
+
+    private static String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim().toLowerCase();
     }
 }

@@ -1,5 +1,6 @@
 package com.weave.changerequest.dto;
 
+
 import java.util.List;
 import java.time.OffsetDateTime;
 import java.util.UUID;
@@ -43,13 +44,32 @@ public record ReviewItemsResponse(
             Integer sourceEnd,
             String itemOrigin,
             OffsetDateTime retiredAt,
-            List<UUID> predecessorItemIds
+            List<UUID> predecessorItemIds,
+            // 고객 의도. null이면 이전 기준으로 분석된 항목 (ItemIntents)
+            String intent
     ) {
         public Item(UUID requestItemId, UUID stableItemKey, String content,
                     String itemType, UUID requestSourceId, Integer sourceStart,
                     Integer sourceEnd, String itemOrigin) {
             this(requestItemId, stableItemKey, content, itemType, requestSourceId,
-                    sourceStart, sourceEnd, itemOrigin, null, List.of());
+                    sourceStart, sourceEnd, itemOrigin, null, List.of(), null);
+        }
+
+        public Item(UUID requestItemId, UUID stableItemKey, String content,
+                    String itemType, UUID requestSourceId, Integer sourceStart,
+                    Integer sourceEnd, String itemOrigin, OffsetDateTime retiredAt, List<UUID> predecessorItemIds) {
+            this(requestItemId, stableItemKey, content, itemType, requestSourceId,
+                    sourceStart, sourceEnd, itemOrigin, retiredAt, predecessorItemIds, null);
+        }
+
+        /** 범위 판정 대상인지 (intent 없는 question은 판단 기록 여부로 정하므로 false) */
+        public boolean scopeTarget() {
+            return ItemIntents.isScopeTarget(itemType, intent);
+        }
+
+        /** AI ② 입력 items로 보낼 항목인지 (범위 분석·산정 입력 일치 확인에 같은 기준을 쓴다) */
+        public boolean analysisTarget() {
+            return ItemIntents.isAnalysisTarget(itemType, intent);
         }
 
         public boolean retired() {

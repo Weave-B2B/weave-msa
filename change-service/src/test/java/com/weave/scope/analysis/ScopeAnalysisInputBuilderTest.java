@@ -95,6 +95,30 @@ class ScopeAnalysisInputBuilderTest {
     }
 
     @Test
+    @DisplayName("AI 입력: 저장된 intent를 그대로 보내고, 범위 판정 대상만 items로 보낸다 (#127)")
+    void sendsStoredIntent() {
+        ObjectNode input = build(List.of(
+                withIntent("function", "confirmation"),
+                withIntent("function", "inform"),
+                withIntent("deadline", "confirmation"),
+                withIntent("question", "confirmation")));
+
+        JsonNode items = input.path("items");
+        assertThat(items).hasSize(2);
+        assertThat(items.get(0).path("intent").asText()).isEqualTo("confirmation");
+        assertThat(items.get(1).path("item_type").asText()).isEqualTo("question");
+        JsonNode constraints = input.path("constraints");
+        assertThat(constraints).hasSize(2);
+        assertThat(constraints.get(0).path("intent").asText()).isEqualTo("inform");
+        assertThat(constraints.get(1).path("intent").asText()).isEqualTo("confirmation");
+    }
+
+    private static ReviewItemsResponse.Item withIntent(String type, String intent) {
+        return new ReviewItemsResponse.Item(UUID.randomUUID(), UUID.randomUUID(), "항목 " + type, type, null, null, null,
+                "AI", null, List.of(), intent);
+    }
+
+    @Test
     @DisplayName("AI 입력: 빠진(retired) 항목은 넣지 않는다")
     void skipsRetiredItems() {
         ReviewItemsResponse.Item retired = new ReviewItemsResponse.Item(UUID.randomUUID(), UUID.randomUUID(), "빠진 항목",

@@ -142,7 +142,7 @@ public class ImpactAnalysisService {
         a2Input.path("items").forEach(item -> analyzed.add(item.path("item_id").asText()));
         Set<String> current = new HashSet<>();
         for (ReviewItemsResponse.Item item : changeRequestFacade.getReviewItems(reviewVersionId).items()) {
-            if (item.retiredAt() == null && item.itemType() != null && "function".equals(item.itemType().toLowerCase(Locale.ROOT))) {
+            if (item.retiredAt() == null && item.analysisTarget()) {   // ② 입력 items와 같은 기준 (#127)
                 current.add(item.requestItemId().toString());
             }
         }

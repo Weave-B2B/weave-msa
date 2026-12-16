@@ -385,7 +385,8 @@ public class ChangeRequestFacade {
                             item.getSourceEnd(),
                             item.getItemOrigin(),
                             item.getRetiredAt(),
-                            item.getPredecessorItemIds()
+                            item.getPredecessorItemIds(),
+                            item.getIntent()
                     );
                 })
                 .toList();

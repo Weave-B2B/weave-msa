@@ -70,7 +70,7 @@ class ReadBoundaryJpaTest {
             var review = ReviewVersion.createDraft(cr, UUID.randomUUID(), 1, now, actor);
             em.persist(review); em.flush(); reviewId = review.getReviewVersionId();
             cr.changeCurrentReviewVersion(review);
-            var item = RequestItem.createManual(review, null, UUID.randomUUID(), "function", null, "검색", null, null,
+            var item = RequestItem.createManual(review, null, UUID.randomUUID(), "function", null, null, "검색", null, null,
                     "테스트", List.of(), now, actor);
             em.persist(item); em.flush(); itemId = item.getRequestItemId();
             var second = requests.saveAndFlush(ChangeRequest.create(projectId, null, "CR-2", "두 번째", "NORMAL", "RECEIVED", now.minusSeconds(1), actor));
