@@ -306,6 +306,6 @@ public class ChangeRequestListService {
         }
         return new ChangeRequestListResponse.IntakeResponse(changeRequest.getIntakeIntent(),
                 changeRequest.getIntakeConfidence(), changeRequest.getIntakeReason(),
-                changeRequest.isIntakeReviewRequired());
+                changeRequest.isIntakeReviewRequired(), changeRequest.getIntakeMaskingStatus());
     }
 }

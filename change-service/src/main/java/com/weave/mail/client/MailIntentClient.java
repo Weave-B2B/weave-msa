@@ -4,6 +4,7 @@ import com.weave.mail.dto.MailIntent;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
@@ -40,10 +41,17 @@ public class MailIntentClient {
     }
 
     public MailIntent classify(String subject, String body, String sender, String threadSummary) {
+        return classify(subject, body, sender, threadSummary, null);
+    }
+
+    public MailIntent classify(String subject, String body, String sender, String threadSummary, UUID projectId) {
         if (baseUrl.isEmpty()) {
             return MailIntent.failed("분류 서버 미설정");
         }
         Map<String, Object> request = new HashMap<>();
+        if (projectId != null) {
+            request.put("projectId", projectId.toString());
+        }
         request.put("subject", subject == null ? "" : subject);
         request.put("body", body);
         request.put("sender", sender == null ? "" : sender);

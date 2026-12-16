@@ -316,9 +316,16 @@ public class ExternalMailIntakeFacade {
     @Transactional
     public String applyIntake(UUID changeRequestId, String intent, Double confidence, String reason,
                               boolean reviewRequired) {
+        return applyIntake(changeRequestId, intent, confidence, reason, reviewRequired, null);
+    }
+
+    @Transactional
+    public String applyIntake(UUID changeRequestId, String intent, Double confidence, String reason,
+                              boolean reviewRequired, String maskingStatus) {
         ChangeRequest cr = require(changeRequestId);
         boolean review = reviewRequired || intent == null;
         cr.recordIntake(intent, confidence, reason, review);
+        cr.recordIntakeMaskingStatus(maskingStatus);
         boolean changeRequest = CHANGE_REQUEST_INTENT.equals(intent);
         if (review || changeRequest) {
             if (ProgressStatuses.DISMISSED.equals(cr.getProgressStatus())) {

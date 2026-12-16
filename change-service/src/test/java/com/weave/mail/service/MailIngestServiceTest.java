@@ -61,9 +61,9 @@ class MailIngestServiceTest {
                 "Client <client@example.com>", "pm@weave.io", "결제 요청", now, "카드 결제 추가", List.of()));
         when(intake.register(any(), any(), any())).thenReturn(
                 new ExternalMailIntakeResult(projectId, crId, UUID.randomUUID(), reviewId, false, "RECEIVED"));
-        when(intentClient.classify(any(), any(), any(), any()))
-                .thenReturn(new MailIntent("CHANGE_REQUEST", 0.95, "기능 추가 요청", false));
-        when(intake.applyIntake(any(), any(), any(), any(), anyBoolean())).thenReturn("RECEIVED");
+        when(intentClient.classify(any(), any(), any(), any(), eq(projectId)))
+                .thenReturn(new MailIntent("CHANGE_REQUEST", 0.95, "기능 추가 요청", false, "MASKED"));
+        when(intake.applyIntake(any(), any(), any(), any(), anyBoolean(), any())).thenReturn("RECEIVED");
     }
 
     private void allowSender() {
@@ -159,16 +159,16 @@ class MailIngestServiceTest {
 
         service.ingest(connection, "rt", "m1");
 
-        verify(intentClient).classify("결제 요청", "카드 결제 추가", "Client <client@example.com>", null);
-        verify(intake).applyIntake(crId, "CHANGE_REQUEST", 0.95, "기능 추가 요청", false);
+        verify(intentClient).classify("결제 요청", "카드 결제 추가", "Client <client@example.com>", null, projectId);
+        verify(intake).applyIntake(crId, "CHANGE_REQUEST", 0.95, "기능 추가 요청", false, "MASKED");
     }
 
     @Test
     void 변경요청이_아니면_DISMISSED로_두고_분해하지_않는다() {
         allowSender();
-        when(intentClient.classify(any(), any(), any(), any()))
+        when(intentClient.classify(any(), any(), any(), any(), eq(projectId)))
                 .thenReturn(new MailIntent("ACKNOWLEDGEMENT", 0.9, "확인 회신", false));
-        when(intake.applyIntake(any(), any(), any(), any(), anyBoolean())).thenReturn("DISMISSED");
+        when(intake.applyIntake(any(), any(), any(), any(), anyBoolean(), any())).thenReturn("DISMISSED");
 
         assertThat(service.ingest(connection, "rt", "m1")).isEqualTo(Outcome.DISMISSED);
         verify(agent1, never()).requestDecomposition(any(), any(), any(), any());
@@ -177,10 +177,10 @@ class MailIngestServiceTest {
     @Test
     void 분류_확신이_낮거나_실패하면_검토_필요로_두고_분해하지_않는다() {
         allowSender();
-        when(intentClient.classify(any(), any(), any(), any())).thenReturn(MailIntent.failed("분류 실패"));
+        when(intentClient.classify(any(), any(), any(), any(), eq(projectId))).thenReturn(MailIntent.failed("분류 실패"));
 
         assertThat(service.ingest(connection, "rt", "m1")).isEqualTo(Outcome.REVIEW_REQUIRED);
-        verify(intake).applyIntake(crId, null, null, "분류 실패", true);
+        verify(intake).applyIntake(crId, null, null, "분류 실패", true, null);
         verify(agent1, never()).requestDecomposition(any(), any(), any(), any());
     }
 
@@ -189,11 +189,11 @@ class MailIngestServiceTest {
         allowSender();
         when(parser.parse(any())).thenReturn(new ParsedMail("m1", "t1", "client@example.com",
                 "Client <client@example.com>", "pm@weave.io", "알림", now, "자동 알림", List.of(), true));
-        when(intake.applyIntake(any(), any(), any(), any(), anyBoolean())).thenReturn("DISMISSED");
+        when(intake.applyIntake(any(), any(), any(), any(), anyBoolean(), any())).thenReturn("DISMISSED");
 
         assertThat(service.ingest(connection, "rt", "m1")).isEqualTo(Outcome.DISMISSED);
         verify(intentClient, never()).classify(any(), any(), any(), any());
-        verify(intake).applyIntake(crId, "OTHER", 1.0, "자동 발송 메일", false);
+        verify(intake).applyIntake(crId, "OTHER", 1.0, "자동 발송 메일", false, null);
     }
 
     @Test
@@ -216,7 +216,7 @@ class MailIngestServiceTest {
         when(intake.getThreadSummary(crId)).thenReturn("견적서 수신 확인");
 
         assertThat(service.ingest(connection, "rt", "m1")).isEqualTo(Outcome.COLLECTED);
-        verify(intentClient).classify("결제 요청", "카드 결제 추가", "Client <client@example.com>", "견적서 수신 확인");
+        verify(intentClient).classify("결제 요청", "카드 결제 추가", "Client <client@example.com>", "견적서 수신 확인", projectId);
         verify(agent1).requestDecomposition(projectId, crId, reviewId, memberId);
     }
 }
