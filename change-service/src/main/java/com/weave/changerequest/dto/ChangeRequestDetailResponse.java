@@ -18,7 +18,8 @@ public record ChangeRequestDetailResponse(
         String autoStartFailureReason,
         OffsetDateTime createdAt,
         UUID createdBy,
-        List<SourceResponse> sources
+        List<SourceResponse> sources,
+        ChangeRequestListResponse.IntakeResponse intake
 ) {
 
     public record SourceResponse(

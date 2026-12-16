@@ -132,7 +132,8 @@ public class ChangeRequestQueryService {
                 changeRequest.getAutoStartFailureReason(),
                 changeRequest.getCreatedAt(),
                 changeRequest.getCreatedBy(),
-                sourceResponses
+                sourceResponses,
+                ChangeRequestListService.intakeOf(changeRequest)
         );
     }
 }

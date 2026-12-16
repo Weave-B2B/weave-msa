@@ -300,8 +300,9 @@ public class ChangeRequestListService {
                         LinkedHashMap::new, Collectors.toList()));
     }
 
-    private static ChangeRequestListResponse.IntakeResponse intakeOf(ChangeRequest changeRequest) {
-        if (changeRequest.getIntakeIntent() == null && !changeRequest.isIntakeReviewRequired()) {
+    static ChangeRequestListResponse.IntakeResponse intakeOf(ChangeRequest changeRequest) {
+        if (changeRequest.getIntakeIntent() == null && !changeRequest.isIntakeReviewRequired()
+                && changeRequest.getIntakeMaskingStatus() == null) {
             return null;
         }
         return new ChangeRequestListResponse.IntakeResponse(changeRequest.getIntakeIntent(),
