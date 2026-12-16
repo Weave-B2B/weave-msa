@@ -8,6 +8,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface RunResultRepository extends JpaRepository<RunResult, UUID> {
 
+    java.util.List<RunResult> findTop20ByRunIdAndExecutionStatusOrderByCreatedAtDesc(UUID runId, ResultExecutionStatus status);
+
     Optional<RunResult> findByRunIdAndResultId(UUID runId, String resultId);
 
     Optional<RunResult> findFirstByRunIdAndExecutionStatusOrderByCreatedAtDesc(UUID runId, ResultExecutionStatus status);

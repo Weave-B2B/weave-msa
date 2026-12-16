@@ -518,6 +518,7 @@ public class OrchestrationBridgeService {
         if (a1State != null && a1State.currentResultId() != null) {
             Optional<RunResult> a1Res = runResultRepository.findByRunIdAndResultId(runId, a1State.currentResultId());
             a1Res.ifPresent(r -> {
+                if (r.getExecutionStatus() == com.weave.run.entity.ResultExecutionStatus.FAILED) return;
                 try {
                     JsonNode node = objectMapper.readTree(r.getResultPayload());
                     if (node.has("items") && node.get("items").isArray()) {
@@ -542,6 +543,7 @@ public class OrchestrationBridgeService {
         if (a2State != null && a2State.currentResultId() != null) {
             Optional<RunResult> a2Res = runResultRepository.findByRunIdAndResultId(runId, a2State.currentResultId());
             a2Res.ifPresent(r -> {
+                if (r.getExecutionStatus() == com.weave.run.entity.ResultExecutionStatus.FAILED) return;
                 try {
                     JsonNode node = objectMapper.readTree(r.getResultPayload());
                     latestScopeAnalysis.putAll(objectMapper.convertValue(node, new TypeReference<Map<String, Object>>() {}));
@@ -557,6 +559,7 @@ public class OrchestrationBridgeService {
         if (a3State != null && a3State.currentResultId() != null && !a3State.stale()) {
             Optional<RunResult> a3Res = runResultRepository.findByRunIdAndResultId(runId, a3State.currentResultId());
             a3Res.ifPresent(r -> {
+                if (r.getExecutionStatus() == com.weave.run.entity.ResultExecutionStatus.FAILED) return;
                 try {
                     JsonNode node = objectMapper.readTree(r.getResultPayload());
                     if (node.has("totals")) {
