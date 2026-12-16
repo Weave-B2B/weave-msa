@@ -136,7 +136,15 @@ public class AiAnalysisService {
         AiAnalysis analysis = require(analysisId);
         if ("COMPLETED".equals(analysis.getAnalysisStatus())) return;
         if (output == null) throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "분석 결과는 필수입니다.");
-        handler(analysis.getAnalysisType()).ifPresent(h -> h.onCompleted(analysis.getAiAnalysisId(), analysis.getReviewVersionId(), output));
+        try {
+            handler(analysis.getAnalysisType()).ifPresent(h -> h.onCompleted(analysis.getAiAnalysisId(), analysis.getReviewVersionId(), output));
+        } catch (BusinessException e) {
+            // 결과 반영 중 404는 '없는 분석'이 아니라 결과가 없는 대상을 가리킨 것 — 버리지 않고 거부(→ 실패)로 남기게 4xx로 바꾼다
+            if (e.getErrorCode().getStatus().value() == 404) {
+                throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "분석 결과가 찾을 수 없는 대상을 참조합니다. " + e.getMessage());
+            }
+            throw e;
+        }
         analysis.complete(write(output), OffsetDateTime.now(clock));
     }
 
