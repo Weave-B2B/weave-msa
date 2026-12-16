@@ -480,7 +480,7 @@ class ChatServiceTest {
         when(changeRequestFacade.getDetailForMember(projectId, crId, memberId))
                 .thenReturn(new ChangeRequestDetailResponse(
                         crId, projectId, null, reviewId, "CR-001", "테스트 변경 요청",
-                        "MEDIUM", "IN_REVIEW", false, null, OffsetDateTime.now(clock), memberId, List.of()
+                        "MEDIUM", "IN_REVIEW", false, null, OffsetDateTime.now(clock), memberId, List.of(), null
                 ));
         when(changeRequestFacade.getReviewContext(reviewId))
                 .thenReturn(new ReviewContext(reviewId, projectId, baselineId, null, crId, 1, false));
