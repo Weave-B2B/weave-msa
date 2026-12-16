@@ -11,6 +11,7 @@ import com.weave.agreement.domain.*;
 import com.weave.agreement.entity.*;
 import com.weave.agreement.exception.AgreementErrorCode;
 import com.weave.agreement.repository.*;
+import com.weave.changerequest.dto.ItemIntents;
 import com.weave.changerequest.dto.ReviewItemsResponse;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.common.ai.facade.AiAnalysisFacade;
@@ -368,14 +369,12 @@ public class AgreementService {
             if (item.itemType() == null) {
                 return true;
             }
-            String type = item.itemType().toLowerCase(java.util.Locale.ROOT);
-            if (java.util.Set.of("constraint", "deadline", "dependency").contains(type)) {
-                return false;
+            // 범위 판정 대상(#127): item_type·intent 공용 규칙. intent 없는 이전 question 항목은 판단이 기록된 경우에만 포함한다.
+            if (ItemIntents.isLegacyQuestion(item.itemType(), item.intent())) {
+                ConfirmedJudgmentView existing = judgmentByItem.get(item.requestItemId());
+                return existing != null && existing.pmJudgmentId() != null && existing.scopeStatus() != null;
             }
-            // question 항목도 범위 판단/산정 대상(confirmation 등)으로 실제 판단이 기록된 경우에만 협의 항목에 포함한다.
-            ConfirmedJudgmentView existing = judgmentByItem.get(item.requestItemId());
-            return !"question".equals(type)
-                    || (existing != null && existing.pmJudgmentId() != null && existing.scopeStatus() != null);
+            return item.scopeTarget();
         }).toList();
         if (scopeItems.isEmpty()) {
             throw new BusinessException(AgreementErrorCode.SCOPE_JUDGMENT_REQUIRED,

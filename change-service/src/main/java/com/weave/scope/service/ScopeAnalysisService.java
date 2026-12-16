@@ -89,8 +89,7 @@ public class ScopeAnalysisService {
         }
 
         ReviewItemsResponse reviewItems = changeRequestFacade.getReviewItems(reviewVersionId);
-        boolean hasFunction = reviewItems.items().stream()
-                .anyMatch(item -> !item.retired() && ScopeAnalysisInputBuilder.isFunction(item.itemType()));
+        boolean hasFunction = reviewItems.items().stream().anyMatch(ScopeAnalysisInputBuilder::isAnalysisItem);
         if (!hasFunction) {
             throw new BusinessException(ScopeErrorCode.NO_FUNCTION_ITEMS);
         }

@@ -19,7 +19,8 @@ import java.util.UUID;
  * C-01 AI 범위 분석 입력(Agent2Input, AI 스키마 0.3.0) JSON 만들기
  *
  * C 안에서 AI 입력 JSON을 만드는 곳은 여기 하나다 (결과 읽기는 ScopeAnalysisResultReader).
- * B·A에 없는 값은 기본값을 넣는다: request_revision 1, intent(기능 change_request·그 외 constraint), 답변자 pm.
+ * B·A에 없는 값은 기본값을 넣는다: request_revision 1, 답변자 pm. intent는 저장 값을 쓰고, 없으면(이전 항목)
+ * 기능 change_request·그 외 constraint로 넣는다.
  * context.analysis_id는 비운다 (분석 ID는 G가 요청을 저장할 때 만든다).
  */
 @Component
@@ -35,6 +36,11 @@ public class ScopeAnalysisInputBuilder {
     /** B 항목 유형이 AI의 기능 항목(function)인지. 대소문자 무시 */
     public static boolean isFunction(String itemType) {
         return itemType != null && FUNCTION.equals(itemType.toLowerCase(Locale.ROOT));
+    }
+
+    /** ② 입력의 items(범위 판정 대상)로 보낼 항목인지 (#127). 나머지는 constraints로 보낸다 */
+    public static boolean isAnalysisItem(ReviewItemsResponse.Item item) {
+        return !item.retired() && item.analysisTarget();
     }
 
     /** items에서 빠진(retired) 항목은 넣지 않는다. 답변이 있는 질문만 answers로 넣는다 */
@@ -78,12 +84,12 @@ public class ScopeAnalysisInputBuilder {
             displayNo++;
             String type = item.itemType() == null ? "" : item.itemType().toLowerCase(Locale.ROOT);
             boolean function = isFunction(type);
-            ObjectNode node = (function ? items : constraints).addObject();
+            ObjectNode node = (isAnalysisItem(item) ? items : constraints).addObject();
             node.put("item_id", item.requestItemId().toString());
             node.put("case_id", changeRequestId.toString());
             node.put("display_no", "R" + displayNo);
             node.put("item_type", function ? FUNCTION : (CONSTRAINT_TYPES.contains(type) ? type : "constraint"));
-            node.put("intent", function ? "change_request" : "constraint");
+            node.put("intent", item.intent() != null ? item.intent() : function ? "change_request" : "constraint");
             node.put("text", item.content());
             boolean located = putSpan(node.putArray("spans"), item, sourceOffsets, messageText);
             node.put("source", isPmOrigin(item.itemOrigin()) ? "pm" : "ai");

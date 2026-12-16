@@ -38,7 +38,9 @@ public record ReviewDetailResponse(
             UUID retiredBy,
             String retirementReason,
             List<UUID> predecessorItemIds,
-            String changeKind
+            String changeKind,
+            // 고객 의도. null이면 이전 기준으로 분석된 항목(재분석 권장)
+            String intent
     ) {
     }
 
