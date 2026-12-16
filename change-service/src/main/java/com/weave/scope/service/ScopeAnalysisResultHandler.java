@@ -93,11 +93,12 @@ public class ScopeAnalysisResultHandler implements AiResultHandler {
         }
         ReviewContext review = changeRequestFacade.getReviewContext(reviewVersionId);
         Map<UUID, UUID> stableKeys = stableKeysOf(reviewVersionId);
+        ResolvedChunks resolved = resolveChunks(result);
         for (ScopeAnalysisResult.Assessment assessment : result.assessments()) {
-            checkLabelRules(assessment, result.questionedItemIds(), review.projectId(), stableKeys);
+            checkLabelRules(assessment, result.questionedItemIds(), review, stableKeys, resolved);
         }
 
-        saveEvidences(aiAnalysisId, review.baselineId(), result);
+        saveEvidences(aiAnalysisId, review.baselineId(), result, resolved);
         if (reanalysisCompletion != null) reanalysisCompletion.complete(aiAnalysisId, reviewVersionId);
     }
 
@@ -125,7 +126,7 @@ public class ScopeAnalysisResultHandler implements AiResultHandler {
 
     // AI 스키마 검증과 같은 라벨 규칙을 저장 전에 한 번 더 확인한다
     private void checkLabelRules(ScopeAnalysisResult.Assessment assessment, Set<UUID> questionedItemIds,
-                                 UUID projectId, Map<UUID, UUID> stableKeys) {
+                                 ReviewContext review, Map<UUID, UUID> stableKeys, ResolvedChunks resolved) {
         UUID itemId = assessment.requestItemId();
         if (assessment.label() == AiScopeLabel.UNCLEAR) {
             if (assessment.missingInfo().isEmpty() && !questionedItemIds.contains(itemId)) {
@@ -140,9 +141,56 @@ public class ScopeAnalysisResultHandler implements AiResultHandler {
             if (assessment.approvedChangeRef() == null || assessment.approvedChangeRef().isBlank()) {
                 throw invalid("APPROVED_CHANGE 항목에 변경합의서 참조가 없습니다: " + itemId);
             }
-            // 같은 프로젝트의 확정 합의이고 이 항목과 연결됐는지 E가 확인한다 (아니면 E가 예외)
-            agreementFacade.validateApprovedChangeReference(assessment.approvedChangeRef(), projectId, stableKeys.get(itemId));
+            // AI(Agent 2)는 기준선에 등록된 변경합의서 문서 버전을 참조로 보낸다. 그 문서가 이 항목의 근거로도 인용됐으면 승인 근거로 본다
+            if (citesBaselineChangeOrder(assessment, review.baselineId(), resolved)) {
+                return;
+            }
+            // 아니면 Weave 안에서 확정한 변경 합의 ID여야 한다 — 같은 프로젝트이고 이 항목과 연결됐는지 E가 확인한다
+            try {
+                agreementFacade.validateApprovedChangeReference(assessment.approvedChangeRef(), review.projectId(), stableKeys.get(itemId));
+            } catch (BusinessException e) {
+                if (e.getErrorCode().getStatus().value() == 404) {
+                    // 없는 참조는 결과가 틀린 것이다 (없는 분석과 구분해 거부 → 실패로 남긴다)
+                    throw invalid("APPROVED_CHANGE 참조가 기준선의 변경합의서나 확정 합의가 아닙니다: " + itemId);
+                }
+                throw e;
+            }
         }
+    }
+
+    private boolean citesBaselineChangeOrder(ScopeAnalysisResult.Assessment assessment, UUID baselineId, ResolvedChunks resolved) {
+        String ref = assessment.approvedChangeRef().trim();
+        for (ScopeAnalysisResult.Evidence evidence : assessment.evidence()) {
+            ChunkView chunk = resolved.chunkOf(evidence);
+            if (chunk != null && chunk.documentVersionId() != null && ref.equalsIgnoreCase(chunk.documentVersionId().toString())
+                    && CHANGE_ORDER.equals(chunk.documentType()) && chunk.baselineIds().contains(baselineId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static final String CHANGE_ORDER = "CHANGE_ORDER";
+
+    // 근거마다 찾은 청크 — 라벨 확인과 저장이 같은 조회 결과를 쓴다
+    private record ResolvedChunks(Map<ScopeAnalysisResult.Evidence, UUID> chunkIds, Map<UUID, ChunkView> chunks) {
+        ChunkView chunkOf(ScopeAnalysisResult.Evidence evidence) {
+            UUID id = chunkIds.get(evidence);
+            return id == null ? null : chunks.get(id);
+        }
+    }
+
+    private ResolvedChunks resolveChunks(ScopeAnalysisResult result) {
+        Map<ScopeAnalysisResult.Evidence, UUID> chunkIds = new HashMap<>();
+        for (ScopeAnalysisResult.Assessment assessment : result.assessments()) {
+            for (ScopeAnalysisResult.Evidence evidence : assessment.evidence()) {
+                findChunk(evidence).ifPresent(chunkId -> chunkIds.put(evidence, chunkId));
+            }
+        }
+        Map<UUID, ChunkView> chunks = chunkIds.isEmpty()
+                ? Map.of()
+                : projectFacade.getChunks(chunkIds.values().stream().distinct().toList());
+        return new ResolvedChunks(chunkIds, chunks);
     }
 
     private Map<UUID, UUID> stableKeysOf(UUID reviewVersionId) {
@@ -153,17 +201,8 @@ public class ScopeAnalysisResultHandler implements AiResultHandler {
         return stableKeys;
     }
 
-    private void saveEvidences(UUID aiAnalysisId, UUID baselineId, ScopeAnalysisResult result) {
-        // 근거마다 청크를 찾는다. 찾은 청크는 한 번에 조회해 기준선 소속·인용문을 확인한다
-        Map<ScopeAnalysisResult.Evidence, UUID> chunkIds = new HashMap<>();
-        for (ScopeAnalysisResult.Assessment assessment : result.assessments()) {
-            for (ScopeAnalysisResult.Evidence evidence : assessment.evidence()) {
-                findChunk(evidence).ifPresent(chunkId -> chunkIds.put(evidence, chunkId));
-            }
-        }
-        Map<UUID, ChunkView> chunks = chunkIds.isEmpty()
-                ? Map.of()
-                : projectFacade.getChunks(chunkIds.values().stream().distinct().toList());
+    private void saveEvidences(UUID aiAnalysisId, UUID baselineId, ScopeAnalysisResult result, ResolvedChunks resolved) {
+        // 찾은 청크의 기준선 소속·인용문을 확인해 저장한다
 
         OffsetDateTime now = OffsetDateTime.now(clock).withOffsetSameInstant(ZoneOffset.UTC);
         List<ItemEvidence> evidences = new ArrayList<>();
@@ -171,7 +210,7 @@ public class ScopeAnalysisResultHandler implements AiResultHandler {
         for (ScopeAnalysisResult.Assessment assessment : result.assessments()) {
             Set<UUID> savedChunks = new HashSet<>();
             for (ScopeAnalysisResult.Evidence evidence : assessment.evidence()) {
-                ChunkView chunk = chunks.get(chunkIds.get(evidence));
+                ChunkView chunk = resolved.chunkOf(evidence);
                 if (chunk == null || !chunk.baselineIds().contains(baselineId) || !savedChunks.add(chunk.documentChunkId())) {
                     skipped++;
                     continue;

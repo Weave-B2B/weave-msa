@@ -42,6 +42,7 @@ import java.util.stream.Collectors;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
@@ -192,6 +193,50 @@ class ScopeAnalysisResultHandlerTest {
     }
 
     @Test
+    @DisplayName("approved_change 참조가 근거로 인용된 기준선 변경합의서 문서 버전이면 E 확인 없이 통과한다 (Agent 2 계약)")
+    void approvedChangeByBaselineChangeOrder() {
+        ObjectNode output = output();
+        ObjectNode a = assessment(output, ITEM_A, "approved_change");
+        a.put("approved_change_ref", DOC_VERSION_ID.toString());
+        evidence(a, "CO-01", 1, "Jira 공용 조회를 승인한다.");
+        givenChunk("CO-01", 1, CHUNK_1, "Jira 공용 조회를 승인한다.", Set.of(BASELINE_ID), "CHANGE_ORDER");
+
+        handler.onCompleted(ANALYSIS_ID, REVIEW_VERSION_ID, output);
+
+        verify(agreementFacade, never()).validateApprovedChangeReference(anyString(), any(), any());
+        assertThat(savedEvidences()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("참조 문서가 변경합의서가 아니고 확정 합의도 없으면(404) 결과 거부로 바꾼다 — 버려져 QUEUED로 멈추지 않게")
+    void approvedChangeUnknownRefRejected() {
+        ObjectNode output = output();
+        ObjectNode a = assessment(output, ITEM_A, "approved_change");
+        a.put("approved_change_ref", DOC_VERSION_ID.toString());
+        evidence(a, "F-07", 3, "인용");
+        givenChunk("F-07", 3, CHUNK_1, "인용", Set.of(BASELINE_ID));
+        doThrow(new BusinessException(GlobalErrorCode.NOT_FOUND, "최종 합의를 찾을 수 없습니다."))
+                .when(agreementFacade).validateApprovedChangeReference(DOC_VERSION_ID.toString(), PROJECT_ID, KEY_A);
+
+        assertInvalid(output);
+        verify(itemEvidenceRepository, never()).saveAll(anyList());
+    }
+
+    @Test
+    @DisplayName("기준선 밖 변경합의서를 가리키면 E 확인으로 넘긴다")
+    void changeOrderOutsideBaselineFallsBack() {
+        ObjectNode output = output();
+        ObjectNode a = assessment(output, ITEM_A, "approved_change");
+        a.put("approved_change_ref", DOC_VERSION_ID.toString());
+        evidence(a, "CO-01", 1, "승인");
+        givenChunk("CO-01", 1, CHUNK_1, "승인", Set.of(UUID.randomUUID()), "CHANGE_ORDER");
+        doThrow(new BusinessException(GlobalErrorCode.NOT_FOUND))
+                .when(agreementFacade).validateApprovedChangeReference(DOC_VERSION_ID.toString(), PROJECT_ID, KEY_A);
+
+        assertInvalid(output);
+    }
+
+    @Test
     @DisplayName("E 확인이 실패하면 그 예외를 그대로 던지고 근거를 저장하지 않는다")
     void agreementFailureRejectsAll() {
         ObjectNode output = output();
@@ -334,9 +379,13 @@ class ScopeAnalysisResultHandlerTest {
     }
 
     private void givenChunk(String section, int page, UUID chunkId, String text, Set<UUID> baselineIds) {
+        givenChunk(section, page, chunkId, text, baselineIds, "FUNCTIONAL_SPEC");
+    }
+
+    private void givenChunk(String section, int page, UUID chunkId, String text, Set<UUID> baselineIds, String documentType) {
         lenient().when(projectFacade.findChunk(DOC_VERSION_ID, section, page)).thenReturn(Optional.of(chunkId));
         ChunkView chunk = new ChunkView(chunkId, text, page, section, 0, text.length(), DOC_VERSION_ID, 1, UUID.randomUUID(),
-                "기능명세서", "FUNCTIONAL_SPEC", baselineIds);
+                "기능명세서", documentType, baselineIds);
         lenient().when(projectFacade.getChunks(anyList())).thenAnswer(invocation -> {
             List<UUID> ids = invocation.getArgument(0);
             return chunks.entrySet().stream().filter(e -> ids.contains(e.getKey()))
