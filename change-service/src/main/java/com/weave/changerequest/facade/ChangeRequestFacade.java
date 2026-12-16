@@ -499,6 +499,26 @@ public class ChangeRequestFacade {
                 .save(projectId, changeRequestId, reviewVersionId, actorMemberId, request);
     }
 
+    /**
+     * 총괄 실행이 자기 Agent 1 결과를 검토 버전 항목으로 반영할 때 쓴다.
+     * 이 항목은 같은 실행이 이어서 분석할 입력이므로 재분석 필요 표시를 새로 켜지 않는다.
+     * 저장 전에 이미 켜져 있던 표시(기준선 변경·사용자 수정 등)는 그대로 둔다.
+     */
+    @Transactional
+    public ReviewDetailResponse saveRunRequestItems(
+            UUID projectId, UUID changeRequestId, UUID reviewVersionId,
+            UUID actorMemberId, SaveRequestItemsRequest request
+    ) {
+        var changeRequest = changeRequestRepository.findActiveById(changeRequestId)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "변경 요청을 찾을 수 없습니다."));
+        boolean alreadyNeeded = Boolean.TRUE.equals(changeRequest.getNeedsReanalysis());
+        var saved = saveRequestItems(projectId, changeRequestId, reviewVersionId, actorMemberId, request);
+        if (!alreadyNeeded) {
+            changeRequest.clearNeedsReanalysis();
+        }
+        return saved;
+    }
+
     /** Resolve the immutable source represented by the captured model input, not the latest reply. */
     public SourceAnalysisReference pinAnalysisSource(
             UUID changeRequestId, String originalText, String receivedAt) {
