@@ -89,6 +89,16 @@ public class ChangeRequest {
     @Column(name = "intake_review_required", nullable = false)
     private boolean intakeReviewRequired;
 
+    @Column(name = "intake_masking_status", length = 16)
+    private String intakeMaskingStatus;
+
+    public void recordIntakeMaskingStatus(String status) {
+        intakeMaskingStatus = switch (status == null ? "" : status) {
+            case "MASKED", "CHECKED", "HELD", "OFF", "UNKNOWN" -> status;
+            default -> null;
+        };
+    }
+
     // 메일 자동 수집 CR의 오케스트레이션 자동 시작 실패 사유 (#90). 실패가 없거나 이후 시작에 성공하면 null
     @Column(name = "auto_start_failure_reason", length = 500)
     private String autoStartFailureReason;

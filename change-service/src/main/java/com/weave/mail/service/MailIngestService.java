@@ -85,9 +85,10 @@ public class MailIngestService {
                         mail.fromHeader(), mail.toHeader(), mail.receivedAt(), attachments));
 
         if (!result.reply() || intakeFacade.isDismissed(result.changeRequestId())) {
-            MailIntent intent = classify(mail, text, result);
+            MailIntent intent = projectId.equals(result.projectId())
+                    ? classify(mail, text, result) : MailIntent.failed("프로젝트 확인 필요");
             String status = intakeFacade.applyIntake(result.changeRequestId(), intent.intent(), intent.confidence(),
-                    intent.reason(), intent.reviewRequired());
+                    intent.reason(), intent.reviewRequired(), intent.maskingStatus());
             if (ExternalMailIntakeFacade.DISMISSED.equals(status)) {
                 log.info("[Gmail] 변경요청 아님 → DISMISSED. changeRequestId={}, intent={}",
                         result.changeRequestId(), intent.intent());
@@ -141,7 +142,7 @@ public class MailIngestService {
             return MailIntent.automated();
         }
         String threadSummary = result.reply() ? intakeFacade.getThreadSummary(result.changeRequestId()) : null;
-        return intentClient.classify(mail.subject(), text, mail.fromHeader(), threadSummary);
+        return intentClient.classify(mail.subject(), text, mail.fromHeader(), threadSummary, result.projectId());
     }
 
     private void requestDecomposition(MailConnection connection, ExternalMailIntakeResult result) {
