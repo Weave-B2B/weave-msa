@@ -224,7 +224,7 @@ public class ChangeRequestListService {
 
     private boolean canSeeCost(UUID actorMemberId, UUID projectId) {
         try {
-            commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.UPDATE);
+            commonFacade.assertCanReadCost(actorMemberId, projectId);
             return true;
         } catch (BusinessException exception) {
             return false;

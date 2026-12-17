@@ -1,7 +1,6 @@
 package com.weave.changerequest.service;
 
 import com.weave.change.integration.ChangeIdentityGateway;
-import com.weave.change.integration.ChangeIdentityGateway.ChangeRequestAction;
 import com.weave.change.integration.ChangeProjectGateway;
 import com.weave.changerequest.dto.ChangeRequestListResponse;
 import com.weave.changerequest.repository.ChangeRequestRepository;
@@ -58,14 +57,13 @@ class ChangeRequestListEstimateTest {
     }
 
     @Test
-    @DisplayName("PM·관리자(UPDATE 권한)에게는 원가까지, 그 외에는 공수만 싣는다. 권한 확인은 프로젝트별 1번")
+    @DisplayName("원가 보기 권한이 있으면 원가까지, 그 외에는 공수만 싣는다. 권한 확인은 프로젝트별 1번")
     void costOnlyForManagers() {
         UUID managed = UUID.randomUUID(), member = UUID.randomUUID();
         UUID r1 = UUID.randomUUID(), r2 = UUID.randomUUID(), r3 = UUID.randomUUID();
         UUID i1 = UUID.randomUUID(), i2 = UUID.randomUUID(), i3 = UUID.randomUUID();
         when(estimates.briefs(any())).thenReturn(Map.of(r1, brief, r2, brief, r3, brief));
-        doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN)).when(identity)
-                .assertChangeRequestPermission(actor, member, ChangeRequestAction.UPDATE);
+        doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN)).when(identity).assertCanReadCost(actor, member);
 
         var result = attach(List.of(item(managed, r1, i1), item(managed, r2, i2), item(member, r3, i3)));
 
@@ -73,8 +71,8 @@ class ChangeRequestListEstimateTest {
         assertThat(result.get(1).estimate()).isEqualTo(brief);
         assertThat(result.get(2).estimate().totalCost()).isNull();
         assertThat(result.get(2).estimate().totalMd()).isEqualByComparingTo("4.75");
-        verify(identity).assertChangeRequestPermission(actor, managed, ChangeRequestAction.UPDATE);
-        verify(identity).assertChangeRequestPermission(actor, member, ChangeRequestAction.UPDATE);
+        verify(identity).assertCanReadCost(actor, managed);
+        verify(identity).assertCanReadCost(actor, member);
     }
 
     @Test
@@ -86,6 +84,6 @@ class ChangeRequestListEstimateTest {
         var result = attach(List.of(item(project, null, null), item(project, UUID.randomUUID(), UUID.randomUUID())));
 
         assertThat(result).allSatisfy(row -> assertThat(row.estimate()).isNull());
-        verify(identity, never()).assertChangeRequestPermission(any(), eq(project), eq(ChangeRequestAction.UPDATE));
+        verify(identity, never()).assertCanReadCost(any(), eq(project));
     }
 }

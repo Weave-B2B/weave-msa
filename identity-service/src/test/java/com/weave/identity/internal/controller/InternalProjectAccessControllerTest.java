@@ -9,6 +9,7 @@ import com.weave.common.dto.MemberSummary;
 import com.weave.common.dto.ProjectRole;
 import com.weave.common.dto.ChangeRequestAction;
 import com.weave.common.facade.CommonFacade;
+import com.weave.common.facade.RolePermissionFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.global.exception.GlobalExceptionHandler;
@@ -31,6 +32,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 class InternalProjectAccessControllerTest {
     private static final String TOKEN = UUID.randomUUID().toString();
     private final CommonFacade facade = mock(CommonFacade.class);
+    private final RolePermissionFacade rolePermissions = mock(RolePermissionFacade.class);
     private MockMvc mvc;
     private final UUID company = UUID.randomUUID();
     private final UUID project = UUID.randomUUID();
@@ -39,7 +41,7 @@ class InternalProjectAccessControllerTest {
 
     @BeforeEach
     void setUp() {
-        mvc = MockMvcBuilders.standaloneSetup(new InternalProjectAccessController(facade))
+        mvc = MockMvcBuilders.standaloneSetup(new InternalProjectAccessController(facade, rolePermissions))
                 .addInterceptors(new IdentityInternalTokenInterceptor(TOKEN))
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
     }
@@ -56,6 +58,18 @@ class InternalProjectAccessControllerTest {
         verify(facade, times(2)).assertProjectAccess(member, project);
         verify(facade).assertCanApprove(member, project);
         verify(facade).validateExecutionPermission(member, project);
+    }
+
+    @Test
+    @DisplayName("원가 보기 권한은 권한 설정 판별을 따르고, 거부되면 403을 반환한다")
+    void costReadDelegatesToRolePermissionFacade() throws Exception {
+        String body = "{\"companyMemberId\":\"" + member + "\",\"projectId\":\"" + project + "\",\"permission\":\"COST_READ\"}";
+        mvc.perform(post("/internal/v1/auth/project-permissions/check").header("X-Internal-Token", TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNoContent());
+        doThrow(new BusinessException(GlobalErrorCode.FORBIDDEN)).when(rolePermissions).assertCanReadCost(member, project);
+        mvc.perform(post("/internal/v1/auth/project-permissions/check").header("X-Internal-Token", TOKEN)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        verify(rolePermissions, times(2)).assertCanReadCost(member, project);
     }
 
     @Test
