@@ -48,8 +48,11 @@ public class InternalRunCoordinationController {
                                                 @RequestHeader(value = RunCoordinationContract.HEADER, required = false) String features,
                                                 @PathVariable UUID runId) {
         var view = service.getCoordinatedRun(actor(actor), runId);
-        return ResponseEntity.ok().header(RunCoordinationContract.HEADER, RunCoordinationContract.ANSWER_SUPPLEMENT)
-                .body(RunCoordinationContract.supportsSupplement(features) ? view : RunCoordinationContract.legacyView(view));
+        String supported = RunCoordinationContract.ANSWER_SUPPLEMENT
+                + (RunCoordinationContract.supportsClarification(features) ? "," + RunCoordinationContract.CLARIFICATION_POLICY : "")
+                + (RunCoordinationContract.supportsBindings(features) ? "," + RunCoordinationContract.QUESTION_BINDINGS : "");
+        return ResponseEntity.ok().header(RunCoordinationContract.HEADER, supported)
+                .body(RunCoordinationContract.forFeatures(view, features));
     }
 
     @PostMapping("/executions/acquire")

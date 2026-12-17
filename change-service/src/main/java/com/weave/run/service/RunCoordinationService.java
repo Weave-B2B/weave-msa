@@ -314,6 +314,8 @@ public class RunCoordinationService {
                 request.expectedStateRevision(), (run, coord) -> {
                     ObjectNode oldState = (ObjectNode) parse(coord.getCoordinationState());
                     ObjectNode newState = (ObjectNode) request.state().deepCopy();
+                    // Preserve additive policy when an older AI reader omits it.
+                    RunCoordinationContract.preserveLegacyMetadata(oldState, newState);
                     if (legacy) {
                         RunCoordinationContract.preserveLegacyMetadata(oldState, newState);
                         // The old reader may rephrase an owned unknown hold using its
@@ -358,13 +360,27 @@ public class RunCoordinationService {
                     for (Map.Entry<String, JsonNode> entry : oldQ.entrySet()) {
                         JsonNode cur = newQ.get(entry.getKey());
                         if (cur == null || !canonicalJson(cur).equals(canonicalJson(entry.getValue()))) {
-                            throw invalid("Existing questions/answers must be preserved");
+                            if (cur == null) for (JsonNode candidate : newQ.values())
+                                for (JsonNode binding : candidate.path("bindings"))
+                                    if (entry.getKey().equals(binding.path("question_id").asText())) cur = candidate;
+                            if (!QuestionBindings.canReplace(entry.getValue(), cur, oldState))
+                                throw invalid("Existing questions/answers must be preserved");
                         }
+                    }
+                    for (JsonNode question : newQ.values())
+                        if (!QuestionBindings.validBindings(question)) throw invalid("Invalid question bindings");
+                    Map<String, String> bindingOwners = new java.util.HashMap<>();
+                    newQ.keySet().forEach(id -> bindingOwners.put(id, id));
+                    for (JsonNode question : newQ.values()) for (JsonNode binding : question.path("bindings")) {
+                        String id = binding.path("question_id").asText(), owner = question.path("question_id").asText();
+                        String previousOwner = bindingOwners.putIfAbsent(id, owner);
+                        if (previousOwner != null && !previousOwner.equals(owner)) throw invalid("Question binding belongs to multiple questions");
                     }
 
                     List<JsonNode> added = new ArrayList<>();
                     for (Map.Entry<String, JsonNode> entry : newQ.entrySet()) {
                         if (!oldQ.containsKey(entry.getKey())) {
+                            validateQuestionPolicy(entry.getValue());
                             added.add(entry.getValue());
                         }
                     }
@@ -412,7 +428,9 @@ public class RunCoordinationService {
                     ArrayNode questions = (ArrayNode) coordState.path("questions");
                     ObjectNode targetQuestion = null;
                     for (JsonNode q : questions) {
-                        if (request.questionId().equals(q.path("question_id").asText())) {
+                        boolean matches = request.questionId().equals(q.path("question_id").asText());
+                        for (var binding : q.path("bindings")) if (request.questionId().equals(binding.path("question_id").asText())) matches = true;
+                        if (matches) {
                             targetQuestion = (ObjectNode) q;
                             break;
                         }
@@ -478,6 +496,7 @@ public class RunCoordinationService {
                     // 초안 모드의 확인 필요 사항(비차단 질문)은 답만 기록한다. 실행을 다시 돌리지 않고
                     // PM이 'AI 재분석'을 누를 때 영향 산정에 반영된다(범위 판단은 다시 하지 않는다)
                     boolean draftQuestion = !targetQuestion.path("blocking").asBoolean(true);
+                    boolean policyAnswer = targetQuestion.path("policy").isObject();
                     if (supplement) {
                         reconcileUnknownHold(coordState, ownsHold);
                         if (!unknown) retireUnknownAssumptions(coordState, targetQuestion);
@@ -490,7 +509,26 @@ public class RunCoordinationService {
                         coordState.put("segment_llm_calls", 0);
                     }
 
-                    if (!unknown && !draftQuestion) {
+                    if (!unknown && policyAnswer) {
+                        // Only the explicitly affected stages become stale; an
+                        // A3 condition must not rerun A1/A2. Keep all result history.
+                        for (var affected : targetQuestion.path("policy").path("affected_stages")) {
+                            AgentType type = switch (affected.asText()) {
+                                case "agent1" -> AgentType.AGENT1;
+                                case "agent2" -> AgentType.AGENT2;
+                                case "agent3" -> AgentType.AGENT3;
+                                default -> throw invalid("Invalid affected stage");
+                            };
+                            if (run.agent(type).getCurrentResultId() != null) run.markAgentStale(type);
+                        }
+                        run.clearPendingReview(now);
+                        run.setRunStatus(hasOpenBlockingQuestions(coordState) ? RunStatus.WAITING_INPUT : RunStatus.RUNNING);
+                        coordState.put("segment_steps", 0);
+                        coordState.put("segment_llm_calls", 0);
+                        retireUnknownAssumptions(coordState, targetQuestion);
+                        if ("미확정 항목·단가·계약 판단이 남아 있어 최종 확정을 보류합니다."
+                                .equals(coordState.path("hold_reason").asText())) coordState.putNull("hold_reason");
+                    } else if (!unknown && !draftQuestion) {
                         String stage = targetQuestion.path("stage").asText("agent2");
                         if ("agent1".equals(stage)) {
                             run.markAgentStale(AgentType.AGENT1);
@@ -507,7 +545,7 @@ public class RunCoordinationService {
                     run.touchRevision(now);
                     coord.update(serialize(coordState), coord.getExecutionLeases(), null, now);
 
-                    if (!draftQuestion && run.getStatus() == RunStatus.RUNNING) continuationStore.request(runId, actorMemberId);
+                    if ((!draftQuestion || (policyAnswer && !unknown)) && run.getStatus() == RunStatus.RUNNING) continuationStore.request(runId, actorMemberId);
                     return new StateChangeReceipt(runId, request.operationId(), run.getStateRevision(),
                             run.getStatus(), null, null, false);
                 }, StateChangeReceipt.class);
@@ -590,7 +628,8 @@ public class RunCoordinationService {
             for (JsonNode gap : question.path("gap_ids")) {
                 for (JsonNode ref : a.path("gap_ids")) if (gap.equals(ref)) linked = true;
             }
-            if (!"unknown".equals(a.path("kind").asText()) || !linked) kept.add(a);
+            boolean gate = question.path("policy").isObject() && a.path("slot").asText().startsWith("gate:");
+            if ((!"unknown".equals(a.path("kind").asText()) && !gate) || !linked) kept.add(a);
         }
         state.set("assumptions", kept);
     }
@@ -599,6 +638,25 @@ public class RunCoordinationService {
         String slot = question.path("slot").asText("");
         if (slot.isBlank()) slot = question.path("field").asText("");
         return slot.startsWith("effort_condition_") || slot.startsWith("rate_grade_");
+    }
+
+    private void validateQuestionPolicy(JsonNode question) {
+        JsonNode policy = question.path("policy");
+        if (policy.isMissingNode() || policy.isNull()) return;
+        String level = policy.path("block_level").asText();
+        boolean pause = Set.of("item", "run").contains(level);
+        if (!"clarification-policy/1".equals(policy.path("version").asText())
+                || !Set.of("none", "item", "final_review", "run").contains(level)
+                || pause != question.path("blocking").asBoolean(true)
+                || !Set.of("pm", "client").contains(policy.path("answer_owner").asText())
+                || !policy.path("answer_owner").asText().equals(question.path("target").asText())
+                || policy.path("information_need").asText().isBlank()
+                || (policy.path("assumption_allowed").asBoolean(false) && !"none".equals(level))) {
+            throw invalid("Invalid clarification question policy");
+        }
+        for (var stage : policy.path("affected_stages")) {
+            if (!Set.of("agent1", "agent2", "agent3").contains(stage.asText())) throw invalid("Invalid affected stage");
+        }
     }
 
     @Transactional
@@ -858,6 +916,20 @@ public class RunCoordinationService {
         if (hasOpenBlockingQuestions(coordState)) {
             throw invalid("Unanswered blocking questions");
         }
+        for (var q : coordState.path("questions")) {
+            String level = q.path("policy").path("block_level").asText("none");
+            if (!"none".equals(level) && (!"resolved".equals(q.path("status").asText())
+                    || "unknown".equals(q.path("disposition").asText()))) {
+                throw invalid("Unconfirmed clarification prevents final review");
+            }
+        }
+        for (var assumption : coordState.path("assumptions")) {
+            String slot = assumption.path("slot").asText();
+            if (slot.startsWith("gate:DEFER:item:") || slot.startsWith("gate:DEFER:final_review:")
+                    || slot.startsWith("gate:DEFER:run:") || slot.startsWith("gate:ASK:final_review:")) {
+                throw invalid("Deferred clarification prevents final review");
+            }
+        }
         for (AgentType type : AgentType.values()) {
             if (!run.agent(type).getCurrentResultId().equals(bundle.resultIds().get(type.wire()))) {
                 throw invalid("Bundle result_ids do not match current results");
@@ -870,6 +942,9 @@ public class RunCoordinationService {
 
         JsonNode a3Payload = parse(a3Result.getResultPayload());
         String status = a3Payload.path("status").asText("");
+        for (var estimate : a3Payload.path("estimates")) {
+            if ("not_estimable".equals(estimate.path("status").asText())) throw invalid("미산정 항목이 남아 최종 견적을 확정할 수 없습니다.");
+        }
         if (!"IMPACT_DRAFT_READY".equals(status) && !"NOT_REQUIRED".equals(status)) {
             throw invalid("Agent 3 still requires input");
         }
