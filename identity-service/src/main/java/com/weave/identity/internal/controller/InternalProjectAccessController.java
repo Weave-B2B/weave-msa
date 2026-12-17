@@ -4,6 +4,7 @@ import com.weave.common.dto.AuditRecord;
 import com.weave.common.dto.MemberSummary;
 import com.weave.common.dto.ProjectRole;
 import com.weave.common.facade.CommonFacade;
+import com.weave.common.facade.RolePermissionFacade;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.identity.internal.dto.AuditRecordRequest;
@@ -33,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class InternalProjectAccessController {
     private final CommonFacade commonFacade;
+    private final RolePermissionFacade rolePermissionFacade;
 
     @PostMapping("/change-request-permissions/check")
     public ResponseEntity<Void> changeRequestPermission(@Valid @RequestBody ChangeRequestPermissionRequest request) {
@@ -74,7 +76,12 @@ public class InternalProjectAccessController {
                 requireProjectId(request.projectId());
                 commonFacade.assertProjectNotReadOnly(request.companyMemberId(), request.projectId());
             }
-            default -> throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "permission은 ACCESS, APPROVE, MANAGE, AI_ANALYSIS_READ, WRITE 중 하나여야 합니다.");
+            // 원가 보기: 회사 관리자 또는 권한 설정에서 허용한 프로젝트 역할
+            case "COST_READ" -> {
+                requireProjectId(request.projectId());
+                rolePermissionFacade.assertCanReadCost(request.companyMemberId(), request.projectId());
+            }
+            default -> throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "permission은 ACCESS, APPROVE, MANAGE, AI_ANALYSIS_READ, WRITE, COST_READ 중 하나여야 합니다.");
         }
         return ResponseEntity.noContent().build();
     }

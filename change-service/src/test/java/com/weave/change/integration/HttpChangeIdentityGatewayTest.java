@@ -35,6 +35,9 @@ class HttpChangeIdentityGatewayTest {
     @Test @DisplayName("승인 권한을 APPROVE로 보낸다")
     void assertsCanApprove() throws Exception { start(204, ""); gateway().assertCanApprove(UUID.randomUUID(), UUID.randomUUID()); assertTrue(body.get().contains("APPROVE")); }
 
+    @Test @DisplayName("원가 보기 권한을 COST_READ로 보낸다")
+    void assertsCanReadCost() throws Exception { start(204, ""); gateway().assertCanReadCost(UUID.randomUUID(), UUID.randomUUID()); assertTrue(body.get().contains("COST_READ")); }
+
     @ParameterizedTest(name = "{0}") @MethodSource("actions") @DisplayName("변경 요청 권한 action을 보낸다")
     void assertsChangeRequestPermission(ChangeIdentityGateway.ChangeRequestAction action) throws Exception { start(204, ""); gateway().assertChangeRequestPermission(UUID.randomUUID(), UUID.randomUUID(), action); assertTrue(body.get().contains("\"action\":\"" + action + "\"")); }
     static Stream<Arguments> actions() { return Stream.of(arguments(ChangeIdentityGateway.ChangeRequestAction.READ), arguments(ChangeIdentityGateway.ChangeRequestAction.CREATE), arguments(ChangeIdentityGateway.ChangeRequestAction.UPDATE), arguments(ChangeIdentityGateway.ChangeRequestAction.ASSIGN), arguments(ChangeIdentityGateway.ChangeRequestAction.ANALYZE)); }

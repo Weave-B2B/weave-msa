@@ -41,6 +41,11 @@ public class HttpChangeIdentityGateway implements ChangeIdentityGateway {
     }
 
     @Override
+    public void assertCanReadCost(UUID actorMemberId, UUID projectId) {
+        checkProjectPermission(actorMemberId, projectId, "COST_READ");
+    }
+
+    @Override
     public void assertChangeRequestPermission(UUID actorMemberId, UUID projectId,
             ChangeRequestAction action) {
         client.postNoContent("/internal/v1/auth/change-request-permissions/check",

@@ -10,6 +10,8 @@ public interface ChangeIdentityGateway {
     void assertProjectNotReadOnly(UUID actorMemberId, UUID projectId);
     void assertAiAnalysisReadAccess(UUID actorMemberId, UUID projectId);
     void assertCanApprove(UUID actorMemberId, UUID projectId);
+    /** 원가 보기: 회사 관리자 또는 권한 설정에서 허용한 프로젝트 역할 */
+    void assertCanReadCost(UUID actorMemberId, UUID projectId);
     void assertChangeRequestPermission(UUID actorMemberId, UUID projectId, ChangeRequestAction action);
     void validateAssignee(UUID projectId, UUID assigneeMemberId);
     void recordAudit(AuditRecord record);
