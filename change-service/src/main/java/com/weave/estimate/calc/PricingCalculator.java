@@ -187,8 +187,7 @@ public final class PricingCalculator {
         String markupRatio = directCost == 0 ? null : ratioOut(profit, directCost);
 
         List<String> reasons = new ArrayList<>();
-        if (!"CONFIRMED".equals(status)) reasons.add("policy:" + status);
-        if ("NOT_ENTERED".equals(expensesState)) reasons.add("expenses:NOT_ENTERED");
+        // 영향 산정은 인건비(단가표) 기준이다. 계산 정책 상태와 경비 검토 여부는 잠정 사유로 보지 않는다.
         if (costUnknown) reasons.add("cost:NOT_ENTERED");
         String mdDelta = request.previous() == null || request.previous().totalMd() == null ? null
                 : num(totalMd.subtract(request.previous().totalMd()));
