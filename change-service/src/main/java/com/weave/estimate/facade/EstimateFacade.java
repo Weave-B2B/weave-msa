@@ -40,6 +40,11 @@ public class EstimateFacade {
         return estimateService.syncEstimateLinesFromAgent3(reviewVersionId, agent3Output, actorMemberId);
     }
 
+    /** 목록 카드용 검토 버전별 산정 요약 (검토 버전 ID → 요약). 원가 열람 권한은 호출하는 쪽이 판단한다 */
+    public java.util.Map<UUID, com.weave.estimate.dto.EstimateBrief> briefs(java.util.Map<UUID, List<UUID>> itemIdsByReview) {
+        return estimateService.briefs(itemIdsByReview);
+    }
+
     public com.weave.estimate.dto.EstimateDtos.EstimateSummaryResponse getEstimateSummary(
             UUID reviewVersionId,
             UUID actorMemberId

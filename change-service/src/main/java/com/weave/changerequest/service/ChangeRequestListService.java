@@ -19,6 +19,8 @@ import com.weave.change.integration.ChangeIdentityGateway.ChangeRequestAction;
 import com.weave.global.exception.BusinessException;
 import com.weave.global.exception.GlobalErrorCode;
 import com.weave.change.integration.ChangeProjectGateway;
+import com.weave.estimate.dto.EstimateBrief;
+import com.weave.estimate.facade.EstimateFacade;
 import jakarta.validation.Validator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
@@ -59,6 +61,7 @@ public class ChangeRequestListService {
     private final ChangeRequestFavoriteRepository favoriteRepository;
     private final ChangeRequestViewService viewService;
     private final PlatformTransactionManager transactionManager;
+    private final EstimateFacade estimateFacade;
 
     /** 목록 항목에 싣는 원문 출처 최대 개수 (수신함 카드 하단 행) */
     private static final int MAX_LIST_SOURCES = 3;
@@ -121,13 +124,15 @@ public class ChangeRequestListService {
         var read = new TransactionTemplate(transactionManager);
         read.setReadOnly(true);
         // reviewVersion 지연 로딩과 신규 표시 조회를 여기서 끝내고 응답 객체만 반환한다.
-        return read.execute(status -> {
+        var response = read.execute(status -> {
             var result = changeRequestRepository.findAll(
                     ChangeRequestSpecifications.forProject(projectId, query), pageable);
             var items = toItems(result.getContent(), actorMemberId, joinedAt);
             return new ChangeRequestListResponse(items, result.getNumber(), result.getSize(),
                     result.getTotalElements(), result.getTotalPages(), result.hasNext());
         });
+        return new ChangeRequestListResponse(withEstimates(response.items(), actorMemberId), response.page(),
+                response.size(), response.totalElements(), response.totalPages(), response.hasNext());
     }
 
     /**
@@ -177,13 +182,53 @@ public class ChangeRequestListService {
         });
         var labels = projectFacade.getProjectLabels(page.projectIds());
         var response = page.response();
-        var items = response.items().stream().map(item -> {
+        var items = withEstimates(response.items(), actorMemberId).stream().map(item -> {
             var label = labels.get(item.projectId());
             return new WorkspaceChangeRequestListResponse.ItemResponse(item,
                     label == null ? null : label.projectName(), label == null ? null : label.customerName());
         }).toList();
         return new WorkspaceChangeRequestListResponse(items, response.page(), response.size(),
                 response.totalElements(), response.totalPages(), response.hasNext());
+    }
+
+    /**
+     * 산정 요약을 붙인다. 읽기 트랜잭션 밖에서 호출한다 (단가표·권한 원격 조회 중 DB 연결을 잡지 않도록).
+     * 원가는 프로젝트 PM·회사 관리자(UPDATE 권한)에게만 남긴다. 권한 확인이 실패해도 목록은 내려주고 원가만 뺀다.
+     */
+    private List<ChangeRequestListResponse.ItemResponse> withEstimates(
+            List<ChangeRequestListResponse.ItemResponse> items, UUID actorMemberId) {
+        Map<UUID, List<UUID>> itemIdsByReview = new LinkedHashMap<>();
+        for (var item : items) {
+            if (item.reviewVersionId() != null && !item.items().isEmpty()) {
+                itemIdsByReview.put(item.reviewVersionId(), item.items().stream()
+                        .map(ChangeRequestListResponse.RequestItemResponse::requestItemId).toList());
+            }
+        }
+        if (itemIdsByReview.isEmpty()) {
+            return items;
+        }
+        Map<UUID, EstimateBrief> briefs = estimateFacade.briefs(itemIdsByReview);
+        if (briefs.isEmpty()) {
+            return items;
+        }
+        Map<UUID, Boolean> costVisible = new java.util.HashMap<>();
+        return items.stream().map(item -> {
+            EstimateBrief brief = item.reviewVersionId() == null ? null : briefs.get(item.reviewVersionId());
+            if (brief == null) {
+                return item;
+            }
+            boolean visible = costVisible.computeIfAbsent(item.projectId(), projectId -> canSeeCost(actorMemberId, projectId));
+            return item.withEstimate(visible ? brief : brief.withoutCost());
+        }).toList();
+    }
+
+    private boolean canSeeCost(UUID actorMemberId, UUID projectId) {
+        try {
+            commonFacade.assertChangeRequestPermission(actorMemberId, projectId, ChangeRequestAction.UPDATE);
+            return true;
+        } catch (BusinessException exception) {
+            return false;
+        }
     }
 
     private record WorkspacePage(ChangeRequestListResponse response, List<UUID> projectIds) {}
@@ -267,7 +312,8 @@ public class ChangeRequestListService {
                                 runStatuses.get(changeRequest.getChangeRequestId()),
                                 favorites.contains(changeRequest.getChangeRequestId()),
                                 intakeOf(changeRequest),
-                                newIds.contains(changeRequest.getChangeRequestId())
+                                newIds.contains(changeRequest.getChangeRequestId()),
+                                null
                         );
                 })
                 .toList();

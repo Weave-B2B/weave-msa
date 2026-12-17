@@ -212,6 +212,61 @@ public class EstimateService {
     }
 
     /**
+     * 목록 카드용 검토 버전별 산정 요약. 산정 라인이 없는 검토 버전은 빠진다.
+     * 라인은 한 번에 조회하고, 단가표 원격 조회는 DB 연결을 잡지 않은 채 단가표별로 한 번만 한다.
+     * 원가 합계는 상세 요약(getEstimateSummary)과 같이 미반올림 합을 1회 반올림한다.
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    public Map<UUID, com.weave.estimate.dto.EstimateBrief> briefs(Map<UUID, List<UUID>> itemIdsByReview) {
+        Map<UUID, UUID> reviewOfItem = new HashMap<>();
+        itemIdsByReview.forEach((reviewId, itemIds) -> itemIds.forEach(itemId -> reviewOfItem.put(itemId, reviewId)));
+        if (reviewOfItem.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, List<EstimateLine>> linesByReview = estimateLineRepository.findByRequestItemIdIn(reviewOfItem.keySet())
+                .stream().collect(Collectors.groupingBy(line -> reviewOfItem.get(line.getRequestItemId())));
+
+        // 역할 단가 ID → 단가표. 한 단가표의 다른 역할 단가는 다시 조회하지 않는다
+        Map<UUID, Optional<RateCardSnapshot>> cards = new HashMap<>();
+        Map<UUID, com.weave.estimate.dto.EstimateBrief> result = new HashMap<>();
+        linesByReview.forEach((reviewId, lines) -> {
+            BigDecimal totalMd = BigDecimal.ZERO;
+            BigDecimal cost = BigDecimal.ZERO;
+            Set<String> currencies = new HashSet<>();
+            boolean missingCurrency = false;
+            BigDecimal hoursPerMd = null;
+            for (EstimateLine line : lines) {
+                totalMd = totalMd.add(line.getEstimatedMd());
+                cost = cost.add(line.getEstimatedMd().multiply(line.getInternalRateSnapshot()));
+                Optional<RateCardSnapshot> card = line.getRoleRateId() == null ? Optional.empty()
+                        : rateCardOf(line.getRoleRateId(), cards);
+                String currency = card.map(RateCardSnapshot::rateCurrency).orElse(null);
+                if (currency == null || currency.isBlank()) missingCurrency = true;
+                else currencies.add(currency);
+                if (hoursPerMd == null) hoursPerMd = card.map(RateCardSnapshot::hoursPerMd).orElse(null);
+            }
+            String currency = !missingCurrency && currencies.size() == 1 ? currencies.iterator().next() : null;
+            BigDecimal hours = totalMd.multiply(hoursPerMd != null ? hoursPerMd : BigDecimal.valueOf(8));
+            boolean confirmed = lines.stream().allMatch(line -> "CONFIRMED".equals(line.getEstimateStatus()));
+            result.put(reviewId, new com.weave.estimate.dto.EstimateBrief(totalMd, hours,
+                    currency == null ? null : cost.setScale(0, RoundingMode.HALF_UP), currency, confirmed));
+        });
+        return result;
+    }
+
+    private Optional<RateCardSnapshot> rateCardOf(UUID roleRateId, Map<UUID, Optional<RateCardSnapshot>> cards) {
+        Optional<RateCardSnapshot> cached = cards.get(roleRateId);
+        if (cached != null) {
+            return cached;
+        }
+        Optional<RateCardSnapshot> card = projectFacade.findRateCardByRoleRateId(roleRateId);
+        cards.put(roleRateId, card);
+        card.ifPresent(found -> found.roleRates().stream().map(RoleRate::roleRateId).filter(Objects::nonNull)
+                .forEach(id -> cards.putIfAbsent(id, card)));
+        return card;
+    }
+
+    /**
      * 특정 검토 버전의 영향 산정 요약 정보 및 작업 라인 목록 조회
      */
     public EstimateSummaryResponse getEstimateSummary(UUID reviewVersionId, UUID actorMemberId) {

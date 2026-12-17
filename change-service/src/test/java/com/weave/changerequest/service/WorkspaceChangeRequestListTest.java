@@ -42,7 +42,7 @@ class WorkspaceChangeRequestListTest {
     private final ChangeRequestListService service = new ChangeRequestListService(changeRequestRepository,
             mock(Validator.class), projectFacade, commonFacade, mock(RequestItemRepository.class),
             mock(RequestSourceRepository.class), scopeFacade, mock(com.weave.run.facade.OrchestrationFacade.class), mock(com.weave.changerequest.repository.ChangeRequestFavoriteRepository.class),
-            mock(ChangeRequestViewService.class), com.weave.testing.ReadTransactionTestSupport.manager());
+            mock(ChangeRequestViewService.class), com.weave.testing.ReadTransactionTestSupport.manager(), mock(com.weave.estimate.facade.EstimateFacade.class));
 
     private final UUID actor = UUID.randomUUID();
     private final UUID mine = UUID.randomUUID();
