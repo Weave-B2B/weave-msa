@@ -628,7 +628,8 @@ public class OrchestrationBridgeService {
                 latestScopeAnalysis,
                 estimateSummary,
                 supervisor.assumptions() != null ? supervisor.assumptions() : List.of(),
-                failureCode
+                failureCode,
+                supervisor.todos() != null ? supervisor.todos() : List.of()
         );
     }
 
