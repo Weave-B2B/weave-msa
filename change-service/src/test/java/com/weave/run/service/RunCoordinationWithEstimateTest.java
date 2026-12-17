@@ -104,6 +104,38 @@ class RunCoordinationWithEstimateTest {
     }
 
     @Test
+    void policyAnswerRestartsOnlyAffectedEstimationAndPreservesUpstreamResults() {
+        AnalysisRun run = AnalysisRun.create(projectId, changeRequestId, actorId, now);
+        advanceAgent(run, AgentType.AGENT1, "a1");
+        advanceAgent(run, AgentType.AGENT2, "a2");
+        advanceAgent(run, AgentType.AGENT3, "a3");
+        UUID id = run.getRunId();
+        given(runs.findForUpdate(id)).willReturn(Optional.of(run));
+        given(operations.findByRunIdAndOperationId(any(), any())).willReturn(Optional.empty());
+        ObjectNode state = mapper.createObjectNode();
+        ObjectNode question = state.putArray("questions").addObject();
+        question.put("question_id", "rate").put("stage", "agent3").put("field", "rate_grade_be")
+                .put("status", "open").put("blocking", false).put("allow_other", true).put("target", "pm");
+        question.putArray("gap_ids").add("rate-gap");
+        ObjectNode policy = question.putObject("policy");
+        policy.put("version", "clarification-policy/1").put("block_level", "final_review").put("answer_owner", "pm");
+        policy.putArray("affected_stages").add("agent3");
+        state.putArray("answers");
+        var assumption = state.putArray("assumptions").addObject();
+        assumption.put("slot", "gate:ASK:final_review:rate_grade_be").put("kind", "unasked");
+        assumption.putArray("gap_ids").add("rate-gap");
+        RunCoordination coord = RunCoordination.of(id, state.toString(), "{}", null, now);
+        given(coordinations.findByRunId(id)).willReturn(Optional.of(coord));
+        coordinationService.answerQuestion(actorId, id,
+                new AnswerQuestionRequest(run.getStateRevision(), "answer-rate", "rate", "중급", "pm", "provided"));
+        assertThat(run.agent(AgentType.AGENT1).isStale()).isFalse();
+        assertThat(run.agent(AgentType.AGENT2).isStale()).isFalse();
+        assertThat(run.agent(AgentType.AGENT3).isStale()).isTrue();
+        assertThat(coord.getCoordinationState()).contains("clarification-policy/1", "중급");
+        assertThat(coord.getCoordinationState()).doesNotContain("gate:ASK:final_review:rate_grade_be");
+    }
+
+    @Test
     @DisplayName("Agent 3 필수 질문 답변은 앞 단계 결과와 PM 판단을 보존하고 산정만 무효화한다")
     void answerEstimationQuestion_preservesUpstream() {
         AnalysisRun run = AnalysisRun.create(projectId, changeRequestId, actorId, now);

@@ -8,10 +8,31 @@ import java.util.Arrays;
 public final class RunCoordinationContract {
     public static final String HEADER = "X-Run-Coordination-Features";
     public static final String ANSWER_SUPPLEMENT = "answer-supplement-v1";
+    public static final String CLARIFICATION_POLICY = "clarification-policy-v1";
+    public static final String QUESTION_BINDINGS = "question-bindings-v1";
     private RunCoordinationContract() {}
 
     public static boolean supportsSupplement(String header) {
         return header != null && Arrays.stream(header.split(",")).map(String::trim).anyMatch(ANSWER_SUPPLEMENT::equals);
+    }
+
+    public static boolean supportsClarification(String header) {
+        return header != null && Arrays.stream(header.split(",")).map(String::trim).anyMatch(CLARIFICATION_POLICY::equals);
+    }
+
+    public static boolean supportsBindings(String header) {
+        return header != null && Arrays.stream(header.split(",")).map(String::trim).anyMatch(QUESTION_BINDINGS::equals);
+    }
+
+    public static CoordinatedRunView forFeatures(CoordinatedRunView view, String header) {
+        var selected = supportsSupplement(header) ? view : legacyView(view);
+        ObjectNode state = (ObjectNode) selected.coordination().deepCopy();
+        if (!supportsClarification(header)) {
+            for (var q : state.path("questions")) ((ObjectNode) q).remove("policy");
+            for (var a : state.path("assumptions")) ((ObjectNode) a).remove("policy");
+        }
+        if (!supportsBindings(header)) for (var q : state.path("questions")) ((ObjectNode) q).remove("bindings");
+        return new CoordinatedRunView(selected.state(), state, selected.executions(), selected.reviewBundle());
     }
 
     public static CoordinatedRunView legacyView(CoordinatedRunView view) {
@@ -26,11 +47,16 @@ public final class RunCoordinationContract {
         if (!newState.has("conditional_item_ids") && oldState.has("conditional_item_ids")) newState.set("conditional_item_ids", oldState.get("conditional_item_ids").deepCopy());
         for (var q : newState.path("questions")) {
             for (var previous : oldState.path("questions")) {
-                if (q.path("question_id").equals(previous.path("question_id"))
-                        && !q.has("answer_history") && previous.has("answer_history")) {
-                    ((ObjectNode) q).set("answer_history", previous.get("answer_history").deepCopy());
+                if (q.path("question_id").equals(previous.path("question_id"))) {
+                    for (String key : java.util.List.of("answer_history", "policy", "bindings")) {
+                        if (!q.has(key) && previous.has(key)) ((ObjectNode) q).set(key, previous.get(key).deepCopy());
+                    }
                 }
             }
+        }
+        for (var a : newState.path("assumptions")) for (var previous : oldState.path("assumptions")) {
+            if (a.path("slot").equals(previous.path("slot")) && a.path("gap_ids").equals(previous.path("gap_ids"))
+                    && !a.has("policy") && previous.has("policy")) ((ObjectNode) a).set("policy", previous.get("policy").deepCopy());
         }
     }
 
