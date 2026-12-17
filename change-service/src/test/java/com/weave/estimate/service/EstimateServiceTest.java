@@ -817,4 +817,51 @@ class EstimateServiceTest {
         estimateService.invalidateProposalApproval(proposal);assertThat(pending.getInternalApprovalStatus()).isEqualTo("SUPERSEDED");
     }
 
+
+    @Test
+    @DisplayName("목록 카드 산정 요약: 검토 버전별 MD·시간·원가 합계, 단가표는 한 번만 조회하고 확정 여부를 표시한다")
+    void briefsSumLinesPerReview() {
+        UUID reviewA = UUID.randomUUID(), reviewB = UUID.randomUUID(), reviewEmpty = UUID.randomUUID();
+        UUID itemA1 = UUID.randomUUID(), itemA2 = UUID.randomUUID(), itemB = UUID.randomUUID();
+        UUID be = UUID.randomUUID(), fe = UUID.randomUUID();
+        var card = new EstimateProjectGateway.RateCardSnapshot(UUID.randomUUID(), BigDecimal.valueOf(8), List.of(
+                new EstimateProjectGateway.RoleRate(be, UUID.randomUUID(), "BE", "백엔드", BigDecimal.valueOf(250000), BigDecimal.valueOf(400000)),
+                new EstimateProjectGateway.RoleRate(fe, UUID.randomUUID(), "FE", "프론트", BigDecimal.valueOf(220000), BigDecimal.valueOf(350000))), "KRW");
+        given(projectFacade.findRateCardByRoleRateId(be)).willReturn(Optional.of(card));
+        EstimateLine a1 = EstimateLine.create(itemA1, be, UUID.randomUUID(), "BE", new BigDecimal("2.75"),
+                BigDecimal.valueOf(250000), BigDecimal.valueOf(400000), null, "DRAFT", UUID.randomUUID(), fixedNow);
+        EstimateLine a2 = EstimateLine.create(itemA2, fe, UUID.randomUUID(), "FE", new BigDecimal("2.00"),
+                BigDecimal.valueOf(220000), BigDecimal.valueOf(350000), null, "CONFIRMED", UUID.randomUUID(), fixedNow);
+        EstimateLine b = EstimateLine.create(itemB, be, UUID.randomUUID(), "BE", new BigDecimal("1.00"),
+                BigDecimal.valueOf(250000), BigDecimal.valueOf(400000), null, "CONFIRMED", UUID.randomUUID(), fixedNow);
+        given(estimateLineRepository.findByRequestItemIdIn(anyCollection())).willReturn(List.of(a1, a2, b));
+
+        var briefs = estimateService.briefs(Map.of(reviewA, List.of(itemA1, itemA2), reviewB, List.of(itemB),
+                reviewEmpty, List.of(UUID.randomUUID())));
+
+        assertThat(briefs).containsOnlyKeys(reviewA, reviewB);
+        var a = briefs.get(reviewA);
+        assertThat(a.totalMd()).isEqualByComparingTo("4.75");
+        assertThat(a.totalHours()).isEqualByComparingTo("38");
+        assertThat(a.totalCost()).isEqualByComparingTo("1127500");
+        assertThat(a.currency()).isEqualTo("KRW");
+        assertThat(a.confirmed()).isFalse();
+        assertThat(briefs.get(reviewB).confirmed()).isTrue();
+        verify(projectFacade, org.mockito.Mockito.times(1)).findRateCardByRoleRateId(any());
+    }
+
+    @Test
+    @DisplayName("목록 카드 산정 요약: 단가표 통화를 확인하지 못하면 원가는 비우고 공수만 낸다")
+    void briefsHideCostWithoutCurrency() {
+        UUID review = UUID.randomUUID(), item = UUID.randomUUID(), roleRate = UUID.randomUUID();
+        given(projectFacade.findRateCardByRoleRateId(roleRate)).willReturn(Optional.empty());
+        given(estimateLineRepository.findByRequestItemIdIn(anyCollection())).willReturn(List.of(EstimateLine.create(item,
+                roleRate, UUID.randomUUID(), "BE", BigDecimal.ONE, BigDecimal.valueOf(250000), BigDecimal.valueOf(400000),
+                null, "DRAFT", UUID.randomUUID(), fixedNow)));
+
+        var brief = estimateService.briefs(Map.of(review, List.of(item))).get(review);
+
+        assertThat(brief.totalCost()).isNull();
+        assertThat(brief.totalHours()).isEqualByComparingTo("8");
+    }
 }

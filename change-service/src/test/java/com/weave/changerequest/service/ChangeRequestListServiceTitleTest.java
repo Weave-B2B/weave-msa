@@ -34,7 +34,7 @@ class ChangeRequestListServiceTitleTest {
     private final ChangeRequestListService service = new ChangeRequestListService(changeRequestRepository,
             mock(Validator.class), mock(ChangeProjectGateway.class), mock(ChangeIdentityGateway.class),
             mock(RequestItemRepository.class), requestSourceRepository, scopeFacade, mock(com.weave.run.facade.OrchestrationFacade.class), mock(com.weave.changerequest.repository.ChangeRequestFavoriteRepository.class),
-            mock(ChangeRequestViewService.class), com.weave.testing.ReadTransactionTestSupport.manager());
+            mock(ChangeRequestViewService.class), com.weave.testing.ReadTransactionTestSupport.manager(), mock(com.weave.estimate.facade.EstimateFacade.class));
 
     private ChangeRequest changeRequest(String subject) {
         ChangeRequest cr = ChangeRequest.create(UUID.randomUUID(), null, "CR-1", subject, "MEDIUM", "RECEIVED",

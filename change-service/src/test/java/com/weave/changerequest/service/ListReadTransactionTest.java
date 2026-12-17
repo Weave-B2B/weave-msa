@@ -34,7 +34,7 @@ class ListReadTransactionTest {
         service = ReadTransactionTestSupport.proxy(new ChangeRequestListService(requests, mock(Validator.class), project, identity,
                 mock(RequestItemRepository.class), mock(RequestSourceRepository.class), mock(ScopeFacade.class),
                 mock(OrchestrationFacade.class), mock(ChangeRequestFavoriteRepository.class),
-                new ChangeRequestViewService(requests, views, identity), manager), manager);
+                new ChangeRequestViewService(requests, views, identity), manager, mock(com.weave.estimate.facade.EstimateFacade.class)), manager);
     }
     void outside() { assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse(); }
     void inside() {
@@ -58,7 +58,7 @@ class ListReadTransactionTest {
         when(project.getProjectLabels(any())).thenAnswer(call -> { outside(); return Map.of(); });
         var expectedItem = new ChangeRequestListResponse.ItemResponse(cr.getChangeRequestId(), projectId,
                 null, "CR-1", "요청", null, "NORMAL", "RECEIVED", false, cr.getCreatedAt(), null, null,
-                null, null, null, null, List.of(), List.of(), null, false, null, true);
+                null, null, null, null, List.of(), List.of(), null, false, null, true, null);
         if (workspace) {
             var response = service.getWorkspaceList(actor, new WorkspaceChangeRequestListQuery(List.of(), null, null, null, null, null));
             assertThat(response).isEqualTo(new WorkspaceChangeRequestListResponse(
