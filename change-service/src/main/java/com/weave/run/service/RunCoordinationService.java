@@ -1534,13 +1534,15 @@ public class RunCoordinationService {
         if (expectedInputHash!=null && !expectedInputHash.equals(output.path("pricing").path("input_hash").asText())) throw invalid("계산 입력이 변경되었습니다. 최신 결과에서 다시 수정해주세요.");
         JsonNode estimates = output.path("estimates");
         if (!estimates.isArray() || estimates.isEmpty()) throw invalid("수정할 산정 그룹이 없습니다.");
+        // Agent 3 item_ids는 총괄 항목 ID라 견적 라인의 요청 항목 ID와 맞추려면 검토 버전 ID로 바꿔 비교한다.
+        JsonNode reviewEstimates = withReviewItemIds(run, reviewVersionId, output).path("estimates");
         var summary = estimateFacade.getEstimateSummary(reviewVersionId, actorMemberId);
         Map<Integer, List<com.weave.estimate.dto.EstimateDtos.EstimateLineResponse>> groups = new LinkedHashMap<>();
         for (var line : summary.lines()) {
             List<Integer> matches = new ArrayList<>();
             for (int i = 0; i < estimates.size(); i++) {
                 Set<String> ids = new java.util.HashSet<>();
-                estimates.get(i).path("item_ids").forEach(id -> ids.add(id.asText()));
+                reviewEstimates.get(i).path("item_ids").forEach(id -> ids.add(id.asText()));
                 if (line.itemIds().stream().allMatch(id -> ids.contains(id.toString()))) matches.add(i);
             }
             if (matches.size() != 1) throw invalid("공유 작업의 산정 그룹 연결을 확인해주세요.");
