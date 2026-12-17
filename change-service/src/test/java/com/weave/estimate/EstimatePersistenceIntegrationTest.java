@@ -351,7 +351,9 @@ class EstimatePersistenceIntegrationTest {
 
     private ObjectNode prepareRealRunAndEdit() { return prepareRealRunAndEdit(false); }
 
-    private ObjectNode prepareRealRunAndEdit(boolean reviewFirst) {
+    private ObjectNode prepareRealRunAndEdit(boolean reviewFirst) { return prepareRealRunAndEdit(reviewFirst, false); }
+
+    private ObjectNode prepareRealRunAndEdit(boolean reviewFirst, boolean runItemIds) {
         testChangeRequestId = UUID.randomUUID();
         given(changeRequestFacade.getReviewContext(reviewVersionId)).willReturn(new ReviewContext(
                 reviewVersionId, projectId, UUID.randomUUID(), null, testChangeRequestId, 1, false));
@@ -364,7 +366,10 @@ class EstimatePersistenceIntegrationTest {
                 requestItemId, testChangeRequestId, projectId, reviewVersionId, UUID.randomUUID(), null, UUID.randomUUID(), null));
         given(estimateProjectGateway.findRateCardById(projectId, rateCard.rateCardVersionId())).willReturn(Optional.of(rateCard));
         testRunId = runState.create(actorId, new com.weave.run.dto.RunDtos.CreateRunRequest(projectId, testChangeRequestId)).runId();
-        commitAgent(com.weave.run.entity.AgentType.AGENT1, "a1", mapper.createObjectNode());
+        ObjectNode a1 = mapper.createObjectNode();
+        if (runItemIds) a1.putArray("items").addObject().put("item_id", "run-item-1").put("item_type", "function").put("text", "작업");
+        commitAgent(com.weave.run.entity.AgentType.AGENT1, "a1", a1);
+        String agentItemId = runItemIds ? "run-item-1" : requestItemId.toString();
         commitAgent(com.weave.run.entity.AgentType.AGENT2, "a2", mapper.createObjectNode());
         ObjectNode output = mapper.createObjectNode();
         output.put("contract_version", "agent3-run/1"); output.put("status", "IMPACT_DRAFT_READY");
@@ -372,10 +377,10 @@ class EstimatePersistenceIntegrationTest {
                 .put("a1_result_id", "a1").put("a2_result_id", "a2").put("rate_hash", "fixed");
         ObjectNode estimate = output.putArray("estimates").addObject();
         estimate.put("status", "draft"); estimate.put("rate_card_id", rateCard.rateCardVersionId().toString());
-        estimate.putArray("item_ids").add(requestItemId.toString());
+        estimate.putArray("item_ids").add(agentItemId);
         ObjectNode line = estimate.putArray("lines").addObject();
         line.put("task", "작업"); line.put("role", "BE"); line.put("md", 2.0); line.put("assumption", "조건");
-        line.putArray("item_ids").add(requestItemId.toString());
+        line.putArray("item_ids").add(agentItemId);
         estimate.putObject("totals").put("price", 1200000).put("cost", 800000);
         if (reviewFirst) output.putObject("documents").putObject("agreement").put("body", "이전 검토 문서 2MD");
         commitAgent(com.weave.run.entity.AgentType.AGENT3, "impact", output);
@@ -419,6 +424,16 @@ class EstimatePersistenceIntegrationTest {
     }
 
     @Test
+    void pmPatchMatchesAgentRunItemIdsToReviewItems() throws Exception {
+        prepareRealRunAndEdit(false, true);
+        String editedId = coordination.getCoordinatedRun(actorId, testRunId).state().agents().get("agent3").currentResultId();
+        assertThat(editedId).startsWith("agent3-pm-");
+        var raw = mapper.readTree(runResultRepository.findByRunIdAndResultId(testRunId, editedId).orElseThrow().getResultPayload());
+        assertThat(raw.path("estimates").path(0).path("item_ids").path(0).asText()).isEqualTo("run-item-1");
+        assertThat(raw.path("estimates").path(0).path("lines").path(0).path("md").decimalValue()).isEqualByComparingTo("3");
+    }
+
+@Test
     void regeneratedExactPmSnapshotReachesFinalApprovalWithoutChangingTheReviewedText() throws Exception {
         prepareRealRunAndEdit();
         String editedId = coordination.getCoordinatedRun(actorId, testRunId).state().agents().get("agent3").currentResultId();
