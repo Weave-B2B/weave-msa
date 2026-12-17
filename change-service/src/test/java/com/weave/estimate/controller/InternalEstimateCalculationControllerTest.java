@@ -81,7 +81,7 @@ class InternalEstimateCalculationControllerTest {
                 .andExpect(jsonPath("$.pricing.vat_amount").value(140000))
                 .andExpect(jsonPath("$.pricing.total_with_vat").value(1540000))
                 .andExpect(jsonPath("$.pricing.policy_status").value("SYNTHETIC"))
-                .andExpect(jsonPath("$.pricing.provisional").value(true))
+                .andExpect(jsonPath("$.pricing.provisional").value(false))
                 .andExpect(jsonPath("$.schedule.work_business_days_by_role.BE").value(2))
                 .andExpect(jsonPath("$.schedule.estimated_end_date").doesNotExist());
     }
@@ -147,13 +147,13 @@ class InternalEstimateCalculationControllerTest {
     }
 
     @Test
-    @DisplayName("공식 승인 검증은 미확정 정책·경비를 거절하고 단가표 변경도 거절")
+    @DisplayName("인건비만 있는 견적은 정책 상태·경비 미입력이어도 확정 검증을 통과하고, 단가표 변경은 거절")
     void validationGates() throws Exception {
         var payload = validationBody();
         payload.put("require_confirmed", true);
         mvc.perform(post("/internal/v1/estimates/validations").header("X-Internal-Token", TOKEN)
                         .contentType(MediaType.APPLICATION_JSON).content(payload.toString()))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isOk()).andExpect(jsonPath("$.valid").value(true));
         payload.put("require_confirmed", false).put("rate_card_id", UUID.randomUUID().toString());
         mvc.perform(post("/internal/v1/estimates/validations").header("X-Internal-Token", TOKEN)
                         .contentType(MediaType.APPLICATION_JSON).content(payload.toString()))

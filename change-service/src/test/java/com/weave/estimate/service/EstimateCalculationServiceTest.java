@@ -89,7 +89,7 @@ class EstimateCalculationServiceTest {
     }
 
     @Test
-    @DisplayName("AI 요청: Backend 단가표로 공급가액·부가세·소요 영업일을 계산하고 합성 정책은 잠정으로 표시")
+    @DisplayName("AI 요청: Backend 단가표로 공급가액·부가세·소요 영업일을 계산하고 정책 상태·경비 미입력은 잠정 사유가 아니다")
     void calculatesFromBackendRateCard() {
         when(projectFacade.findRateCardById(projectId, rateCardId)).thenReturn(Optional.of(card()));
         CalculationResponse response = service("SYNTHETIC", false).calculate(new CalculationRequest(
@@ -102,8 +102,8 @@ class EstimateCalculationServiceTest {
         assertThat(response.pricing().supplyAmount()).isEqualTo(2_050_000L);
         assertThat(response.pricing().vatAmount()).isEqualTo(205_000L);
         assertThat(response.pricing().totalWithVat()).isEqualTo(2_255_000L);
-        assertThat(response.pricing().provisional()).isTrue();
-        assertThat(response.pricing().provisionalReasons()).containsExactly("policy:SYNTHETIC", "expenses:NOT_ENTERED");
+        assertThat(response.pricing().provisional()).isFalse();
+        assertThat(response.pricing().provisionalReasons()).isEmpty();
         assertThat(response.schedule().workBusinessDaysByRole()).containsEntry("FE", 1).containsEntry("BE", 2);
         assertThat(response.schedule().asOf()).isEqualTo("2026-11-17");
         assertThat(response.schedule().estimatedEndDate()).isNull();
@@ -136,7 +136,7 @@ class EstimateCalculationServiceTest {
         assertThat(response.pricing().totalHours()).isEqualTo("20");
         assertThat(response.pricing().mdDelta()).isEqualTo("0.5");
         assertThat(response.pricing().supplyDelta()).isEqualTo(325_000L);
-        assertThat(response.pricing().provisionalReasons()).containsExactly("expenses:NOT_ENTERED");
+        assertThat(response.pricing().provisionalReasons()).isEmpty();
     }
 
     @Test
@@ -202,8 +202,9 @@ class EstimateCalculationServiceTest {
             case "rate" -> request = new com.weave.estimate.dto.CalculationDtos.ValidationRequest(p, projectId.toString(), UUID.randomUUID().toString(), true, true);
             case "policy" -> service = service("UNCONFIRMED", false);
             case "unconfirmed" -> {
+                // 원가를 모르는 별도 항목만 잠정 사유로 남는다.
                 var provisional = service.calculate(new CalculationRequest(rateCardId.toString(), projectId.toString(),
-                        List.of(new LineInput("L1", "BE", new BigDecimal("2"), null, null)), null, null));
+                        List.of(new LineInput("L1", "BE", new BigDecimal("2"), null, null)), new com.weave.estimate.dto.CalculationDtos.AdjustmentsInput("CONFIRMED_NONE", null, List.of(new com.weave.estimate.dto.CalculationDtos.SeparateItemInput("별도 항목", new BigDecimal("100000"), null)), null), null));
                 p = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.valueToTree(provisional.pricing());
                 var finalP = p;
                 provisional.snapshot().forEach((k, v) -> finalP.set(k, mapper.valueToTree(v)));
