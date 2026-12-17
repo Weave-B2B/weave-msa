@@ -50,7 +50,6 @@ app:
     base-url: ${AI_SERVER_BASE_URL:}
     timeout: ${AI_SERVER_TIMEOUT:5s}
   calc:
-    policy-status: ${CALC_POLICY_STATUS:SYNTHETIC}
     vat-taxable: ${CALC_VAT_TAXABLE:true}
     vat-ratio: ${CALC_VAT_RATIO:0.10}
     vat-rounding: ${CALC_VAT_ROUNDING:HALF_UP}
