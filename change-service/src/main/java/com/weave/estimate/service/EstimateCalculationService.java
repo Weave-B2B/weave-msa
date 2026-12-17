@@ -249,6 +249,31 @@ public class EstimateCalculationService {
         // restore에서 원래 카드 UUID 및 입력 해시로 검증한다.
     }
 
+    /** 두 calc-v1 스냅샷이 동일한 단가표·공수·인건비 기반인지 확인한다(상업 조건 조정만 다른 경우 허용). */
+    public static boolean sameLaborBase(JsonNode left, JsonNode right) {
+        if (left == null || right == null || !left.isObject() || !right.isObject()) return false;
+        String leftHash = left.path("input_hash").asText("");
+        if (!leftHash.isBlank() && leftHash.equals(right.path("input_hash").asText(""))) return true;
+        if (!left.path("rate_card_id").asText("").equals(right.path("rate_card_id").asText(""))) return false;
+        if (left.path("labor_price").asLong(Long.MIN_VALUE) != right.path("labor_price").asLong(Long.MIN_VALUE)
+                || left.path("labor_cost").asLong(Long.MIN_VALUE) != right.path("labor_cost").asLong(Long.MIN_VALUE)) {
+            return false;
+        }
+        return laborLineSignatures(left).equals(laborLineSignatures(right));
+    }
+
+    private static List<String> laborLineSignatures(JsonNode pricing) {
+        List<String> keys = new ArrayList<>();
+        for (JsonNode line : pricing.path("lines")) {
+            keys.add(line.path("role").asText("")
+                    + ":" + line.path("md").decimalValue().stripTrailingZeros().toPlainString()
+                    + ":" + line.path("sell_rate").asLong()
+                    + ":" + line.path("cost_rate").asLong());
+        }
+        keys.sort(String::compareTo);
+        return keys;
+    }
+
     private CalculationResponse run(RateCardInput card, List<LineInput> lines, AdjustmentsInput adjustments,
                                     PreviousInput previous, PolicyInput policy, String projectId, String asOf) {
         return run(card,lines,adjustments,previous,policy,projectId,asOf,new CalendarInput(properties.dailyEffectiveHours(),null,null));

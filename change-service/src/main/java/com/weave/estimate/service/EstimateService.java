@@ -397,6 +397,11 @@ public class EstimateService {
         return calculate(lines, responses, previous);
     }
 
+    public com.weave.estimate.dto.ScheduleDtos.ScheduleCalculationResult calculateSchedule(
+            com.weave.estimate.dto.ScheduleDtos.ScheduleCalculationRequest request) {
+        return calculationService == null ? null : calculationService.schedule(request);
+    }
+
     /** The immutable snapshot is authoritative; a policy change requires explicit recalculation. */
     public void assertCalculationApprovable(UUID reviewVersionId) {
         if (calculationService == null) return;
@@ -503,7 +508,7 @@ public class EstimateService {
                 pricingNode(saved), true, request.adjustments());
         var output = CALC_JSON.createObjectNode(); output.set("pricing", pricingNode(calculated));
         captureCalculation(reviewId, output, actor);
-        events.publishEvent(new com.weave.estimate.dto.EstimateChanged(reviewId, actor, request.reason(), request.expectedInputHash()));
+        events.publishEvent(new com.weave.estimate.dto.EstimateChanged(reviewId, actor, request.reason(), request.expectedInputHash(), true));
         return getEstimateSummary(reviewId, actor);
     }
 
@@ -829,11 +834,16 @@ public class EstimateService {
         JsonNode pricing = output.path("pricing");
         var saved = savedCalculation(reviewVersionId);
         if (calculationService != null) {
-            if (saved == null || saved.pricing() == null || saved.snapshot() == null
-                    || !pricing.path("input_hash").asText().equals(saved.snapshot().get("input_hash"))) throw staleEstimate();
+            if (saved == null || saved.pricing() == null || saved.snapshot() == null) throw staleEstimate();
             var verified = calculationService.restore(pricing, review.projectId());
             if (verified.pricing().laborPrice()!=actualPrice.longValueExact() || verified.pricing().laborCost()!=actualCost.longValueExact()) throw staleEstimate();
-            calculationService.assertCurrent(pricing);
+            JsonNode savedNode = pricingNode(saved);
+            if (!pricing.path("input_hash").asText().equals(saved.snapshot().get("input_hash"))) {
+                if (!EstimateCalculationService.sameLaborBase(pricing, savedNode)) throw staleEstimate();
+                var savedVerified = calculationService.restore(savedNode, review.projectId());
+                if (savedVerified.pricing().laborPrice()!=actualPrice.longValueExact() || savedVerified.pricing().laborCost()!=actualCost.longValueExact()) throw staleEstimate();
+            }
+            calculationService.assertCurrent(savedNode);
         }
     }
 

@@ -69,11 +69,20 @@ public class EstimateFacade {
         return estimateService.isCalculationCurrent(reviewVersionId, pricing);
     }
 
+    public boolean hasSameLaborBase(JsonNode left, JsonNode right) {
+        return com.weave.estimate.service.EstimateCalculationService.sameLaborBase(left, right);
+    }
+
     /** 저장된 산정 라인으로 만든 계산식 v1 스냅샷(금액·소요 영업일). 라인이 없으면 null. */
     public com.weave.estimate.dto.CalculationDtos.CalculationResponse calculateForReview(
             UUID reviewVersionId, UUID actorMemberId,
             com.weave.estimate.dto.CalculationDtos.PreviousInput previous) {
         return estimateService.calculateForReview(reviewVersionId, actorMemberId, previous);
+    }
+
+    public com.weave.estimate.dto.ScheduleDtos.ScheduleCalculationResult calculateSchedule(
+            com.weave.estimate.dto.ScheduleDtos.ScheduleCalculationRequest request) {
+        return estimateService.calculateSchedule(request);
     }
 
     public InternalApprovalResponse createInternalApproval(
