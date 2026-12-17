@@ -6,7 +6,17 @@ package com.weave.mail.dto;
  * @param intent         CHANGE_REQUEST · INQUIRY · ACKNOWLEDGEMENT · OTHER. 분류 실패면 null
  * @param reviewRequired 확신이 낮거나 분류 실패 — 사람이 판단
  */
-public record MailIntent(String intent, Double confidence, String reason, boolean reviewRequired, String maskingStatus) {
+public record MailIntent(String intent, Double confidence, String reason, boolean reviewRequired, String maskingStatus,
+                         String maskedBody) {
+
+    public MailIntent(String intent, Double confidence, String reason, boolean reviewRequired, String maskingStatus) {
+        this(intent, confidence, reason, reviewRequired, maskingStatus, null);
+    }
+
+    @Override
+    public String toString() {
+        return "MailIntent[maskingStatus=" + maskingStatus + ", reviewRequired=" + reviewRequired + "]";
+    }
 
     public MailIntent(String intent, Double confidence, String reason, boolean reviewRequired) {
         this(intent, confidence, reason, reviewRequired, null);

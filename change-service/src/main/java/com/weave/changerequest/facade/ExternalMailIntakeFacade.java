@@ -117,6 +117,15 @@ public class ExternalMailIntakeFacade {
                 : createNew(projectId, actorMemberId, mail);
     }
 
+    @Transactional
+    public void recordMailMasking(ExternalMailIntakeResult result, String status, String maskedBody) {
+        var source = requestSourceRepository.findById(result.requestSourceId())
+                .filter(s -> result.changeRequestId().equals(s.getChangeRequest().getChangeRequestId())
+                        && result.projectId().equals(s.getChangeRequest().getProjectId()))
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND));
+        source.recordMailMasking(status, maskedBody);
+    }
+
     private ExternalMailIntakeResult createNew(UUID projectId, UUID actorMemberId, ExternalMailSource mail) {
         var created = changeRequestService.getObject().create(projectId, actorMemberId, initialProgressStatus,
                 new CreateChangeRequestRequest(title(mail.subject()), null, DEFAULT_PRIORITY, mail.originalText(),

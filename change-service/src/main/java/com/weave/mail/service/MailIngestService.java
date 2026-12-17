@@ -55,6 +55,7 @@ public class MailIngestService {
     private final Agent1Facade agent1Facade;
     private final MailAttachmentStore attachmentStore;
     private final MailIntentClient intentClient;
+    private final CompanyMailPolicy policies;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Outcome ingest(MailConnection connection, String refreshToken, String messageId) {
@@ -84,9 +85,9 @@ public class MailIngestService {
                 new ExternalMailSource(CHANNEL, mail.messageId(), mail.threadId(), mail.subject(), text,
                         mail.fromHeader(), mail.toHeader(), mail.receivedAt(), attachments));
 
-        if (!result.reply() || intakeFacade.isDismissed(result.changeRequestId())) {
-            MailIntent intent = projectId.equals(result.projectId())
-                    ? classify(mail, text, result) : MailIntent.failed("프로젝트 확인 필요");
+        var intent = classify(mail, text, result, projectId, connection.getCompanyMemberId());
+        intakeFacade.recordMailMasking(result, intent.maskingStatus(), intent.maskedBody());
+        if (!result.reply() || intakeFacade.isDismissed(result.changeRequestId()) || intent.reviewRequired()) {
             String status = intakeFacade.applyIntake(result.changeRequestId(), intent.intent(), intent.confidence(),
                     intent.reason(), intent.reviewRequired(), intent.maskingStatus());
             if (ExternalMailIntakeFacade.DISMISSED.equals(status)) {
@@ -136,13 +137,22 @@ public class MailIngestService {
         return List.copyOf(stored);
     }
 
-    /** 자동 발송 메일은 모델을 부르지 않는다. 회신이면 이전 메일 요약을 함께 보낸다 */
-    private MailIntent classify(ParsedMail mail, String text, ExternalMailIntakeResult result) {
-        if (mail.automated()) {
-            return MailIntent.automated();
+    private MailIntent classify(ParsedMail mail, String text, ExternalMailIntakeResult result,
+                                UUID projectId, UUID memberId) {
+        if (!projectId.equals(result.projectId())) return held("PROJECT_POLICY_REQUIRED");
+        if (mail.automated() && !result.reply()) return MailIntent.automated();
+        CompanyMailPolicy.Decision policy;
+        try {
+            policy = policies.resolve(projectId, memberId);
+        } catch (RuntimeException ex) {
+            return held("POLICY_UNAVAILABLE");
         }
-        String threadSummary = result.reply() ? intakeFacade.getThreadSummary(result.changeRequestId()) : null;
-        return intentClient.classify(mail.subject(), text, mail.fromHeader(), threadSummary, result.projectId());
+        if (policy.mode() == CompanyMailPolicy.Mode.BLOCK) return held("COMPANY_POLICY_BLOCKED");
+        return intentClient.classify(mail.subject(), text, projectId, policy);
+    }
+
+    private static MailIntent held(String reason) {
+        return new MailIntent(null, null, reason, true, "HELD");
     }
 
     private void requestDecomposition(MailConnection connection, ExternalMailIntakeResult result) {

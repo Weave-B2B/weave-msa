@@ -74,6 +74,23 @@ public class RequestSource {
     @Column(name = "summary", columnDefinition = "text")
     private String summary;
 
+    @Column(name = "mail_masking_status", length = 16)
+    private String mailMaskingStatus;
+
+    @Column(name = "mail_masked_body", columnDefinition = "text")
+    private String mailMaskedBody;
+
+    public void recordMailMasking(String status, String body) {
+        if (mailMaskingStatus != null) throw new IllegalStateException("Mail classification already recorded");
+        mailMaskingStatus = switch (status == null ? "" : status) {
+            case "MASKED", "CHECKED", "HELD", "OFF" -> status;
+            default -> "UNKNOWN";
+        };
+        if ("MASKED".equals(status) && body != null && !body.equals(requestOriginalText)) {
+            mailMaskedBody = body;
+        }
+    }
+
     // Agent 1이 만든 목록용 짧은 제목(공백 포함 20자). 메일 원제목은 ChangeRequest에 그대로 둔다
     @Column(name = "title", length = 20)
     private String title;
