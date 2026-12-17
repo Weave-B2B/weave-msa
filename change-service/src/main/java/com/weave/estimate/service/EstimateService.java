@@ -347,7 +347,50 @@ public class EstimateService {
         if (calculationService == null) return;
         var saved = savedCalculation(reviewVersionId);
         if (saved == null) throw staleEstimate();
-        calculationService.assertCurrent(pricingNode(saved));
+        calculationService.assertCurrent(pricingNode(saved), isPolicyAcknowledged(saved, pricingNode(saved)));
+    }
+
+    static final String POLICY_ACK = "policy_acknowledgement";
+
+    /** 최신 스냅샷에 같은 입력 해시로 PM 확정 기록이 있는지. 금액이 바뀌면 해시가 달라져 자동 무효. */
+    private static boolean isPolicyAcknowledged(com.weave.estimate.dto.CalculationDtos.CalculationResponse saved, JsonNode pricing) {
+        if (saved == null || saved.snapshot() == null || !(saved.snapshot().get(POLICY_ACK) instanceof Map<?,?> ack)) return false;
+        Object hash = saved.snapshot().get("input_hash");
+        return hash != null && hash.equals(ack.get("input_hash")) && hash.equals(pricing.path("input_hash").asText());
+    }
+
+    /** PM 금액 확정: 경비 상태를 정한 뒤 합성 정책 금액임을 확인하고 기록한다. 승인 권한자만. */
+    @Transactional
+    public EstimateSummaryResponse confirmPricing(UUID reviewId, com.weave.estimate.dto.CalculationDtos.PricingConfirm request, UUID actor) {
+        var review = changeRequestFacade.getReviewContext(reviewId);
+        commonFacade.assertCanApprove(actor, review.projectId());
+        if (calculationSnapshots == null || calculationService == null) throw staleEstimate();
+        calculationSnapshots.lockLatest(reviewId);
+        var saved = savedCalculation(reviewId);
+        if (saved == null || saved.pricing() == null || saved.snapshot() == null
+                || !request.expectedInputHash().equals(saved.snapshot().get("input_hash"))) throw staleEstimate();
+        if (!request.acknowledgeSyntheticPolicy())
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "합성 가정값으로 산정된 금액임을 확인해주세요.");
+        var reasons = saved.pricing().provisionalReasons() == null ? List.<String>of() : saved.pricing().provisionalReasons();
+        if (reasons.contains("expenses:NOT_ENTERED"))
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "경비를 입력하거나 '없음'으로 선택한 뒤 확정해주세요.");
+        if (reasons.stream().anyMatch(r -> !r.startsWith("policy:")))
+            throw new BusinessException(GlobalErrorCode.INVALID_INPUT, "단가표 원가가 비어 있어 확정할 수 없습니다.");
+        if (!isPolicyAcknowledged(saved, pricingNode(saved))) {
+            var metadata = new LinkedHashMap<String,Object>(saved.snapshot());
+            var ack = new LinkedHashMap<String,Object>();
+            ack.put("input_hash", request.expectedInputHash());
+            ack.put("policy_status", saved.pricing().policyStatus());
+            ack.put("acknowledged_by", actor == null ? null : actor.toString());
+            ack.put("acknowledged_at", OffsetDateTime.now(clock).toString());
+            metadata.put(POLICY_ACK, ack);
+            var confirmed = new com.weave.estimate.dto.CalculationDtos.CalculationResponse(saved.status(), saved.missing(), saved.pricing(), saved.schedule(), metadata);
+            try {
+                calculationSnapshots.save(com.weave.estimate.entity.EstimateCalculationSnapshot.create(reviewId, request.expectedInputHash(),
+                        CALC_JSON.writeValueAsString(confirmed), actor, OffsetDateTime.now(clock)));
+            } catch (com.fasterxml.jackson.core.JsonProcessingException e) { throw staleEstimate(); }
+        }
+        return getEstimateSummary(reviewId, actor);
     }
 
     /** 저장된 공식 계산과 일치하며 현재 계산 정책에 유효한 미리보기인지 확인한다. */
@@ -778,7 +821,7 @@ public class EstimateService {
                     || !pricing.path("input_hash").asText().equals(saved.snapshot().get("input_hash"))) throw staleEstimate();
             var verified = calculationService.restore(pricing, review.projectId());
             if (verified.pricing().laborPrice()!=actualPrice.longValueExact() || verified.pricing().laborCost()!=actualCost.longValueExact()) throw staleEstimate();
-            calculationService.assertCurrent(pricing);
+            calculationService.assertCurrent(pricing, isPolicyAcknowledged(saved, pricing));
         }
     }
 

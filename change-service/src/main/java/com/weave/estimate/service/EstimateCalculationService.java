@@ -233,10 +233,24 @@ public class EstimateCalculationService {
     }
 
     public void assertCurrent(JsonNode pricing) {
+        assertCurrent(pricing, false);
+    }
+
+    /** policyAcknowledged: PM이 이 입력 해시의 합성 정책 금액을 확정했으면 정책 미확정 사유만은 통과시킨다. */
+    public void assertCurrent(JsonNode pricing, boolean policyAcknowledged) {
         assertSnapshotCurrent(pricing);
+        if (policyAcknowledged && onlyPolicyPending(pricing)) return;
         if (requireConfirmedPolicy() && pricing.path("provisional").asBoolean(true)) {
             throw new BusinessException(EstimateErrorCode.CALCULATION_CONFIRMATION_REQUIRED);
         }
+    }
+
+    /** 잠정 사유가 정책 미확정(policy:*)뿐인지. 경비·원가 미입력은 확정으로 풀 수 없다. */
+    public static boolean onlyPolicyPending(JsonNode pricing) {
+        var reasons = pricing.path("provisional_reasons");
+        if (!reasons.isArray()) return false;
+        for (var r : reasons) if (!r.asText().startsWith("policy:")) return false;
+        return true;
     }
 
     /** 미리보기는 잠정 견적을 허용하되, 계산 정책이 바뀐 스냅샷은 거절한다. */

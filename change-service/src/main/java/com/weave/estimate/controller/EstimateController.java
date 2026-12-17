@@ -50,6 +50,12 @@ public class EstimateController {
             @Valid @RequestBody com.weave.estimate.dto.EstimateDtos.ReviewRequest request) {
         return ResponseEntity.ok(estimateService.requestReview(proposalVersionId, request, member.companyMemberId()));
     }
+    @PostMapping("/reviews/{reviewVersionId}/pricing/confirm")
+    public ResponseEntity<EstimateSummaryResponse> confirmPricing(CurrentMember member, @PathVariable UUID reviewVersionId,
+            @Valid @RequestBody com.weave.estimate.dto.CalculationDtos.PricingConfirm request) {
+        return ResponseEntity.ok(estimateService.confirmPricing(reviewVersionId, request, member.companyMemberId()));
+    }
+
     @PatchMapping("/reviews/{reviewVersionId}/pricing")
     public ResponseEntity<EstimateSummaryResponse> updatePricing(CurrentMember member, @PathVariable UUID reviewVersionId,
             @Valid @RequestBody com.weave.estimate.dto.CalculationDtos.PricingEdit request) {

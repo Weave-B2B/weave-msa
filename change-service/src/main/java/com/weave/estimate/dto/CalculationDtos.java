@@ -20,6 +20,10 @@ public final class CalculationDtos {
                               @jakarta.validation.constraints.NotNull AdjustmentsInput adjustments,
                               @jakarta.validation.constraints.NotBlank String reason) {}
 
+    /** PM 금액 확정: 합성 정책 금액임을 확인한다. */
+    public record PricingConfirm(@jakarta.validation.constraints.NotBlank String expectedInputHash,
+                                 boolean acknowledgeSyntheticPolicy) {}
+
     private CalculationDtos() {
     }
 
