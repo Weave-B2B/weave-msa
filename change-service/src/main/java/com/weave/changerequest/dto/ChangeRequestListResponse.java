@@ -61,7 +61,7 @@ public record ChangeRequestListResponse(
     }
 
     /**
-     * @param intent         CHANGE_REQUEST · INQUIRY · ACKNOWLEDGEMENT · OTHER. 분류 실패면 null
+     * @param intent         CHANGE_REQUEST · INQUIRY · SCHEDULE · ACKNOWLEDGEMENT · OTHER. 분류 실패면 null
      * @param reviewRequired 사람이 변경요청 여부를 판단해야 함
      */
     public record IntakeResponse(String intent, Double confidence, String reason, boolean reviewRequired,

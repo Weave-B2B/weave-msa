@@ -14,7 +14,7 @@ public final class ItemIntents {
     public static final String QUESTION = "question";
     /** 저장 값 검증용 (AI Intent와 같은 값. constraint는 이전 형식) */
     public static final String PATTERN = "change_request|confirmation|defect|issue_report|status_check"
-            + "|estimate_request|estimate_only|inform|constraint";
+            + "|estimate_request|estimate_only|inform|schedule|constraint";
 
     static final Set<String> NON_SCOPE_TYPES = Set.of("constraint", "deadline", "dependency");
     static final Set<String> SCOPE_INTENTS = Set.of("change_request", "confirmation", "defect", "issue_report");

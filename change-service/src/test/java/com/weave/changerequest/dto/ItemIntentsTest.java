@@ -18,6 +18,7 @@ class ItemIntentsTest {
             "function, inform, false, false",
             "function, estimate_request, false, false",
             "function, status_check, false, false",
+            "deadline, schedule, false, false",
             "question, confirmation, true, true",
             "deadline, confirmation, false, false",
             "dependency, confirmation, false, false",

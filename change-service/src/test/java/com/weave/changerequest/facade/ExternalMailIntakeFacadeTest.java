@@ -39,6 +39,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
 
@@ -462,13 +464,28 @@ class ExternalMailIntakeFacadeTest {
     }
 
     @Test
-    void 변경요청이_아니면_DISMISSED로_바꾸고_분류_결과를_남긴다() {
+    void 답장이_필요없는_메일은_DISMISSED로_바꾸고_분류_결과를_남긴다() {
         ChangeRequest cr = crWithStatus("RECEIVED");
 
-        assertThat(facade.applyIntake(crId, "INQUIRY", 0.9, "현황 문의", false)).isEqualTo("DISMISSED");
-        assertThat(cr.getIntakeIntent()).isEqualTo("INQUIRY");
-        assertThat(cr.getIntakeReason()).isEqualTo("현황 문의");
+        assertThat(facade.applyIntake(crId, "ACKNOWLEDGEMENT", 0.9, "확인 회신", false)).isEqualTo("DISMISSED");
+        assertThat(cr.getIntakeIntent()).isEqualTo("ACKNOWLEDGEMENT");
+        assertThat(cr.getIntakeReason()).isEqualTo("확인 회신");
         assertThat(cr.isIntakeReviewRequired()).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"INQUIRY", "SCHEDULE"})
+    void 문의와_일정_조율은_답장_대상이라_DISMISSED하지_않는다(String intent) {
+        crWithStatus("RECEIVED");
+
+        assertThat(facade.applyIntake(crId, intent, 0.9, "답장 필요", false)).isEqualTo("RECEIVED");
+    }
+
+    @Test
+    void 제외된_CR에_문의_회신이_오면_초기_상태로_복원한다() {
+        crWithStatus("DISMISSED");
+
+        assertThat(facade.applyIntake(crId, "INQUIRY", 0.9, "범위 문의", false)).isEqualTo("RECEIVED");
     }
 
     @Test
