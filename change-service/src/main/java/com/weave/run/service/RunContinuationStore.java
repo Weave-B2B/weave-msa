@@ -19,21 +19,41 @@ public class RunContinuationStore {
     public record Claim(UUID runId, UUID generation, UUID actor, UUID token, int attempts) {}
 
     @Transactional
-    public void request(UUID runId, UUID actor) { insert(runId, actor, true); }
-
-    @Transactional
-    public void ensure(UUID runId, UUID actor) { insert(runId, actor, false); }
-
-    private void insert(UUID runId, UUID actor, boolean replace) {
-        String conflict = replace ? """
-            DO UPDATE SET generation=excluded.generation, actor_member_id=excluded.actor_member_id,
-            next_attempt_at=excluded.next_attempt_at, claim_token=NULL, claim_until=NULL, attempts=0, last_error=NULL
-            """ : "DO NOTHING";
+    public void request(UUID runId, UUID actor) {
         // Give the request's immediate dispatch a head start; a crash still leaves this row committed.
         jdbc.update("""
             INSERT INTO change.run_continuation(run_id,generation,actor_member_id,next_attempt_at)
             VALUES (?,?,?,?) ON CONFLICT (run_id)
-            """ + conflict, runId, UUID.randomUUID(), actor, OffsetDateTime.now(clock).plusSeconds(15));
+            DO UPDATE SET generation=excluded.generation, actor_member_id=excluded.actor_member_id,
+            next_attempt_at=excluded.next_attempt_at, claim_token=NULL, claim_until=NULL, attempts=0, last_error=NULL
+            """, runId, UUID.randomUUID(), actor, OffsetDateTime.now(clock).plusSeconds(15));
+    }
+
+    @Transactional
+    public UUID ensure(UUID runId, UUID actor) {
+        UUID generation = UUID.randomUUID();
+        var inserted = jdbc.queryForList("""
+            INSERT INTO change.run_continuation(run_id,generation,actor_member_id,next_attempt_at)
+            VALUES (?,?,?,?) ON CONFLICT (run_id) DO NOTHING
+            RETURNING generation
+            """, UUID.class, runId, generation, actor, OffsetDateTime.now(clock).plusSeconds(15));
+        if (!inserted.isEmpty()) {
+            return inserted.getFirst();
+        }
+        var existing = jdbc.queryForList(
+                "SELECT generation FROM change.run_continuation WHERE run_id=?", UUID.class, runId);
+        return existing.isEmpty() ? null : existing.getFirst();
+    }
+
+    @Transactional
+    public void markDispatched(UUID runId, UUID generation, int seconds) {
+        if (generation == null || seconds <= 0) {
+            return;
+        }
+        jdbc.update("""
+            UPDATE change.run_continuation SET next_attempt_at=?, last_error=NULL
+            WHERE run_id=? AND generation=? AND claim_token IS NULL
+            """, OffsetDateTime.now(clock).plusSeconds(seconds), runId, generation);
     }
 
     public List<UUID> due() {

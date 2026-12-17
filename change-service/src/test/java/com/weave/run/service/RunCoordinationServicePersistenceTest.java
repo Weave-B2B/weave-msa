@@ -33,6 +33,7 @@ import com.weave.run.dto.RunDtos.StateChangeReceipt;
 import com.weave.run.entity.AgentStatus;
 import com.weave.run.entity.AgentType;
 import com.weave.run.entity.ResultExecutionStatus;
+import java.time.OffsetDateTime;
 import com.weave.run.entity.RunStatus;
 import com.weave.run.exception.RunErrorCode;
 import com.weave.run.exception.RunStateException;
@@ -600,6 +601,37 @@ class RunCoordinationServicePersistenceTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM change.run_continuation WHERE run_id=?", Integer.class, runId)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT attempts FROM change.run_continuation WHERE run_id=?", Integer.class, runId)).isZero();
         assertThat(jdbc.queryForObject("SELECT last_error FROM change.run_continuation WHERE run_id=?", String.class, runId)).isNull();
+    }
+
+    @Test
+    void markDispatchedAppliesGraceOnlyToMatchingUnclaimedGeneration() {
+        UUID generation = continuationStore.ensure(runId, actor);
+        assertThat(generation).isNotNull();
+        assertThat(continuationStore.ensure(runId, actor)).isEqualTo(generation);
+        jdbc.update("UPDATE change.run_continuation SET last_error='ResourceAccessException' WHERE run_id=?", runId);
+
+        continuationStore.markDispatched(runId, generation, 180);
+        OffsetDateTime graceAt = jdbc.queryForObject(
+                "SELECT next_attempt_at FROM change.run_continuation WHERE run_id=?", OffsetDateTime.class, runId);
+        assertThat(graceAt).isAfter(OffsetDateTime.now().plusSeconds(160));
+        assertThat(jdbc.queryForObject("SELECT last_error FROM change.run_continuation WHERE run_id=?", String.class, runId)).isNull();
+
+        // 새로운 사용자 답변/재개 의도(request)는 15초 유예로 초기화되며 이전 generation 기록에 밀리지 않는다.
+        continuationStore.request(runId, actor);
+        continuationStore.markDispatched(runId, generation, 180);
+        OffsetDateTime freshAt = jdbc.queryForObject(
+                "SELECT next_attempt_at FROM change.run_continuation WHERE run_id=?", OffsetDateTime.class, runId);
+        assertThat(freshAt).isBefore(OffsetDateTime.now().plusSeconds(30));
+
+        // 이미 claim된 row에도 markDispatched가 덮어쓰지 않는다.
+        UUID currentGen = jdbc.queryForObject("SELECT generation FROM change.run_continuation WHERE run_id=?", UUID.class, runId);
+        jdbc.update("UPDATE change.run_continuation SET next_attempt_at=now()-interval '1 second' WHERE run_id=?", runId);
+        var claim = continuationStore.claim(runId);
+        assertThat(claim).isNotNull();
+        continuationStore.markDispatched(runId, currentGen, 180);
+        OffsetDateTime claimedAt = jdbc.queryForObject(
+                "SELECT next_attempt_at FROM change.run_continuation WHERE run_id=?", OffsetDateTime.class, runId);
+        assertThat(claimedAt).isBefore(OffsetDateTime.now());
     }
 
     @Test

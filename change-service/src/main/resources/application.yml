@@ -45,6 +45,7 @@ app:
     # Durable wake-up recovery; HTTP 202 alone does not complete an intent.
     continuation-recovery-enabled: true
     continuation-recovery-ms: 10000
+    continuation-dispatch-grace-seconds: ${AI_CONTINUATION_DISPATCH_GRACE_SECONDS:180}
   ai-server:
     base-url: ${AI_SERVER_BASE_URL:}
     timeout: ${AI_SERVER_TIMEOUT:5s}

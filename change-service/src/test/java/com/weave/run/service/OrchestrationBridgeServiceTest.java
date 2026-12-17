@@ -63,9 +63,11 @@ class OrchestrationBridgeServiceTest {
 
     static final class RecordingDispatcher implements OrchestrationDispatcher {
         boolean async;
+        boolean durable;
         RuntimeException failure;
         final List<String> sent = new java.util.ArrayList<>();
         @Override public boolean async() { return async; }
+        @Override public boolean durable() { return durable; }
         @Override public void dispatch(UUID actor, UUID runId, int revision) {
             sent.add(actor + ":" + runId + ":" + revision);
             if (failure != null) throw failure;
@@ -707,6 +709,35 @@ class OrchestrationBridgeServiceTest {
         });
         var manager = com.weave.testing.ReadTransactionTestSupport.manager();
         com.weave.testing.ReadTransactionTestSupport.proxy(service, manager).getStatus(project, cr, actor);
+    }
+
+    @Test
+    @DisplayName("SQS 발행 성공 시에만 유예 시간을 기록하고 실패나 HTTP 경로에서는 기록하지 않는다")
+    void marksContinuationDispatchedOnlyOnSuccessfulDurableDispatch() {
+        UUID project = UUID.randomUUID(), cr = UUID.randomUUID(), actor = UUID.randomUUID();
+        UUID generation = UUID.randomUUID();
+        var run = AnalysisRun.create(project, cr, actor, OffsetDateTime.now());
+        given(analysisRunRepository.findByChangeRequestId(cr)).willReturn(Optional.of(run));
+        given(aiOrchestrationClient.getSupervisorView(actor, run.getRunId().toString()))
+                .willReturn(view(run.getRunId(), "ready", 3, "RUNNING"));
+        given(runCoordinationService.ensureContinuation(actor, run.getRunId())).willReturn(generation);
+
+        dispatcher.async = true;
+        dispatcher.durable = true;
+        service.continueRun(project, cr, actor);
+        verify(runCoordinationService).markContinuationDispatched(run.getRunId(), generation, 180);
+
+        dispatcher.durable = false;
+        service.continueRun(project, cr, actor);
+        verify(runCoordinationService, org.mockito.Mockito.times(1))
+                .markContinuationDispatched(any(), any(), org.mockito.ArgumentMatchers.anyInt());
+
+        dispatcher.durable = true;
+        dispatcher.failure = new RuntimeException("sqs publish failed");
+        assertThatThrownBy(() -> service.continueRun(project, cr, actor))
+                .hasMessage("sqs publish failed");
+        verify(runCoordinationService, org.mockito.Mockito.times(1))
+                .markContinuationDispatched(any(), any(), org.mockito.ArgumentMatchers.anyInt());
     }
 
 }

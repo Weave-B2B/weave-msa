@@ -25,6 +25,11 @@ public class SqsOrchestrationDispatcher implements OrchestrationDispatcher {
     }
 
     @Override
+    public boolean durable() {
+        return true;
+    }
+
+    @Override
     public void dispatch(UUID actorMemberId, UUID runId, int expectedStateRevision) {
         publisher.publish(properties.analysisRequestUrl(),
                 OrchestrationMessage.body(actorMemberId, runId, expectedStateRevision));

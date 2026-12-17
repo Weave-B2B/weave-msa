@@ -12,6 +12,11 @@ public interface OrchestrationDispatcher {
     /** true면 실행을 AI에 맡기고 바로 돌아온다. false면 기존처럼 백엔드가 실행 끝을 기다린다 */
     boolean async();
 
+    /** true면 SQS 같은 영속 큐로 전달된다. false면 HTTP 202 같은 비영속 경로라 짧은 복구 주기를 유지한다. */
+    default boolean durable() {
+        return false;
+    }
+
     /** expectedStateRevision 상태부터 이어 실행을 요청한다. 실패하면 예외 */
     void dispatch(UUID actorMemberId, UUID runId, int expectedStateRevision);
 }

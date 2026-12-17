@@ -123,8 +123,13 @@ public class RunCoordinationService {
     }
 
     @Transactional
-    public void ensureContinuation(UUID actor, UUID runId) {
-        continuationStore.ensure(runId, actor);
+    public UUID ensureContinuation(UUID actor, UUID runId) {
+        return continuationStore.ensure(runId, actor);
+    }
+
+    @Transactional
+    public void markContinuationDispatched(UUID runId, UUID generation, int graceSeconds) {
+        continuationStore.markDispatched(runId, generation, graceSeconds);
     }
 
     @Transactional(readOnly = true)
