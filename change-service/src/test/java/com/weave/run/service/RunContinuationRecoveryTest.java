@@ -112,4 +112,46 @@ class RunContinuationRecoveryTest {
         verify(store).finish(claim);
         verifyNoInteractions(ai,dispatcher,coordination);
     }
+    @Test void durableSqsDispatchDefersForGracePeriodAndRetainsIntent() {
+        state(RunStatus.RUNNING, null, false, false);
+        when(dispatcher.durable()).thenReturn(true);
+        when(ai.getSupervisorView(actor, id.toString())).thenReturn(ready(9), ready(11));
+        recovery.recover();
+        verify(dispatcher).dispatch(actor, id, 9);
+        verify(store).defer(claim, 180, null);
+        verify(store, never()).finish(any());
+        // 유예 시간이 지난 뒤에도 여전히 idle이면 유실된 메시지 복구를 위해 재발행한다.
+        var custom = new RunContinuationRecovery(store, runs, coordination, authorization, ai, dispatcher, clock, changeRequests, 240);
+        custom.recover();
+        verify(dispatcher).dispatch(actor, id, 11);
+        verify(store).defer(claim, 240, null);
+    }
+    @Test void durableSqsDispatchFailureUsesExistingExponentialBackoff() {
+        state(RunStatus.RUNNING, null, false, false);
+        when(dispatcher.durable()).thenReturn(true);
+        when(ai.getSupervisorView(actor, id.toString())).thenReturn(ready(9));
+        doThrow(new org.springframework.web.client.ResourceAccessException("sqs down"))
+                .when(dispatcher).dispatch(actor, id, 9);
+        recovery.recover();
+        verify(store).defer(claim, 30, "ResourceAccessException");
+        verify(store, never()).defer(claim, 180, null);
+    }
+    @Test void durableModeWithoutDispatchKeepsShortDeferral() {
+        state(RunStatus.RUNNING, null, false, false);
+        when(dispatcher.durable()).thenReturn(true);
+        when(ai.getSupervisorView(actor, id.toString())).thenReturn(new SupervisorViewResponse(
+                "running", null, null,
+                new SupervisorViewResponse.RunStateSnapshot(id.toString(), 9, "RUNNING", Map.of()),
+                List.of(), Map.of(), null));
+        recovery.recover();
+        verify(dispatcher, never()).dispatch(any(), any(), anyInt());
+        verify(store).defer(claim, 30, null);
+    }
+    @Test void dispatchersDistinguishDurableSqsAndHttpPaths() {
+        var sqs = new com.weave.run.dispatch.SqsOrchestrationDispatcher(null, null);
+        var http = new com.weave.run.dispatch.HttpOrchestrationDispatcher(
+                true, "http://localhost:8000", "tok", org.springframework.web.client.RestClient.builder());
+        org.assertj.core.api.Assertions.assertThat(sqs.durable()).isTrue();
+        org.assertj.core.api.Assertions.assertThat(http.durable()).isFalse();
+    }
 }

@@ -10,8 +10,9 @@ import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.Set;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -19,7 +20,6 @@ import org.springframework.stereotype.Component;
 /** Recovers only explicitly persisted execution intent; never scans arbitrary RUNNING runs. */
 @Component
 @Slf4j
-@RequiredArgsConstructor
 @ConditionalOnProperty(prefix="app.ai", name="continuation-recovery-enabled", havingValue="true", matchIfMissing=true)
 public class RunContinuationRecovery {
     private final RunContinuationStore store;
@@ -30,6 +30,41 @@ public class RunContinuationRecovery {
     private final OrchestrationDispatcher dispatcher;
     private final Clock clock;
     private final ChangeRequestFacade changeRequests;
+    private final int dispatchGraceSeconds;
+
+    @Autowired
+    public RunContinuationRecovery(
+            RunContinuationStore store,
+            AnalysisRunRepository runs,
+            RunCoordinationService coordination,
+            RunAuthorizationGateway authorization,
+            AiOrchestrationClient ai,
+            OrchestrationDispatcher dispatcher,
+            Clock clock,
+            ChangeRequestFacade changeRequests,
+            @Value("${app.ai.continuation-dispatch-grace-seconds:180}") int dispatchGraceSeconds) {
+        this.store = store;
+        this.runs = runs;
+        this.coordination = coordination;
+        this.authorization = authorization;
+        this.ai = ai;
+        this.dispatcher = dispatcher;
+        this.clock = clock;
+        this.changeRequests = changeRequests;
+        this.dispatchGraceSeconds = dispatchGraceSeconds;
+    }
+
+    public RunContinuationRecovery(
+            RunContinuationStore store,
+            AnalysisRunRepository runs,
+            RunCoordinationService coordination,
+            RunAuthorizationGateway authorization,
+            AiOrchestrationClient ai,
+            OrchestrationDispatcher dispatcher,
+            Clock clock,
+            ChangeRequestFacade changeRequests) {
+        this(store, runs, coordination, authorization, ai, dispatcher, clock, changeRequests, 180);
+    }
 
     @Scheduled(fixedDelayString="${app.ai.continuation-recovery-ms:10000}", initialDelayString="${app.ai.continuation-recovery-ms:10000}")
     public void recover() {
@@ -69,14 +104,20 @@ public class RunContinuationRecovery {
         if (Set.of("waiting", "waiting_input", "waiting_final_review", "completed", "error").contains(view.status())) {
             store.finish(claim); return;
         }
+        boolean dispatchedDurable = false;
         if ("ready".equals(view.status()) && view.state() != null
                 && claim.runId().toString().equals(view.state().runId())
                 && Set.of("RUNNING", "QUEUED").contains(view.state().status())) {
-            if (dispatcher.async()) dispatcher.dispatch(claim.actor(), claim.runId(), view.state().stateRevision());
-            else ai.executeSupervisor(claim.actor(), claim.runId().toString(), view.state().stateRevision());
+            if (dispatcher.async()) {
+                dispatcher.dispatch(claim.actor(), claim.runId(), view.state().stateRevision());
+                dispatchedDurable = dispatcher.durable();
+            } else {
+                ai.executeSupervisor(claim.actor(), claim.runId().toString(), view.state().stateRevision());
+            }
             log.info("오케스트레이션 복구 요청: runId={}, revision={}, attempt={}", claim.runId(), view.state().stateRevision(), claim.attempts());
         }
         // Acceptance (including HTTP 202) isn't completion. Retain until a real stop or terminal state.
-        store.defer(claim, 30, null);
+        int deferSeconds = (dispatchedDurable && dispatchGraceSeconds > 0) ? dispatchGraceSeconds : 30;
+        store.defer(claim, deferSeconds, null);
     }
 }

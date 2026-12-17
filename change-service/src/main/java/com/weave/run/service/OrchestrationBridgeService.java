@@ -71,6 +71,14 @@ public class OrchestrationBridgeService {
     private final RunCoordinationService runCoordinationService;
     private final com.weave.scope.facade.ScopeFacade scopeFacade;
     private final PlatformTransactionManager transactionManager;
+    private int continuationDispatchGraceSeconds = 180;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setContinuationDispatchGraceSeconds(
+            @org.springframework.beans.factory.annotation.Value("${app.ai.continuation-dispatch-grace-seconds:180}")
+            int continuationDispatchGraceSeconds) {
+        this.continuationDispatchGraceSeconds = continuationDispatchGraceSeconds;
+    }
 
     /**
      * 오케스트레이션 시작/실행 트리거
@@ -354,11 +362,14 @@ public class OrchestrationBridgeService {
      * (화면은 상태 조회로 진행을 확인한다). 화면을 닫거나 백엔드 응답이 끊겨도 실행은 계속된다.
      */
     private SupervisorViewResponse execute(UUID actor, UUID runId, int revision) {
-        runCoordinationService.ensureContinuation(actor, runId);
+        UUID generation = runCoordinationService.ensureContinuation(actor, runId);
         if (!orchestrationDispatcher.async()) {
             return aiOrchestrationClient.executeSupervisor(actor, runId.toString(), revision);
         }
         orchestrationDispatcher.dispatch(actor, runId, revision);
+        if (orchestrationDispatcher.durable()) {
+            runCoordinationService.markContinuationDispatched(runId, generation, continuationDispatchGraceSeconds);
+        }
         log.info("오케스트레이션 이어 실행 요청: runId={}, revision={}", runId, revision);
         return aiOrchestrationClient.getSupervisorView(actor, runId.toString());
     }
