@@ -222,13 +222,15 @@ class OrchestrationBridgeServiceTest {
         given(runResultRepository.findByRunIdAndResultId(runId, "res-a1")).willReturn(Optional.of(
                 com.weave.run.entity.RunResult.of(runId, com.weave.run.entity.AgentType.AGENT1, "res-a1", 1,
                         com.weave.run.entity.ResultExecutionStatus.COMPLETED, List.of(),
-                        "{\"items\":[{\"item_id\":\"CR-1\",\"text\":\"쿠폰 조건 변경\"},{\"item_id\":\"CR-2\",\"text\":\"짝 없는 항목\"}]}",
+                        "{\"meta\":{\"debug\":{\"masking\":{\"status\":\"MASKED\",\"counts\":{\"EMAIL\":2},\"original\":\"hidden\"}}},\"items\":[{\"item_id\":\"CR-1\",\"text\":\"쿠폰 조건 변경\"},{\"item_id\":\"CR-2\",\"text\":\"짝 없는 항목\"}]}",
                         OffsetDateTime.now())));
         given(changeRequestFacade.getCurrentReviewItems(cr)).willReturn(
                 new com.weave.changerequest.dto.CurrentReviewItems(cr, project, review, List.of(requestItem)));
         given(runCoordinationService.runItemToReviewItemIds(run, review)).willReturn(Map.of("CR-1", requestItem.toString()));
 
-        var items = service.getStatus(project, cr, actor).items();
+        var status = service.getStatus(project, cr, actor);
+        assertThat(status.agentStates().get("agent1").toString()).contains("MASKED", "EMAIL").doesNotContain("hidden");
+        var items = status.items();
 
         assertThat(items).hasSize(2);
         assertThat(items.get(0)).containsEntry("request_item_id", requestItem.toString());
@@ -421,6 +423,23 @@ class OrchestrationBridgeServiceTest {
         given(runResultRepository.findFirstByRunIdAndExecutionStatusOrderByCreatedAtDesc(run.getRunId(),
                 com.weave.run.entity.ResultExecutionStatus.FAILED)).willReturn(Optional.of(failure));
         assertThat(service.getStatus(project, cr, actor).reason()).contains("원본", "복구", "다시 시도");
+    }
+
+    @Test
+    void heldAttemptPreservesPreviousResultPointer() {
+        UUID project = UUID.randomUUID(), cr = UUID.randomUUID(), actor = UUID.randomUUID();
+        AnalysisRun run = AnalysisRun.create(project, cr, actor, OffsetDateTime.now());
+        given(analysisRunRepository.findByChangeRequestId(cr)).willReturn(Optional.of(run));
+        given(aiOrchestrationClient.getSupervisorView(actor, run.getRunId().toString()))
+                .willReturn(new SupervisorViewResponse("error", null, null,
+                        new SupervisorViewResponse.RunStateSnapshot(run.getRunId().toString(), 5, "FAILED", Map.of("agent3", new SupervisorViewResponse.AgentState("FAILED", "prior", 1, false))),
+                        List.of(), Map.of(), null));
+        var failure = com.weave.run.entity.RunResult.of(run.getRunId(), com.weave.run.entity.AgentType.AGENT3,
+                "failed", 1, com.weave.run.entity.ResultExecutionStatus.FAILED, List.of(),
+                "{\"meta\":{\"debug\":{\"masking\":{\"status\":\"HELD\"}}},\"error\":{\"code\":\"UPSTREAM_NOT_READY\"}}", OffsetDateTime.now());
+        given(runResultRepository.findFirstByRunIdAndExecutionStatusOrderByCreatedAtDesc(run.getRunId(),
+                com.weave.run.entity.ResultExecutionStatus.FAILED)).willReturn(Optional.of(failure));
+        assertThat(service.getStatus(project, cr, actor).agentStates().get("agent3").toString()).contains("HELD", "prior");
     }
 
     @Test

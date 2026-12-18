@@ -547,9 +547,51 @@ public class OrchestrationBridgeService {
         }
     }
 
+    // Expose only server-produced replacement metadata for the current result.
+    private void attachMasking(Map<String, Object> state, RunResult result, String stage) {
+        if (!"COMPLETED".equals(state.get("status")) && result.getExecutionStatus() != com.weave.run.entity.ResultExecutionStatus.FAILED) return;
+        if (result.getAgentType() == null || !stage.equals(result.getAgentType().wire())) return;
+        try {
+            JsonNode report = objectMapper.readTree(result.getResultPayload()).at("/meta/debug/masking");
+            String status = report.path("status").asText("");
+            if (!List.of("CLEAR", "MASKED", "HELD", "OFF").contains(status)) return;
+            if (result.getExecutionStatus() == com.weave.run.entity.ResultExecutionStatus.FAILED
+                    && !"HELD".equals(status)) return;
+            var output = objectMapper.createObjectNode().put("status", status);
+            if ("MASKED".equals(status)) {
+                var counts = output.putObject("counts");
+                for (String type : List.of("PERSON", "EMAIL", "PHONE", "PRIVATE", "ORGANIZATION",
+                        "ADDRESS", "UNIT_PRICE", "AMOUNT", "OMITTED")) {
+                    var n = report.path("counts").path(type);
+                    if (n.isInt() && n.intValue() > 0) counts.put(type, n.intValue());
+                }
+                var examples = output.putArray("examples");
+                for (var sample : report.path("examples")) {
+                    var marks = sample.path("marks");
+                    if (!sample.path("digest").asText("").matches("[a-f0-9]{64}") || !marks.isArray()
+                            || marks.isEmpty() || marks.size() > 80 || examples.size() == 12) continue;
+                    boolean valid = true;
+                    for (var mark : marks) {
+                        if (!mark.isArray() || mark.size() != 3 || !mark.get(0).isInt() || !mark.get(1).isInt()
+                                || !mark.get(2).isTextual() || !counts.has(mark.get(2).asText())) valid = false;
+                    }
+                    if (valid) examples.addObject().put("digest", sample.get("digest").asText()).set("marks", marks);
+                }
+            }
+            if ("agent2".equals(stage) && report.path("queryStatus").isTextual()
+                    && List.of("MASKED", "CLEAR", "HELD").contains(report.get("queryStatus").asText())) {
+                output.put("queryStatus", report.get("queryStatus").asText());
+            }
+            state.put("masking", output);
+        } catch (Exception ignored) {
+            // Old or incomplete results have no verifiable report.
+        }
+    }
+
     private OrchestrationView readOrchestrationView(UUID runId, SupervisorViewResponse supervisor,
             RunSnapshot run, String requesterName) {
         Map<String, Object> agentStates = new LinkedHashMap<>();
+        Map<String, Map<String, Object>> current = new LinkedHashMap<>();
         if (supervisor.state() != null && supervisor.state().agents() != null) {
             supervisor.state().agents().forEach((k, v) -> {
                 Map<String, Object> s = new LinkedHashMap<>();
@@ -558,6 +600,7 @@ public class OrchestrationBridgeService {
                 s.put("resultRevision", v.resultRevision());
                 s.put("stale", v.stale());
                 agentStates.put(k, s);
+                if (!v.stale()) current.put(k, s);
             });
         }
 
@@ -572,6 +615,7 @@ public class OrchestrationBridgeService {
         if (a1State != null && a1State.currentResultId() != null) {
             Optional<RunResult> a1Res = runResultRepository.findByRunIdAndResultId(runId, a1State.currentResultId());
             a1Res.ifPresent(r -> {
+                if (current.containsKey("agent1")) attachMasking(current.get("agent1"), r, "agent1");
                 if (r.getExecutionStatus() == com.weave.run.entity.ResultExecutionStatus.FAILED) return;
                 try {
                     JsonNode node = objectMapper.readTree(r.getResultPayload());
@@ -597,6 +641,7 @@ public class OrchestrationBridgeService {
         if (a2State != null && a2State.currentResultId() != null) {
             Optional<RunResult> a2Res = runResultRepository.findByRunIdAndResultId(runId, a2State.currentResultId());
             a2Res.ifPresent(r -> {
+                if (current.containsKey("agent2")) attachMasking(current.get("agent2"), r, "agent2");
                 if (r.getExecutionStatus() == com.weave.run.entity.ResultExecutionStatus.FAILED) return;
                 try {
                     JsonNode node = objectMapper.readTree(r.getResultPayload());
@@ -613,6 +658,7 @@ public class OrchestrationBridgeService {
         if (a3State != null && a3State.currentResultId() != null && !a3State.stale()) {
             Optional<RunResult> a3Res = runResultRepository.findByRunIdAndResultId(runId, a3State.currentResultId());
             a3Res.ifPresent(r -> {
+                if (current.containsKey("agent3")) attachMasking(current.get("agent3"), r, "agent3");
                 if (r.getExecutionStatus() == com.weave.run.entity.ResultExecutionStatus.FAILED) return;
                 try {
                     JsonNode node = objectMapper.readTree(r.getResultPayload());
@@ -647,6 +693,11 @@ public class OrchestrationBridgeService {
                     runId, com.weave.run.entity.ResultExecutionStatus.FAILED);
             if (failure.isPresent()) {
                 try {
+                    String stage = failure.get().getAgentType().wire();
+                    var failed = current.get(stage);
+                    if (failed != null && "FAILED".equals(failed.get("status"))) {
+                        attachMasking(failed, failure.get(), stage);
+                    }
                     String code = objectMapper.readTree(failure.get().getResultPayload()).path("error").path("code").asText();
                     failureCode = code.isBlank() ? null : code;
                     if ("IMPACT_WORKBOOK_MISSING".equals(code)) {
