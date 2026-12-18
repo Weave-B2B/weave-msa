@@ -6,7 +6,14 @@ import java.util.List;
 import java.util.UUID;
 
 /** Admin-only, structural error data. Never expose an entire result payload. */
-public record RunDiagnostics(UUID runId, List<Failure> failures) {
+public record RunDiagnostics(UUID runId, List<Failure> failures, String holdReason, List<Need> a3Needs) {
+    public RunDiagnostics(UUID runId, List<Failure> failures) {
+        this(runId, failures, null, List.of());
+    }
+
+    public record Need(String kind, String topic, String source, boolean blocking,
+                       String target, String questionId, List<String> itemIds) {}
+
     public record Failure(String resultId, String stage, int resultRevision,
                           OffsetDateTime occurredAt, String code, Detail diagnostic) {}
 
