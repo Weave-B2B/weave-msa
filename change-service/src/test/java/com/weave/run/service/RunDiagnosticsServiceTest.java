@@ -79,4 +79,40 @@ class RunDiagnosticsServiceTest {
                 .thenReturn(List.of(result));
         assertThat(service.get(project, request, actor(CompanyRole.ADMIN)).failures().getFirst().diagnostic()).isNull();
     }
+
+    @Test void exposesHoldReasonAndA3NeedsStructurally() throws Exception {
+        var coordinations = mock(RunCoordinationRepository.class);
+        var withCoord = new RunDiagnosticsService(runs, results, coordinations, authorization, mapper);
+        var run = AnalysisRun.create(project, request, member, OffsetDateTime.now());
+        var now = OffsetDateTime.now();
+        run.startAgent(AgentType.AGENT1, now);
+        run.applyCommit(AgentType.AGENT1, "a1-res-1", ResultExecutionStatus.COMPLETED, List.of(), RunStatus.RUNNING, now);
+        run.startAgent(AgentType.AGENT2, now);
+        run.applyCommit(AgentType.AGENT2, "a2-res-1", ResultExecutionStatus.COMPLETED, List.of("a1-res-1"), RunStatus.RUNNING, now);
+        run.startAgent(AgentType.AGENT3, now);
+        run.applyCommit(AgentType.AGENT3, "a3-res-1", ResultExecutionStatus.COMPLETED, List.of("a1-res-1", "a2-res-1"), RunStatus.RUNNING, now);
+        when(runs.findByChangeRequestId(request)).thenReturn(Optional.of(run));
+        when(results.findTop20ByRunIdAndExecutionStatusOrderByCreatedAtDesc(run.getRunId(), ResultExecutionStatus.FAILED))
+                .thenReturn(List.of());
+        var coord = RunCoordination.of(run.getRunId(), "{\"hold_reason\":\"확인 필요 사항에 답하거나 판단을 수정한 뒤 AI 재분석을 눌러 주세요.\"}", "{}", null, now);
+        when(coordinations.findByRunId(run.getRunId())).thenReturn(Optional.of(coord));
+        var a3Result = RunResult.of(run.getRunId(), AgentType.AGENT3, "a3-res-1", 1, ResultExecutionStatus.COMPLETED, List.of(), """
+                {"status":"NEEDS_INPUT","messageText":"PRIVATE",
+                 "needs":[
+                   {"kind":"more_evidence","item_ids":["item-1"],"topic":"기존 권한 검증 범위 재확인","source":"agent3","target":"agent2","blocking":true},
+                   {"kind":"not_required","item_ids":["item-2"],"topic":"참고용 항목","source":"server","target":"none","blocking":false}
+                 ]}
+                """, now);
+        when(results.findByRunIdAndResultId(run.getRunId(), "a3-res-1")).thenReturn(Optional.of(a3Result));
+
+        var diag = withCoord.get(project, request, actor(CompanyRole.ADMIN));
+        assertThat(diag.holdReason()).isEqualTo("확인 필요 사항에 답하거나 판단을 수정한 뒤 AI 재분석을 눌러 주세요.");
+        assertThat(diag.a3Needs()).hasSize(2);
+        assertThat(diag.a3Needs().getFirst().kind()).isEqualTo("more_evidence");
+        assertThat(diag.a3Needs().getFirst().topic()).isEqualTo("기존 권한 검증 범위 재확인");
+        assertThat(diag.a3Needs().getFirst().source()).isEqualTo("agent3");
+        assertThat(diag.a3Needs().getFirst().blocking()).isTrue();
+        assertThat(diag.a3Needs().get(1).blocking()).isFalse();
+        assertThat(mapper.writeValueAsString(diag)).doesNotContain("PRIVATE");
+    }
 }
