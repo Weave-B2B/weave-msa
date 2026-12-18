@@ -13,9 +13,12 @@ import com.weave.run.dto.RunCoordinationDtos.RequestFinalReviewRequest;
 import com.weave.run.dto.RunCoordinationDtos.ReserveLlmAttemptRequest;
 import com.weave.run.dto.RunCoordinationDtos.ResumeRunRequest;
 import com.weave.run.dto.RunCoordinationDtos.SaveCoordinationRequest;
+import com.weave.run.dto.RunCoordinationDtos.WorkerLeaseRequest;
+import com.weave.run.dto.RunCoordinationDtos.WorkerLeaseView;
 import com.weave.run.dto.RunDtos.StateChangeReceipt;
 import com.weave.run.service.RunCoordinationService;
 import com.weave.run.service.RunCoordinationContract;
+import com.weave.run.service.RunWorkerLeaseStore;
 import org.springframework.http.ResponseEntity;
 import jakarta.validation.Valid;
 import java.util.UUID;
@@ -38,9 +41,11 @@ public class InternalRunCoordinationController {
     public static final String ACTOR_HEADER = "X-Actor-Member-Id";
 
     private final RunCoordinationService service;
+    private final RunWorkerLeaseStore workerLeases;
 
-    public InternalRunCoordinationController(RunCoordinationService service) {
+    public InternalRunCoordinationController(RunCoordinationService service, RunWorkerLeaseStore workerLeases) {
         this.service = service;
+        this.workerLeases = workerLeases;
     }
 
     @GetMapping("/coordination")
@@ -119,6 +124,27 @@ public class InternalRunCoordinationController {
                                         @PathVariable UUID runId,
                                         @Valid @RequestBody ResumeRunRequest request) {
         return service.resumeRun(actor(actor), runId, request);
+    }
+
+    /** Run 단위 작업 점유: 다른 작업이 점유 중이면 acquired=false (워커는 나중에 다시 시도한다) */
+    @PostMapping("/worker-lease")
+    public WorkerLeaseView acquireWorkerLease(@PathVariable UUID runId, @Valid @RequestBody WorkerLeaseRequest request) {
+        return new WorkerLeaseView(workerLeases.acquire(runId, request.holderToken(), request.operationId(), ttl(request)));
+    }
+
+    @PostMapping("/worker-lease/renew")
+    public WorkerLeaseView renewWorkerLease(@PathVariable UUID runId, @Valid @RequestBody WorkerLeaseRequest request) {
+        return new WorkerLeaseView(workerLeases.renew(runId, request.holderToken(), ttl(request)));
+    }
+
+    @PostMapping("/worker-lease/release")
+    public WorkerLeaseView releaseWorkerLease(@PathVariable UUID runId, @Valid @RequestBody WorkerLeaseRequest request) {
+        workerLeases.release(runId, request.holderToken());
+        return new WorkerLeaseView(false);
+    }
+
+    private static int ttl(WorkerLeaseRequest request) {
+        return request.ttlSeconds() == null ? 120 : request.ttlSeconds();
     }
 
     private UUID actor(String header) {

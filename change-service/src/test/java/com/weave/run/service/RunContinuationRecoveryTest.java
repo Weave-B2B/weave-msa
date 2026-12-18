@@ -25,12 +25,13 @@ class RunContinuationRecoveryTest {
     final OrchestrationDispatcher dispatcher = mock(OrchestrationDispatcher.class);
     final Clock clock = Clock.systemUTC();
     final com.weave.changerequest.facade.ChangeRequestFacade changeRequests=mock(com.weave.changerequest.facade.ChangeRequestFacade.class);
+    final RunWorkerLeaseStore workerLeases = mock(RunWorkerLeaseStore.class);
     final ObjectMapper mapper = new ObjectMapper();
     final UUID actor=UUID.randomUUID(), project=UUID.randomUUID();
     final AnalysisRun run=AnalysisRun.create(project,UUID.randomUUID(),actor,OffsetDateTime.now(clock));
     final UUID id=run.getRunId();
     final RunContinuationStore.Claim claim=new RunContinuationStore.Claim(id,UUID.randomUUID(),actor,UUID.randomUUID(),1);
-    final RunContinuationRecovery recovery=new RunContinuationRecovery(store,runs,coordination,authorization,ai,dispatcher,clock,changeRequests);
+    final RunContinuationRecovery recovery=new RunContinuationRecovery(store,runs,coordination,authorization,ai,dispatcher,clock,changeRequests,workerLeases);
 
     @BeforeEach void setup() {
         when(store.due()).thenReturn(List.of(id));
@@ -100,6 +101,14 @@ class RunContinuationRecoveryTest {
         verify(dispatcher).dispatch(actor,id,11);
         verify(store).defer(claim,30,null);
     }
+    @Test void runningWorkerJobDefersWithoutDispatchEvenBetweenStages() {
+        // 단계 점유가 비어 있어도(확인 게이트 호출 중) 작업 점유가 있으면 다시 보내지 않는다 (중복 실행 방지)
+        state(RunStatus.RUNNING, null, false, false);
+        when(workerLeases.busy(id)).thenReturn(true);
+        recovery.recover();
+        verify(store).defer(claim, 30, null);
+        verifyNoInteractions(ai, dispatcher);
+    }
     @Test void revokedAuthorizationDoesNotDispatch() {
         doThrow(new IllegalStateException("denied")).when(authorization).assertCanAnalyzeChangeRequest(actor,project);
         recovery.recover();
@@ -121,7 +130,7 @@ class RunContinuationRecoveryTest {
         verify(store).defer(claim, 180, null);
         verify(store, never()).finish(any());
         // 유예 시간이 지난 뒤에도 여전히 idle이면 유실된 메시지 복구를 위해 재발행한다.
-        var custom = new RunContinuationRecovery(store, runs, coordination, authorization, ai, dispatcher, clock, changeRequests, 240);
+        var custom = new RunContinuationRecovery(store, runs, coordination, authorization, ai, dispatcher, clock, changeRequests, workerLeases, 240);
         custom.recover();
         verify(dispatcher).dispatch(actor, id, 11);
         verify(store).defer(claim, 240, null);
