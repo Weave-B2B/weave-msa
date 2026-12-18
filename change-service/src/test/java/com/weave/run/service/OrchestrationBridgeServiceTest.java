@@ -10,6 +10,7 @@ import static org.mockito.Mockito.never;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.weave.changerequest.dto.ChangeRequestSourceContext;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.run.integration.RunAuthorizationGateway;
@@ -76,12 +77,35 @@ class OrchestrationBridgeServiceTest {
 
     @BeforeEach
     void setUp() {
-        objectMapper = new ObjectMapper();
+        objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
         dispatcher = new RecordingDispatcher();
         service = new OrchestrationBridgeService(
                 changeRequestFacade, analysisRunRepository, runResultRepository,
                 authorizationGateway, projectFacade, runStateService,
                 aiOrchestrationClient, objectMapper, dispatcher, runCoordinationService, scopeFacade, com.weave.testing.ReadTransactionTestSupport.manager());
+    }
+
+    @Test
+    void statusReturnsStoredRequesterAndCreationTimeAcrossViewers() {
+        UUID project = UUID.randomUUID();
+        UUID cr = UUID.randomUUID();
+        UUID invitedMember = UUID.randomUUID();
+        UUID owner = UUID.randomUUID();
+        OffsetDateTime createdAt = OffsetDateTime.parse("2026-12-17T23:30:00Z");
+        AnalysisRun run = AnalysisRun.create(project, cr, invitedMember, createdAt);
+        UUID runId = run.getRunId();
+        given(analysisRunRepository.findByChangeRequestId(cr)).willReturn(Optional.of(run));
+        given(aiOrchestrationClient.getSupervisorView(any(), eq(runId.toString())))
+                .willReturn(view(runId, "ready", 1, "RUNNING"));
+        given(authorizationGateway.findMemberName(invitedMember)).willReturn("테스트 팀원");
+
+        for (UUID viewer : List.of(invitedMember, owner)) {
+            var status = service.getStatus(project, cr, viewer);
+            assertThat(status.runCreatedAt()).isEqualTo(createdAt);
+            assertThat(status.runRequestedBy()).isEqualTo(invitedMember);
+            assertThat(status.runRequesterName()).isEqualTo("테스트 팀원");
+        }
+        verify(authorizationGateway, never()).findMemberName(owner);
     }
 
     @Test
@@ -738,6 +762,53 @@ class OrchestrationBridgeServiceTest {
                 .hasMessage("sqs publish failed");
         verify(runCoordinationService, org.mockito.Mockito.times(1))
                 .markContinuationDispatched(any(), any(), org.mockito.ArgumentMatchers.anyInt());
+    }
+
+    @Test
+    @DisplayName("상업 조건 변경 후 RunResult와 동일한 인건비 기반이면 최신 계산 스냅샷을 estimateSummary.pricing에 반영한다")
+    void overlaysLatestCommercialPricingWithoutModifyingRunResult() throws Exception {
+        UUID project = UUID.randomUUID(), cr = UUID.randomUUID(), actor = UUID.randomUUID(), reviewId = UUID.randomUUID();
+        var run = AnalysisRun.create(project, cr, actor, OffsetDateTime.now());
+        var estimateFacade = org.mockito.Mockito.mock(com.weave.estimate.facade.EstimateFacade.class);
+        var field = OrchestrationBridgeService.class.getDeclaredField("estimateFacade");
+        field.setAccessible(true);
+        field.set(service, estimateFacade);
+
+        given(analysisRunRepository.findByChangeRequestId(cr)).willReturn(Optional.of(run));
+        given(analysisRunRepository.findById(run.getRunId())).willReturn(Optional.of(run));
+        given(changeRequestFacade.getCurrentReviewItems(cr))
+                .willReturn(new com.weave.changerequest.dto.CurrentReviewItems(cr, project, reviewId, List.of()));
+        var supervisorView = new SupervisorViewResponse(
+                "waiting_final_review", null, null,
+                new SupervisorViewResponse.RunStateSnapshot(
+                        run.getRunId().toString(), 4, "WAITING_PM_REVIEW",
+                        Map.of("agent3", new SupervisorViewResponse.AgentState("COMPLETED", "a3-res", 1, false))),
+                List.of(), Map.of("agreement", Map.of("body", "초안")), null);
+        given(aiOrchestrationClient.getSupervisorView(actor, run.getRunId().toString())).willReturn(supervisorView);
+
+        ObjectNode a3Payload = objectMapper.createObjectNode();
+        a3Payload.putObject("pricing").put("input_hash", "old-hash").put("supply_amount", 1000000);
+        given(runResultRepository.findByRunIdAndResultId(run.getRunId(), "a3-res"))
+                .willReturn(Optional.of(com.weave.run.entity.RunResult.of(
+                        run.getRunId(), com.weave.run.entity.AgentType.AGENT3, "a3-res", 1,
+                        com.weave.run.entity.ResultExecutionStatus.COMPLETED, List.of(),
+                        objectMapper.writeValueAsString(a3Payload), OffsetDateTime.now())));
+
+        ObjectNode latestPricing = objectMapper.createObjectNode();
+        latestPricing.put("input_hash", "new-vat-hash").put("supply_amount", 909091);
+        var summary = new com.weave.estimate.dto.EstimateDtos.EstimateSummaryResponse(
+                BigDecimal.ONE, Map.of(), BigDecimal.TEN, BigDecimal.TEN, BigDecimal.ZERO, "KRW", List.of(),
+                BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.valueOf(909091), BigDecimal.valueOf(90909),
+                BigDecimal.valueOf(1000000), null, null, latestPricing, null);
+        given(estimateFacade.getEstimateSummary(reviewId, null)).willReturn(summary);
+        given(estimateFacade.hasSameLaborBase(any(), any())).willReturn(true);
+
+        var result = service.getStatus(project, cr, actor);
+
+        assertThat(result.status()).isEqualTo("waiting_final_review");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> pricingMap = (Map<String, Object>) result.estimateSummary().get("pricing");
+        assertThat(pricingMap.get("input_hash")).isEqualTo("new-vat-hash");
     }
 
 }

@@ -15,4 +15,5 @@ public class NotConnectedRunAuthorizationGateway implements RunAuthorizationGate
     public void assertCanShareProjectIntegration(UUID actor, UUID project) { throw unavailable(); }
     public void assertCanReadChangeRequest(UUID actor, UUID project) { throw unavailable(); }
     public void assertCanAnalyzeChangeRequest(UUID actor, UUID project) { throw unavailable(); }
+    public String findMemberName(UUID companyMemberId) { throw unavailable(); }
 }

@@ -1532,9 +1532,13 @@ public class RunCoordinationService {
                 defaultDeliveryImpact.length() > 1000 ? defaultDeliveryImpact.substring(0, 1000) : defaultDeliveryImpact
         );
 
+        String snapshotHash = (hasEstimateLines && summary != null && summary.pricing() != null
+                && summary.pricing().hasNonNull("input_hash"))
+                ? summary.pricing().path("input_hash").asText()
+                : a3Node.path("pricing").path("input_hash").asText(null);
         ProposalResponse proposal = agreementFacade.createProposalVersion(
                 new ProposalCreateRequest(cr.reviewVersionId(), proposalText, totalProposedAmount, "KRW",
-                        a3Node.path("pricing").path("input_hash").asText(null), defaultDetails),
+                        snapshotHash, defaultDetails),
                 actorMemberId
         );
 
@@ -1546,12 +1550,18 @@ public class RunCoordinationService {
 
     /** PM edits use the existing Run and immutable result revision; no extra execution API. */
     @Transactional
-    public void applyEstimateEdit(UUID reviewVersionId,UUID actorMemberId,String reason) {
-        applyEstimateEdit(reviewVersionId,actorMemberId,reason,null);
+    public void applyEstimateEdit(UUID reviewVersionId, UUID actorMemberId, String reason) {
+        applyEstimateEdit(reviewVersionId, actorMemberId, reason, null, false);
     }
 
     @Transactional
     public void applyEstimateEdit(UUID reviewVersionId, UUID actorMemberId, String reason, String expectedInputHash) {
+        applyEstimateEdit(reviewVersionId, actorMemberId, reason, expectedInputHash, false);
+    }
+
+    @Transactional
+    public void applyEstimateEdit(UUID reviewVersionId, UUID actorMemberId, String reason,
+                                  String expectedInputHash, boolean pricingOnly) {
         var review = changeRequestFacade.getReviewContext(reviewVersionId);
         AnalysisRun found = runs.findByChangeRequestId(review.changeRequestId()).orElse(null);
         if (found == null) return; // a standalone estimate has no orchestration to resume
@@ -1570,95 +1580,121 @@ public class RunCoordinationService {
         if (!parseLeases(coord.getExecutionLeases()).isEmpty()) throw invalid("Agent 실행이 끝난 후 수정해주세요.");
         RunResult previous = results.findByRunIdAndResultId(run.getRunId(), previousId).orElseThrow();
         ObjectNode output = (ObjectNode) parse(previous.getResultPayload()).deepCopy();
-        if (expectedInputHash!=null && !expectedInputHash.equals(output.path("pricing").path("input_hash").asText())) throw invalid("계산 입력이 변경되었습니다. 최신 결과에서 다시 수정해주세요.");
-        JsonNode estimates = output.path("estimates");
-        if (!estimates.isArray() || estimates.isEmpty()) throw invalid("수정할 산정 그룹이 없습니다.");
-        // Agent 3 item_ids는 총괄 항목 ID라 견적 라인의 요청 항목 ID와 맞추려면 검토 버전 ID로 바꿔 비교한다.
-        JsonNode reviewEstimates = withReviewItemIds(run, reviewVersionId, output).path("estimates");
+        if (expectedInputHash != null && output.path("pricing").isObject()
+                && !expectedInputHash.equals(output.path("pricing").path("input_hash").asText())) {
+            throw invalid("계산 입력이 변경되었습니다. 최신 결과에서 다시 수정해주세요.");
+        }
         var summary = estimateFacade.getEstimateSummary(reviewVersionId, actorMemberId);
-        Map<Integer, List<com.weave.estimate.dto.EstimateDtos.EstimateLineResponse>> groups = new LinkedHashMap<>();
-        for (var line : summary.lines()) {
-            List<Integer> matches = new ArrayList<>();
-            for (int i = 0; i < estimates.size(); i++) {
-                Set<String> ids = new java.util.HashSet<>();
-                reviewEstimates.get(i).path("item_ids").forEach(id -> ids.add(id.asText()));
-                if (line.itemIds().stream().allMatch(id -> ids.contains(id.toString()))) matches.add(i);
+        if (pricingOnly) {
+            if (summary != null && summary.pricing() != null && summary.pricing().isObject()) {
+                output.set("pricing", summary.pricing().deepCopy());
+                output.put("contract_version", "agent3-run/2");
             }
-            if (matches.size() != 1) throw invalid("공유 작업의 산정 그룹 연결을 확인해주세요.");
-            groups.computeIfAbsent(matches.get(0), key -> new ArrayList<>()).add(line);
-        }
-        for (int i = 0; i < estimates.size(); i++) {
-            ObjectNode estimate = (ObjectNode) estimates.get(i);
-            var lines = groups.get(i);
-            if (lines == null || lines.isEmpty()) throw invalid("산정 그룹의 작업이 누락되었습니다.");
-            var rows = estimate.putArray("lines");
-            BigDecimal md = BigDecimal.ZERO, cost = BigDecimal.ZERO, price = BigDecimal.ZERO;
-            ObjectNode byRole = objectMapper.createObjectNode();
-            for (var line : lines) {
-                ObjectNode row = rows.addObject();
-                row.put("task", line.task()); row.put("role", line.jobRoleCode()); row.put("md", line.estimatedMd()); row.put("billable", !Boolean.FALSE.equals(line.billable()));
-                row.put("assumption", line.assumptions() == null ? "" : line.assumptions());
-                if (line.roleRateId() != null) row.put("role_rate_id", line.roleRateId().toString());
-                if (line.effortRule() != null) row.set("effort_rule", objectMapper.valueToTree(line.effortRule()));
-                if (line.sharedWorkKey() != null) row.put("shared_work_key", line.sharedWorkKey());
-                var linked = row.putArray("item_ids"); line.itemIds().forEach(id -> linked.add(id.toString()));
-                md = md.add(line.estimatedMd());
-                cost = cost.add(line.estimatedMd().multiply(line.internalRateSnapshot()));
-                price = price.add((Boolean.FALSE.equals(line.billable()) ? BigDecimal.ZERO : line.estimatedMd()).multiply(line.sellingRateSnapshot()));
-                byRole.put(line.jobRoleCode(), byRole.path(line.jobRoleCode()).decimalValue().add(line.estimatedMd()));
-            }
-            cost = cost.setScale(0, java.math.RoundingMode.HALF_UP);
-            price = price.setScale(0, java.math.RoundingMode.HALF_UP);
-            ObjectNode totals = (ObjectNode) estimate.path("totals");
-            totals.put("md", md); totals.set("md_by_role", byRole); totals.put("cost", cost); totals.put("price", price);
-            if (price.signum() == 0) totals.putNull("margin");
-            else totals.put("margin", price.subtract(cost).divide(price, 4, java.math.RoundingMode.HALF_UP));
-        }
-        // PM 수정 후에는 이전 pricing·일정 파생값을 버리고 같은 계산기로 다시 만든다(옛 공급가액·부가세가 남지 않게).
-        JsonNode oldPricing = output.path("pricing");
-        com.weave.estimate.dto.CalculationDtos.PreviousInput before = oldPricing.isObject()
-                ? new com.weave.estimate.dto.CalculationDtos.PreviousInput(
-                        oldPricing.hasNonNull("total_md") ? new BigDecimal(oldPricing.path("total_md").asText()) : null,
-                        oldPricing.hasNonNull("supply_amount") ? oldPricing.path("supply_amount").decimalValue() : null)
-                : null;
-        var calculation = estimateFacade.calculateForReview(reviewVersionId, actorMemberId, before);
-        if (calculation != null && calculation.pricing() != null) {
-            ObjectNode pricing = objectMapper.valueToTree(calculation.pricing());
-            if (calculation.snapshot() != null) calculation.snapshot().forEach((k,v) -> pricing.set(k, objectMapper.valueToTree(v)));
-            pricing.put("calculated_at", now().toString());
-            pricing.put("calculated_by", actorMemberId.toString());
-            output.set("pricing", pricing);
-            output.set("schedule_detail", objectMapper.valueToTree(calculation.schedule()));
-            output.put("contract_version", "agent3-run/2");
         } else {
-            output.putNull("pricing");
-            output.putNull("schedule_detail");
+            JsonNode estimates = output.path("estimates");
+            if (!estimates.isArray() || estimates.isEmpty()) throw invalid("수정할 산정 그룹이 없습니다.");
+            // Agent 3 item_ids는 총괄 항목 ID라 견적 라인의 요청 항목 ID와 맞추려면 검토 버전 ID로 바꿔 비교한다.
+            JsonNode reviewEstimates = withReviewItemIds(run, reviewVersionId, output).path("estimates");
+            Map<Integer, List<com.weave.estimate.dto.EstimateDtos.EstimateLineResponse>> groups = new LinkedHashMap<>();
+            for (var line : summary.lines()) {
+                List<Integer> matches = new ArrayList<>();
+                for (int i = 0; i < estimates.size(); i++) {
+                    Set<String> ids = new java.util.HashSet<>();
+                    reviewEstimates.get(i).path("item_ids").forEach(id -> ids.add(id.asText()));
+                    if (line.itemIds().stream().allMatch(id -> ids.contains(id.toString()))) matches.add(i);
+                }
+                if (matches.size() != 1) throw invalid("공유 작업의 산정 그룹 연결을 확인해주세요.");
+                groups.computeIfAbsent(matches.get(0), key -> new ArrayList<>()).add(line);
+            }
+            for (int i = 0; i < estimates.size(); i++) {
+                ObjectNode estimate = (ObjectNode) estimates.get(i);
+                var lines = groups.get(i);
+                if (lines == null || lines.isEmpty()) throw invalid("산정 그룹의 작업이 누락되었습니다.");
+                Map<String, JsonNode> priorLinesByKey = new LinkedHashMap<>();
+                for (JsonNode prior : estimate.path("lines")) {
+                    priorLinesByKey.putIfAbsent(prior.path("task").asText("") + "::" + prior.path("role").asText(""), prior);
+                }
+                var rows = estimate.putArray("lines");
+                BigDecimal md = BigDecimal.ZERO, cost = BigDecimal.ZERO, price = BigDecimal.ZERO;
+                ObjectNode byRole = objectMapper.createObjectNode();
+                for (var line : lines) {
+                    ObjectNode row = rows.addObject();
+                    row.put("task", line.task()); row.put("role", line.jobRoleCode()); row.put("md", line.estimatedMd()); row.put("billable", !Boolean.FALSE.equals(line.billable()));
+                    row.put("assumption", line.assumptions() == null ? "" : line.assumptions());
+                    if (line.roleRateId() != null) row.put("role_rate_id", line.roleRateId().toString());
+                    if (line.effortRule() != null) row.set("effort_rule", objectMapper.valueToTree(line.effortRule()));
+                    if (line.sharedWorkKey() != null) row.put("shared_work_key", line.sharedWorkKey());
+                    JsonNode prior = priorLinesByKey.get(line.task() + "::" + line.jobRoleCode());
+                    if (prior != null) {
+                        if (prior.hasNonNull("schedule_hint")) row.set("schedule_hint", prior.get("schedule_hint").deepCopy());
+                        if (prior.hasNonNull("effort_prediction")) row.set("effort_prediction", prior.get("effort_prediction").deepCopy());
+                    }
+                    var linked = row.putArray("item_ids"); line.itemIds().forEach(id -> linked.add(id.toString()));
+                    md = md.add(line.estimatedMd());
+                    cost = cost.add(line.estimatedMd().multiply(line.internalRateSnapshot()));
+                    price = price.add((Boolean.FALSE.equals(line.billable()) ? BigDecimal.ZERO : line.estimatedMd()).multiply(line.sellingRateSnapshot()));
+                    byRole.put(line.jobRoleCode(), byRole.path(line.jobRoleCode()).decimalValue().add(line.estimatedMd()));
+                }
+                cost = cost.setScale(0, java.math.RoundingMode.HALF_UP);
+                price = price.setScale(0, java.math.RoundingMode.HALF_UP);
+                ObjectNode totals = (ObjectNode) estimate.path("totals");
+                totals.put("md", md); totals.set("md_by_role", byRole); totals.put("cost", cost); totals.put("price", price);
+                if (price.signum() == 0) totals.putNull("margin");
+                else totals.put("margin", price.subtract(cost).divide(price, 4, java.math.RoundingMode.HALF_UP));
+            }
+            // PM 수정 후에는 이전 pricing·일정 파생값을 버리고 같은 계산기로 다시 만든다(옛 공급가액·부가세가 남지 않게).
+            JsonNode oldPricing = output.path("pricing");
+            com.weave.estimate.dto.CalculationDtos.PreviousInput before = oldPricing.isObject()
+                    ? new com.weave.estimate.dto.CalculationDtos.PreviousInput(
+                            oldPricing.hasNonNull("total_md") ? new BigDecimal(oldPricing.path("total_md").asText()) : null,
+                            oldPricing.hasNonNull("supply_amount") ? oldPricing.path("supply_amount").decimalValue() : null)
+                    : null;
+            var calculation = estimateFacade.calculateForReview(reviewVersionId, actorMemberId, before);
+            if (calculation != null && calculation.pricing() != null) {
+                ObjectNode pricing = objectMapper.valueToTree(calculation.pricing());
+                if (calculation.snapshot() != null) calculation.snapshot().forEach((k,v) -> pricing.set(k, objectMapper.valueToTree(v)));
+                pricing.put("calculated_at", now().toString());
+                pricing.put("calculated_by", actorMemberId.toString());
+                output.set("pricing", pricing);
+                output.set("schedule_detail", objectMapper.valueToTree(calculation.schedule()));
+                output.put("contract_version", "agent3-run/2");
+                PmEstimateSyncSupport.recalculatePlanDetail(output, pricing, estimateFacade, objectMapper);
+            } else {
+                output.putNull("pricing");
+                output.putNull("schedule_detail");
+            }
+            estimateFacade.captureCalculation(reviewVersionId, output, actorMemberId);
         }
-        // 엑셀 기반 일정(schedule-v1)은 작업 행의 담당자·선행 관계 제안이 필요해 여기서 다시 만들 수 없다.
-        // 옛 완료일·일정 영향이 새 공수와 함께 남지 않도록 비우고 재산정을 안내한다.
-        if (output.path("plan_detail").path("plan").isObject()) {
-            ObjectNode stalePlan = objectMapper.createObjectNode();
-            stalePlan.put("formula_version", "schedule-v1");
-            stalePlan.putNull("plan");
-            stalePlan.put("unavailable_reason", "PM 공수 수정 후 일정은 다시 계산해야 합니다. 영향 산정을 재실행해주세요.");
-            stalePlan.putArray("unassigned");
-            output.set("plan_detail", stalePlan);
-        }
-        estimateFacade.captureCalculation(reviewVersionId, output, actorMemberId);
         String resultId = "agent3-pm-" + UUID.randomUUID();
         if (!output.path("source").isObject()) throw invalid("산정 출처 정보가 없습니다.");
         ((ObjectNode) output.path("source")).put("pm_edit_id", resultId);
         ((ObjectNode) output.path("source")).put("policy_hash", output.path("pricing").path("policy_hash").asText(null));
         ObjectNode meta = output.path("meta").isObject() ? (ObjectNode) output.path("meta") : output.putObject("meta");
         meta.put("result_id", resultId); meta.put("model", "pm-edit"); meta.put("created_at", now().toString());
-        output.putObject("documents"); output.putNull("draft");
+        // LLM 호출 없이 코드로 문서 초안의 공수·금액·일정 영역을 최신 값으로 동기화하고 Run 대기 상태는 그대로 유지한다.
+        PmEstimateSyncSupport.refreshDocuments(output, resultId, objectMapper);
         OffsetDateTime now = now();
         int revision = run.applyEdit(AgentType.AGENT3, previousId, resultId, previous.getUpstreamResultIds(), now);
-        run.setRunStatus(RunStatus.RUNNING); run.clearPendingReview(now);
+        String nextBundleJson = null;
+        if (run.getStatus() == RunStatus.WAITING_PM_REVIEW) {
+            run.updatePendingReviewTarget(resultId);
+            Map<String, String> bundleIds = new LinkedHashMap<>();
+            if (coord.getReviewBundle() != null) {
+                ReviewBundleView prevBundle = parseReviewBundle(coord.getReviewBundle());
+                if (prevBundle.resultIds() != null) bundleIds.putAll(prevBundle.resultIds());
+            }
+            for (AgentType type : AgentType.values()) {
+                if (run.agent(type).getCurrentResultId() != null) {
+                    bundleIds.put(type.wire(), run.agent(type).getCurrentResultId());
+                }
+            }
+            bundleIds.put(AgentType.AGENT3.wire(), resultId);
+            nextBundleJson = serialize(new ReviewBundleView(bundleIds, payloadFingerprint(output.path("documents"))));
+        }
         results.save(RunResult.of(run.getRunId(), AgentType.AGENT3, resultId, revision,
                 ResultExecutionStatus.COMPLETED, previous.getUpstreamResultIds(), serialize(output), now)
                 .markEdit(actorMemberId, previousId, reason));
-        coord.update(coord.getCoordinationState(), coord.getExecutionLeases(), null, now);
+        coord.update(coord.getCoordinationState(), coord.getExecutionLeases(), nextBundleJson, now);
     }
 
     private static RunStateException invalid(String message) {

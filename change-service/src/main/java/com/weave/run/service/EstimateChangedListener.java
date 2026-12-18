@@ -12,6 +12,7 @@ public class EstimateChangedListener {
 
     @EventListener
     public void onChanged(EstimateChanged change) {
-        coordination.applyEstimateEdit(change.reviewVersionId(), change.actorMemberId(), change.reason(), change.expectedInputHash());
+        coordination.applyEstimateEdit(change.reviewVersionId(), change.actorMemberId(), change.reason(),
+                change.expectedInputHash(), change.pricingOnly());
     }
 }

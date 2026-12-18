@@ -35,6 +35,7 @@ import com.weave.run.entity.RunResult;
 import com.weave.run.entity.RunStatus;
 import com.weave.run.repository.AnalysisRunRepository;
 import com.weave.run.repository.RunResultRepository;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -72,6 +73,9 @@ public class OrchestrationBridgeService {
     private final com.weave.scope.facade.ScopeFacade scopeFacade;
     private final PlatformTransactionManager transactionManager;
     private int continuationDispatchGraceSeconds = 180;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.weave.estimate.facade.EstimateFacade estimateFacade;
 
     @org.springframework.beans.factory.annotation.Autowired
     void setContinuationDispatchGraceSeconds(
@@ -277,11 +281,11 @@ public class OrchestrationBridgeService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public OrchestrationView getStatus(UUID projectId, UUID changeRequestId, UUID actorMemberId) {
         validateAccess(projectId, changeRequestId, actorMemberId);
-        UUID runId = readRunByChangeRequestId(changeRequestId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "해당 변경 요청의 분석 Run이 존재하지 않습니다."))
-                .getRunId();
+        RunSnapshot run = readRunByChangeRequestId(changeRequestId)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "해당 변경 요청의 분석 Run이 존재하지 않습니다."));
+        UUID runId = run.getRunId();
         SupervisorViewResponse supervisorView = aiOrchestrationClient.getSupervisorView(actorMemberId, runId.toString());
-        return buildOrchestrationView(runId, supervisorView);
+        return buildOrchestrationView(runId, supervisorView, run);
     }
 
     /**
@@ -459,9 +463,12 @@ public class OrchestrationBridgeService {
         UUID projectId;
         RunStatus status;
         long stateRevision;
+        OffsetDateTime createdAt;
+        UUID createdBy;
 
         static RunSnapshot from(AnalysisRun run) {
-            return new RunSnapshot(run.getRunId(), run.getProjectId(), run.getStatus(), run.getStateRevision());
+            return new RunSnapshot(run.getRunId(), run.getProjectId(), run.getStatus(), run.getStateRevision(),
+                    run.getCreatedAt(), run.getCreatedBy());
         }
     }
 
@@ -478,6 +485,24 @@ public class OrchestrationBridgeService {
             throw new BusinessException(GlobalErrorCode.INVALID_INPUT);
         }
         authorizationGateway.assertCanReadChangeRequest(actorMemberId, projectId);
+    }
+
+    /** 상업 조건(부가세·할인·할증) 변경분은 RunResult를 재작성하지 않고 최신 계산 스냅샷에서 반영한다. */
+    private void overlayLatestPricing(UUID runId, JsonNode a3Node, Map<String, Object> estimateSummary) {
+        if (estimateFacade == null || !a3Node.path("pricing").isObject()) return;
+        try {
+            Optional<AnalysisRun> run = analysisRunRepository.findById(runId);
+            if (run.isEmpty()) return;
+            CurrentReviewItems current = changeRequestFacade.getCurrentReviewItems(run.get().getChangeRequestId());
+            if (current == null || current.reviewVersionId() == null) return;
+            var summary = estimateFacade.getEstimateSummary(current.reviewVersionId(), null);
+            if (summary != null && summary.pricing() != null
+                    && estimateFacade.hasSameLaborBase(a3Node.path("pricing"), summary.pricing())) {
+                estimateSummary.put("pricing", objectMapper.convertValue(summary.pricing(), Object.class));
+            }
+        } catch (RuntimeException e) {
+            log.warn("최신 상업 조건 스냅샷 반영 생략: runId={}, {}", runId, e.getMessage());
+        }
     }
 
     /** 총괄 항목 ID → 현재 검토 버전 요청 항목 ID. 검토 버전·Run이 없거나 조회에 실패하면 빈 값(화면은 판단 저장을 막는다) */
@@ -499,13 +524,31 @@ public class OrchestrationBridgeService {
     }
 
     private OrchestrationView buildOrchestrationView(UUID runId, SupervisorViewResponse supervisor) {
-        var read = new TransactionTemplate(transactionManager);
-        read.setReadOnly(true);
-        // 모든 호출 경로에서 결과·agents 지연 로딩을 여기서 끝내 요청 항목 ID 매핑까지 같은 읽기 경계로 보장한다.
-        return read.execute(status -> readOrchestrationView(runId, supervisor));
+        return buildOrchestrationView(runId, supervisor, readRunById(runId).orElse(null));
     }
 
-    private OrchestrationView readOrchestrationView(UUID runId, SupervisorViewResponse supervisor) {
+    private OrchestrationView buildOrchestrationView(UUID runId, SupervisorViewResponse supervisor, RunSnapshot run) {
+        String requesterName = resolveRequesterName(run);
+        var read = new TransactionTemplate(transactionManager);
+        read.setReadOnly(true);
+        // 결과·agents 지연 로딩을 같은 읽기 경계에서 처리한다.
+        return read.execute(status -> readOrchestrationView(runId, supervisor, run, requesterName));
+    }
+
+    private String resolveRequesterName(RunSnapshot run) {
+        if (run == null || run.getCreatedBy() == null) {
+            return null;
+        }
+        try {
+            return authorizationGateway.findMemberName(run.getCreatedBy());
+        } catch (BusinessException e) {
+            log.debug("AI 작업 요청자 이름 조회 실패: runId={}", run.getRunId(), e);
+            return null;
+        }
+    }
+
+    private OrchestrationView readOrchestrationView(UUID runId, SupervisorViewResponse supervisor,
+            RunSnapshot run, String requesterName) {
         Map<String, Object> agentStates = new LinkedHashMap<>();
         if (supervisor.state() != null && supervisor.state().agents() != null) {
             supervisor.state().agents().forEach((k, v) -> {
@@ -582,6 +625,7 @@ public class OrchestrationBridgeService {
                     for (String field : List.of("pricing", "plan_detail", "impact_workbook", "work_activity")) {
                         if (node.hasNonNull(field)) estimateSummary.put(field, objectMapper.convertValue(node.get(field), Object.class));
                     }
+                    overlayLatestPricing(runId, node, estimateSummary);
                     if (node.hasNonNull("status")) {
                         estimateSummary.put("resultStatus", node.get("status").asText());
                     }
@@ -629,6 +673,9 @@ public class OrchestrationBridgeService {
                 estimateSummary,
                 supervisor.assumptions() != null ? supervisor.assumptions() : List.of(),
                 failureCode,
+                run == null ? null : run.getCreatedAt(),
+                run == null ? null : run.getCreatedBy(),
+                requesterName,
                 supervisor.todos() != null ? supervisor.todos() : List.of()
         );
     }
