@@ -691,7 +691,7 @@ class RunCoordinationToAgreementIntegrationTest {
         assertThat(after.grandTotal()).isEqualByComparingTo("3300000");
         var run=coordinationService.getCoordinatedRun(actorId,runId);
         ObjectNode raw=(ObjectNode) mapper.readTree(resultRepository.findByRunIdAndResultId(runId,run.state().agents().get("agent3").currentResultId()).orElseThrow().getResultPayload());
-        assertThat(raw.path("documents").isEmpty()).isTrue();
+        assertThat(raw.path("documents").isEmpty()).isFalse();
         assertThat(raw.path("pricing").path("discount_amount").asLong()).isEqualTo(100000L);
         assertThat(raw.path("pricing").path("supply_amount").asLong()).isEqualTo(3000000L);
         // E draft text changes can be reapproved against the supply amount, not the labor subtotal.
@@ -770,5 +770,62 @@ class RunCoordinationToAgreementIntegrationTest {
             agreementItemRepository.saveAndFlush(
                     AgreementItem.create(agr1, UUID.randomUUID(), stableItemKey, "범위2", BigDecimal.valueOf(1000000), ChargeType.PAID));
         }).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    @DisplayName("6. 부가세 등 상업 조건(updatePricing) 변경은 Run 상태·문서·일정을 건드리지 않고 최종 승인까지 일관되게 동작한다")
+    void test6_commercialTermsUpdateDoesNotResetRunAndAllowsFinalApproval() throws Exception {
+        UUID runId = runStateService.create(actorId, new CreateRunRequest(projectId, changeRequestId)).runId();
+        var a1 = coordinationService.acquireExecution(actorId, runId, new AcquireExecutionRequest(AgentType.AGENT1, 0L, "v-a1", 600, false));
+        coordinationService.commitExecution(actorId, runId, new FencedCommitRequest(
+                AgentType.AGENT1, a1.stateRevision(), "v-c1", "a1-res", a1.executionToken(),
+                ResultExecutionStatus.COMPLETED, List.of(), buildRealAgent1Output(), RunStatus.RUNNING));
+        var a2 = coordinationService.acquireExecution(actorId, runId, new AcquireExecutionRequest(AgentType.AGENT2, 2L, "v-a2", 600, false));
+        coordinationService.commitExecution(actorId, runId, new FencedCommitRequest(
+                AgentType.AGENT2, a2.stateRevision(), "v-c2", "a2-res", a2.executionToken(),
+                ResultExecutionStatus.COMPLETED, List.of("a1-res"), buildRealAgent2Output(), RunStatus.RUNNING));
+        var a3 = coordinationService.acquireExecution(actorId, runId, new AcquireExecutionRequest(AgentType.AGENT3, 4L, "v-a3", 600, false));
+        ObjectNode a3Initial = buildRealAgent3Output(5.0, 2500000L, 3500000L, "초기 제안 문안");
+        a3Initial.put("contract_version", "agent3-run/2");
+        a3Initial.putObject("plan_detail").put("formula_version", "schedule-v1")
+                .putObject("plan").put("estimated_end_date", "2026-12-01").put("impact_business_days", 2);
+        coordinationService.commitExecution(actorId, runId, new FencedCommitRequest(
+                AgentType.AGENT3, a3.stateRevision(), "v-c3", "a3-res", a3.executionToken(),
+                ResultExecutionStatus.COMPLETED, List.of("a1-res", "a2-res"), a3Initial, RunStatus.RUNNING));
+
+        ReviewBundleView bundle = new ReviewBundleView(
+                Map.of("agent1", "a1-res", "agent2", "a2-res", "agent3", "a3-res"),
+                coordinationService.payloadFingerprint(a3Initial.path("documents")));
+        coordinationService.requestFinalReview(actorId, runId, new RequestFinalReviewRequest(6L, "v-rev", bundle));
+
+        var before = estimateService.getEstimateSummary(reviewVersionId, actorId);
+        var vatInclusive = new com.weave.estimate.dto.CalculationDtos.AdjustmentsInput(
+                "NOT_ENTERED", null, null, null, null, "INCLUSIVE");
+        var updated = estimateService.updatePricing(
+                reviewVersionId,
+                new com.weave.estimate.dto.CalculationDtos.PricingEdit(
+                        before.pricing().path("input_hash").asText(), vatInclusive, "PM 상업 조건 변경"),
+                actorId);
+
+        assertThat(updated.grandTotal()).isEqualByComparingTo("3500000");
+        assertThat(updated.supplyAmount()).isEqualByComparingTo("3181818");
+        assertThat(updated.vat()).isEqualByComparingTo("318182");
+
+        // Run 상태(WAITING_PM_REVIEW)·일정은 유지되고, Agent3 PM 리비전·문서·reviewBundle은 새 상업 조건으로 갱신된다.
+        CoordinatedRunView runAfterVat = coordinationService.getCoordinatedRun(actorId, runId);
+        assertThat(runAfterVat.state().status()).isEqualTo(RunStatus.WAITING_PM_REVIEW);
+        String editedResultId = runAfterVat.state().agents().get("agent3").currentResultId();
+        assertThat(editedResultId).startsWith("agent3-pm-");
+        assertThat(runAfterVat.reviewBundle().resultIds().get("agent3")).isEqualTo(editedResultId);
+        var savedA3 = mapper.readTree(resultRepository.findByRunIdAndResultId(runId, editedResultId).orElseThrow().getResultPayload());
+        assertThat(savedA3.path("documents").path("agreement").path("body").asText()).contains("초기 제안 문안");
+        assertThat(savedA3.path("plan_detail").path("plan").path("impact_business_days").asInt()).isEqualTo(2);
+
+        // 변경된 부가세 스냅샷으로도 최종 승인 및 협의안 생성이 최신 해시와 일치하게 통과해야 한다.
+        coordinationService.finalReviewDecision(actorId, runId,
+                new FinalReviewDecisionRequest(runAfterVat.state().stateRevision(), "v-app", runAfterVat.reviewBundle(), "PM", "approve"));
+        ProposalVersion proposal = proposalRepository.findByReviewVersionIdOrderByProposalVersionNoDesc(reviewVersionId).get(0);
+        assertThat(proposal.getProposedAmount()).isEqualByComparingTo("3181818");
+        assertThat(proposal.getCalculationSnapshotHash()).isEqualTo(updated.pricing().path("input_hash").asText());
     }
 }

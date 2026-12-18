@@ -405,15 +405,15 @@ class EstimatePersistenceIntegrationTest {
     void pmPatchAutomaticallyRevisesRunAndInvalidatesOldDocuments() throws Exception {
         prepareRealRunAndEdit(true);
         var view = coordination.getCoordinatedRun(actorId, testRunId);
-        assertThat(view.state().status()).isEqualTo(com.weave.run.entity.RunStatus.RUNNING);
+        assertThat(view.state().status()).isEqualTo(com.weave.run.entity.RunStatus.WAITING_PM_REVIEW);
         String editedId = view.state().agents().get("agent3").currentResultId();
         assertThat(editedId).startsWith("agent3-pm-");
         var edited = runResultRepository.findByRunIdAndResultId(testRunId, editedId).orElseThrow();
         var raw = mapper.readTree(edited.getResultPayload());
         assertThat(raw.path("estimates").path(0).path("lines").path(0).path("md").decimalValue()).isEqualByComparingTo("3");
         assertThat(raw.path("source").path("pm_edit_id").asText()).isEqualTo(editedId);
-        assertThat(raw.path("documents").isEmpty()).isTrue();
-        assertThat(view.reviewBundle()).isNull();
+        assertThat(raw.path("documents").isEmpty()).isFalse();
+        assertThat(view.reviewBundle()).isNotNull();
         assertThat(edited.getEditedBy()).isEqualTo(actorId);
         UUID lineId = estimateLineRepository.findByRequestItemId(requestItemId).get(0).getEstimateLineId();
         estimateService.updateEstimateLine(lineId, new EstimateLineUpdateRequest("작업", jobRoleBeId, roleRateBeId,

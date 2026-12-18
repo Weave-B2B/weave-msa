@@ -190,6 +190,13 @@ public class AnalysisRun {
         touch(now);
     }
 
+    /** PM 수정으로 Agent 3 결과가 교체될 때 현재 최종 검토 대상 결과 ID를 함께 갱신한다. */
+    public void updatePendingReviewTarget(String targetResultId) {
+        if (hasPendingReview()) {
+            pendingTargetResultId = targetResultId;
+        }
+    }
+
     public void resolveReview(OffsetDateTime now) {
         resolveReview(now, RunStatus.RUNNING);
     }

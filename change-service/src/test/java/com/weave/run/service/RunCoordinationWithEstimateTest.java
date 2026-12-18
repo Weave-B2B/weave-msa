@@ -724,4 +724,93 @@ class RunCoordinationWithEstimateTest {
         assertThat(receipt.status()).isEqualTo(RunStatus.RUNNING);
         assertThat(run.agent(AgentType.AGENT3).isStale()).isTrue();
     }
+
+    @Test
+    @DisplayName("applyEstimateEdit: WAITING_PM_REVIEW 상태에서 공수·상업 조건 수정 시 Run 상태를 유지하고 문서·reviewBundle을 코드로 갱신한다")
+    void applyEstimateEditPreservesWaitingPmReviewAndRefreshesBundle() throws Exception {
+        AnalysisRun run = AnalysisRun.create(projectId, changeRequestId, actorId, now);
+        UUID id = run.getRunId();
+        advanceAgent(run, AgentType.AGENT1, "res-a1");
+        advanceAgent(run, AgentType.AGENT2, "res-a2");
+        advanceAgent(run, AgentType.AGENT3, "res-a3");
+        run.requestReview(AgentType.AGENT3, "res-a3", "PM 최종 검토 요청", "FINAL_REVIEW", now);
+
+        UUID itemId = UUID.randomUUID();
+        UUID roleId = UUID.randomUUID();
+        UUID rateId = UUID.randomUUID();
+
+        ObjectNode a3 = mapper.createObjectNode();
+        a3.put("status", "IMPACT_DRAFT_READY");
+        a3.putObject("source").put("rate_card_id", UUID.randomUUID().toString());
+        ObjectNode est = a3.putArray("estimates").addObject();
+        est.putArray("item_ids").add(itemId.toString());
+        est.putObject("totals").put("md", 1.0).put("price", 500000).put("cost", 300000);
+        est.putArray("lines").addObject()
+                .put("task", "기능 구현").put("role", "BE").put("md", 1.0).put("billable", true);
+        ObjectNode docs = a3.putObject("documents");
+        docs.putObject("email").put("impact_result_id", "res-a3").put("body",
+                "안녕하세요!\n\n2. 예상 작업 및 공수 (잠정)\n- [BE] 기능 구현: 1 MD\n\n3. 예상 견적 및 일정\n- 총 예상 공수: 1 MD\n- 공급가액: 500,000원 (VAT 별도)\n\n4. 산정 전제 및 요청 조건\n- BE: 조건");
+        docs.putObject("agreement").put("impact_result_id", "res-a3").put("body",
+                "# 변경합의서 초안\n\n예상 작업·공수·고객 제안 금액 (잠정)\n- 기능 구현: 1 MD (가정: 없음)\n\n## 추가 협의 사항\n적용일: 미정");
+
+        ReviewBundleView initialBundle = new ReviewBundleView(
+                Map.of("agent1", "res-a1", "agent2", "res-a2", "agent3", "res-a3"),
+                coordinationService.payloadFingerprint(docs));
+        RunCoordination coord = RunCoordination.of(id, "{}", "{}", mapper.valueToTree(initialBundle).toString(), now);
+
+        given(changeRequestFacade.getReviewContext(reviewVersionId)).willReturn(
+                new com.weave.changerequest.dto.ReviewContext(reviewVersionId, projectId, UUID.randomUUID(), now, changeRequestId, 1, false));
+        given(runs.findByChangeRequestId(changeRequestId)).willReturn(Optional.of(run));
+        given(runs.findForUpdate(id)).willReturn(Optional.of(run));
+        given(changeRequestFacade.getCurrentReviewItems(changeRequestId)).willReturn(
+                new CurrentReviewItems(changeRequestId, projectId, reviewVersionId, List.of(itemId)));
+        given(coordinations.findByRunId(id)).willReturn(Optional.of(coord));
+        given(results.findByRunIdAndResultId(id, "res-a3")).willReturn(Optional.of(
+                RunResult.of(id, AgentType.AGENT3, "res-a3", 1, ResultExecutionStatus.COMPLETED,
+                        List.of("res-a1", "res-a2"), a3.toString(), now)));
+
+        var updatedLine = new com.weave.estimate.dto.EstimateDtos.EstimateLineResponse(
+                UUID.randomUUID(), itemId, roleId, "BE", "기능 구현",
+                BigDecimal.valueOf(2.0), BigDecimal.valueOf(300000), BigDecimal.valueOf(500000),
+                BigDecimal.valueOf(600000), BigDecimal.valueOf(1000000), "조건", null,
+                "DRAFT", "PM 수정", now, actorId, null, null, List.of(itemId), null, true, rateId);
+        ObjectNode newPricing = mapper.createObjectNode();
+        newPricing.put("input_hash", "hash-2").put("total_md", "2").put("labor_price", 1000000)
+                .put("supply_amount", 1000000).put("vat_amount", 100000).put("total_with_vat", 1100000)
+                .put("policy_hash", "pol-1");
+        var summary = new com.weave.estimate.dto.EstimateDtos.EstimateSummaryResponse(
+                BigDecimal.valueOf(2.0), Map.of("BE", BigDecimal.valueOf(2.0)),
+                BigDecimal.valueOf(600000), BigDecimal.valueOf(1000000), BigDecimal.valueOf(0.4), "KRW",
+                List.of(updatedLine), BigDecimal.valueOf(1000000), BigDecimal.ZERO, BigDecimal.ZERO,
+                BigDecimal.valueOf(1000000), BigDecimal.valueOf(100000), BigDecimal.valueOf(1100000),
+                null, null, newPricing, null);
+        given(estimateFacade.getEstimateSummary(reviewVersionId, actorId)).willReturn(summary);
+        given(estimateFacade.calculateForReview(org.mockito.ArgumentMatchers.eq(reviewVersionId), org.mockito.ArgumentMatchers.eq(actorId), any()))
+                .willReturn(new com.weave.estimate.dto.CalculationDtos.CalculationResponse(
+                        "OK", List.of(),
+                        new com.weave.estimate.dto.CalculationDtos.Pricing(
+                                "calc-v1", "KRW", false, UUID.randomUUID().toString(), "8", "CONFIRMED", "CONFIRMED_NONE",
+                                false, List.of(), List.of(), "2", "16", Map.of("BE", "2"),
+                                1000000, 600000, 0, 0, 0, 0, 600000L, 1000000, 0, 1000000, 0, 1000000, "0.10", 100000, 1100000,
+                                400000L, "0.4", "0.6667", "1", 500000L, null),
+                        new com.weave.estimate.dto.CalculationDtos.ScheduleResult(
+                                List.of(), Map.of("BE", 2), "8", true, false, null, null, null, null, null, null, null, null),
+                        Map.of("input_hash", "hash-2", "policy_hash", "pol-1")));
+
+        coordinationService.applyEstimateEdit(reviewVersionId, actorId, "PM 공수 수정", null, false);
+
+        assertThat(run.getStatus()).isEqualTo(RunStatus.WAITING_PM_REVIEW);
+        String newResultId = run.agent(AgentType.AGENT3).getCurrentResultId();
+        assertThat(newResultId).startsWith("agent3-pm-");
+        assertThat(run.getPendingTargetResultId()).isEqualTo(newResultId);
+
+        var bundleCaptor = org.mockito.ArgumentCaptor.forClass(RunResult.class);
+        org.mockito.Mockito.verify(results).save(bundleCaptor.capture());
+        var savedJson = mapper.readTree(bundleCaptor.getValue().getResultPayload());
+        assertThat(savedJson.path("documents").path("email").path("body").asText()).contains("1,000,000원");
+        assertThat(savedJson.path("documents").path("agreement").path("body").asText()).contains("2 MD");
+        var updatedBundle = mapper.readValue(coord.getReviewBundle(), ReviewBundleView.class);
+        assertThat(updatedBundle.resultIds().get("agent3")).isEqualTo(newResultId);
+        assertThat(updatedBundle.documentFingerprint()).isEqualTo(coordinationService.payloadFingerprint(savedJson.path("documents")));
+    }
 }

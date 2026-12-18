@@ -73,6 +73,9 @@ public class OrchestrationBridgeService {
     private final PlatformTransactionManager transactionManager;
     private int continuationDispatchGraceSeconds = 180;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.weave.estimate.facade.EstimateFacade estimateFacade;
+
     @org.springframework.beans.factory.annotation.Autowired
     void setContinuationDispatchGraceSeconds(
             @org.springframework.beans.factory.annotation.Value("${app.ai.continuation-dispatch-grace-seconds:180}")
@@ -480,6 +483,24 @@ public class OrchestrationBridgeService {
         authorizationGateway.assertCanReadChangeRequest(actorMemberId, projectId);
     }
 
+    /** 상업 조건(부가세·할인·할증) 변경분은 RunResult를 재작성하지 않고 최신 계산 스냅샷에서 반영한다. */
+    private void overlayLatestPricing(UUID runId, JsonNode a3Node, Map<String, Object> estimateSummary) {
+        if (estimateFacade == null || !a3Node.path("pricing").isObject()) return;
+        try {
+            Optional<AnalysisRun> run = analysisRunRepository.findById(runId);
+            if (run.isEmpty()) return;
+            CurrentReviewItems current = changeRequestFacade.getCurrentReviewItems(run.get().getChangeRequestId());
+            if (current == null || current.reviewVersionId() == null) return;
+            var summary = estimateFacade.getEstimateSummary(current.reviewVersionId(), null);
+            if (summary != null && summary.pricing() != null
+                    && estimateFacade.hasSameLaborBase(a3Node.path("pricing"), summary.pricing())) {
+                estimateSummary.put("pricing", objectMapper.convertValue(summary.pricing(), Object.class));
+            }
+        } catch (RuntimeException e) {
+            log.warn("최신 상업 조건 스냅샷 반영 생략: runId={}, {}", runId, e.getMessage());
+        }
+    }
+
     /** 총괄 항목 ID → 현재 검토 버전 요청 항목 ID. 검토 버전·Run이 없거나 조회에 실패하면 빈 값(화면은 판단 저장을 막는다) */
     private Map<String, String> requestItemIdsByRunItem(UUID runId) {
         try {
@@ -582,6 +603,7 @@ public class OrchestrationBridgeService {
                     for (String field : List.of("pricing", "plan_detail", "impact_workbook", "work_activity")) {
                         if (node.hasNonNull(field)) estimateSummary.put(field, objectMapper.convertValue(node.get(field), Object.class));
                     }
+                    overlayLatestPricing(runId, node, estimateSummary);
                     if (node.hasNonNull("status")) {
                         estimateSummary.put("resultStatus", node.get("status").asText());
                     }
