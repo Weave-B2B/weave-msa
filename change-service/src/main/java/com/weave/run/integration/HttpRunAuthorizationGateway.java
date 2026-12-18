@@ -1,11 +1,15 @@
 package com.weave.run.integration;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.weave.global.internalapi.InternalApiClient;
 import com.weave.run.exception.RunErrorCode;
 import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Component;
 
 /** 인증 서비스의 실행 권한 내부 API를 실행 처리에 제공한다. */
@@ -45,6 +49,14 @@ public class HttpRunAuthorizationGateway implements RunAuthorizationGateway {
         checkChangePermission(actorMemberId, projectId, "ANALYZE");
     }
 
+    @Override
+    public String findMemberName(UUID companyMemberId) {
+        Map<UUID, MemberName> members = client.post("/internal/v1/auth/members/summaries/query",
+                Map.of("companyMemberIds", List.of(companyMemberId)), new ParameterizedTypeReference<>() {});
+        MemberName member = members.get(companyMemberId);
+        return member == null ? null : member.memberName();
+    }
+
     private void checkProjectPermission(UUID actorMemberId, UUID projectId, String permission) {
         client.postNoContent("/internal/v1/auth/project-permissions/check",
                 new Permission(actorMemberId, projectId, permission));
@@ -60,4 +72,7 @@ public class HttpRunAuthorizationGateway implements RunAuthorizationGateway {
 
     private record Action(UUID companyMemberId, UUID projectId, String action) {
     }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private record MemberName(String memberName) {}
 }

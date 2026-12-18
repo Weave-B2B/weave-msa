@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.weave.common.ai.dto.agent1.Agent1Request;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -152,7 +153,10 @@ public class OrchestrationDtos {
             Map<String, Object> latestScopeAnalysis,
             Map<String, Object> estimateSummary,
             List<JsonNode> assumptions,
-            String failureCode
+            String failureCode,
+            OffsetDateTime runCreatedAt,
+            UUID runRequestedBy,
+            String runRequesterName
     ) {
         public OrchestrationView(
                 UUID runId,
@@ -167,7 +171,8 @@ public class OrchestrationDtos {
                 Map<String, Object> latestScopeAnalysis,
                 Map<String, Object> estimateSummary
         ) {
-            this(runId, status, action, reason, stateRevision, agentStates, questions, documents, items, latestScopeAnalysis, estimateSummary, List.of(), null);
+            this(runId, status, action, reason, stateRevision, agentStates, questions, documents, items,
+                    latestScopeAnalysis, estimateSummary, List.of(), null, null, null, null);
         }
     }
 }

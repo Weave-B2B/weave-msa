@@ -10,6 +10,7 @@ import static org.mockito.Mockito.never;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.weave.changerequest.dto.ChangeRequestSourceContext;
 import com.weave.changerequest.facade.ChangeRequestFacade;
 import com.weave.run.integration.RunAuthorizationGateway;
@@ -76,12 +77,35 @@ class OrchestrationBridgeServiceTest {
 
     @BeforeEach
     void setUp() {
-        objectMapper = new ObjectMapper();
+        objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
         dispatcher = new RecordingDispatcher();
         service = new OrchestrationBridgeService(
                 changeRequestFacade, analysisRunRepository, runResultRepository,
                 authorizationGateway, projectFacade, runStateService,
                 aiOrchestrationClient, objectMapper, dispatcher, runCoordinationService, scopeFacade, com.weave.testing.ReadTransactionTestSupport.manager());
+    }
+
+    @Test
+    void statusReturnsStoredRequesterAndCreationTimeAcrossViewers() {
+        UUID project = UUID.randomUUID();
+        UUID cr = UUID.randomUUID();
+        UUID invitedMember = UUID.randomUUID();
+        UUID owner = UUID.randomUUID();
+        OffsetDateTime createdAt = OffsetDateTime.parse("2026-12-17T23:30:00Z");
+        AnalysisRun run = AnalysisRun.create(project, cr, invitedMember, createdAt);
+        UUID runId = run.getRunId();
+        given(analysisRunRepository.findByChangeRequestId(cr)).willReturn(Optional.of(run));
+        given(aiOrchestrationClient.getSupervisorView(any(), eq(runId.toString())))
+                .willReturn(view(runId, "ready", 1, "RUNNING"));
+        given(authorizationGateway.findMemberName(invitedMember)).willReturn("테스트 팀원");
+
+        for (UUID viewer : List.of(invitedMember, owner)) {
+            var status = service.getStatus(project, cr, viewer);
+            assertThat(status.runCreatedAt()).isEqualTo(createdAt);
+            assertThat(status.runRequestedBy()).isEqualTo(invitedMember);
+            assertThat(status.runRequesterName()).isEqualTo("테스트 팀원");
+        }
+        verify(authorizationGateway, never()).findMemberName(owner);
     }
 
     @Test
