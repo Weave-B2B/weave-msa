@@ -389,7 +389,7 @@ public class RunCoordinationService {
                             added.add(entry.getValue());
                         }
                     }
-                    if (newQ.size() > 4 || added.stream().anyMatch(q -> !"open".equals(q.path("status").asText()) || !q.path("answer").isNull())) {
+                    if (!questionsWithinLimits(newQ, added)) {
                         throw invalid("At most four new, unanswered questions per request version");
                     }
 
@@ -643,6 +643,28 @@ public class RunCoordinationService {
         String slot = question.path("slot").asText("");
         if (slot.isBlank()) slot = question.path("field").asText("");
         return slot.startsWith("effort_condition_") || slot.startsWith("rate_grade_");
+    }
+
+    static final int MAX_QUESTIONS_PER_VERSION = 4;
+    static final int MAX_OPEN_QUESTIONS = 4;
+    static final int MAX_REQUIRED_QUESTIONS_TOTAL = 8;
+
+    /**
+     * 질문 게시 한도 (AI run_coordination.questions_within_limits와 같은 규칙).
+     * 요청 버전당 질문은 4개까지다. 다만 진행에 필수인 후속 질문(policy.block_level != none)은
+     * 열린 질문이 4개 이하일 때 전체 8개까지 추가할 수 있다. 앞선 질문이 4칸을 모두 써서
+     * 필수 확인 사항을 물을 수 없게 되어 보류를 해제할 방법이 사라지는 것을 막는다.
+     */
+    static boolean questionsWithinLimits(Map<String, JsonNode> newQ, List<JsonNode> added) {
+        if (added.stream().anyMatch(q -> !"open".equals(q.path("status").asText()) || !q.path("answer").isNull())) {
+            return false;
+        }
+        if (newQ.size() <= MAX_QUESTIONS_PER_VERSION) {
+            return true;
+        }
+        long open = newQ.values().stream().filter(q -> "open".equals(q.path("status").asText("open"))).count();
+        return newQ.size() <= MAX_REQUIRED_QUESTIONS_TOTAL && open <= MAX_OPEN_QUESTIONS
+                && added.stream().allMatch(q -> !"none".equals(q.path("policy").path("block_level").asText("none")));
     }
 
     private void validateQuestionPolicy(JsonNode question) {

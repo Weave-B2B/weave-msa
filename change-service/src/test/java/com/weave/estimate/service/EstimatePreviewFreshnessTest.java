@@ -63,8 +63,9 @@ class EstimatePreviewFreshnessTest {
         calculator = calculator("CONFIRMED");
         ReflectionTestUtils.setField(estimates, "calculationService", calculator);
         ReflectionTestUtils.setField(estimates, "calculationSnapshots", snapshots);
+        // 원가를 모르는 별도 항목으로 잠정 견적을 만든다(정책 상태·경비 미입력은 잠정 사유가 아니다).
         var result = calculator.calculate(new CalculationRequest(cardId.toString(), projectId.toString(),
-                List.of(new LineInput("L1", "BE", new BigDecimal("2"), null, null)), null, null));
+                List.of(new LineInput("L1", "BE", new BigDecimal("2"), null, null)), new com.weave.estimate.dto.CalculationDtos.AdjustmentsInput("CONFIRMED_NONE", null, List.of(new com.weave.estimate.dto.CalculationDtos.SeparateItemInput("별도 항목", new BigDecimal("100000"), null)), null), null));
         pricing = mapper.valueToTree(result.pricing());
         result.snapshot().forEach((key, value) -> pricing.set(key, mapper.valueToTree(value)));
         var stored = EstimateCalculationSnapshot.create(reviewId, pricing.path("input_hash").asText(),
