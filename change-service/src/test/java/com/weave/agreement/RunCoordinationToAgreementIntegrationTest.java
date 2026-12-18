@@ -811,18 +811,19 @@ class RunCoordinationToAgreementIntegrationTest {
         assertThat(updated.supplyAmount()).isEqualByComparingTo("3181818");
         assertThat(updated.vat()).isEqualByComparingTo("318182");
 
-        // Run 상태(WAITING_PM_REVIEW)·Agent3 결과 ID·문서·일정이 초기화되지 않아야 한다.
+        // Run 상태(WAITING_PM_REVIEW)·일정은 유지되고, Agent3 PM 리비전·문서·reviewBundle은 새 상업 조건으로 갱신된다.
         CoordinatedRunView runAfterVat = coordinationService.getCoordinatedRun(actorId, runId);
         assertThat(runAfterVat.state().status()).isEqualTo(RunStatus.WAITING_PM_REVIEW);
-        assertThat(runAfterVat.state().agents().get("agent3").currentResultId()).isEqualTo("a3-res");
-        assertThat(runAfterVat.reviewBundle()).isEqualTo(bundle);
-        var savedA3 = mapper.readTree(resultRepository.findByRunIdAndResultId(runId, "a3-res").orElseThrow().getResultPayload());
-        assertThat(savedA3.path("documents").path("agreement").path("body").asText()).isEqualTo("초기 제안 문안");
+        String editedResultId = runAfterVat.state().agents().get("agent3").currentResultId();
+        assertThat(editedResultId).startsWith("agent3-pm-");
+        assertThat(runAfterVat.reviewBundle().resultIds().get("agent3")).isEqualTo(editedResultId);
+        var savedA3 = mapper.readTree(resultRepository.findByRunIdAndResultId(runId, editedResultId).orElseThrow().getResultPayload());
+        assertThat(savedA3.path("documents").path("agreement").path("body").asText()).contains("초기 제안 문안");
         assertThat(savedA3.path("plan_detail").path("plan").path("impact_business_days").asInt()).isEqualTo(2);
 
         // 변경된 부가세 스냅샷으로도 최종 승인 및 협의안 생성이 최신 해시와 일치하게 통과해야 한다.
         coordinationService.finalReviewDecision(actorId, runId,
-                new FinalReviewDecisionRequest(runAfterVat.state().stateRevision(), "v-app", bundle, "PM", "approve"));
+                new FinalReviewDecisionRequest(runAfterVat.state().stateRevision(), "v-app", runAfterVat.reviewBundle(), "PM", "approve"));
         ProposalVersion proposal = proposalRepository.findByReviewVersionIdOrderByProposalVersionNoDesc(reviewVersionId).get(0);
         assertThat(proposal.getProposedAmount()).isEqualByComparingTo("3181818");
         assertThat(proposal.getCalculationSnapshotHash()).isEqualTo(updated.pricing().path("input_hash").asText());
