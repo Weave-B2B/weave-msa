@@ -72,6 +72,11 @@ public record ReviewItemsResponse(
             return ItemIntents.isAnalysisTarget(itemType, intent);
         }
 
+        /** 고객 답장에 PM 회신이 필요한 항목인지 (#147) */
+        public boolean needsReply() {
+            return ItemIntents.needsReply(itemType, intent);
+        }
+
         public boolean retired() {
             return retiredAt != null;
         }

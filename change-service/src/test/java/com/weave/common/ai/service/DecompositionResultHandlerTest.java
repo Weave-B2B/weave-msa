@@ -136,7 +136,7 @@ class DecompositionResultHandlerTest {
         handler.onCompleted(aiAnalysisId, reviewVersionId, output("READY"));
 
         verify(eventPublisher).publishEvent(new DecompositionCompletedEvent(
-                projectId, changeRequestId, reviewVersionId, requestedBy, 1));
+                projectId, changeRequestId, reviewVersionId, requestedBy, 1, 0));
     }
 
     @Test

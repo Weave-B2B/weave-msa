@@ -57,6 +57,15 @@ class MailDecompositionListenerTest {
     }
 
     @Test
+    void 회신_항목만_있어도_오케스트레이션을_시작한다() {
+        when(orchestration.hasRun(crId)).thenReturn(false);
+
+        listener.onCompleted(new DecompositionCompletedEvent(projectId, crId, UUID.randomUUID(), memberId, 0, 1));
+
+        verify(orchestration).start(projectId, crId, memberId);
+    }
+
+    @Test
     void function_항목이_있으면_오케스트레이션을_시작한다() {
         listener.onCompleted(event(2));
 

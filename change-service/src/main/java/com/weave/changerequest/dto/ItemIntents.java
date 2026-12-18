@@ -43,6 +43,21 @@ public final class ItemIntents {
         return SCOPE_INTENTS.contains(intent.trim().toLowerCase(Locale.ROOT));
     }
 
+    /** PM이 회신 내용을 줘야 하는 의도 (AI todos.reply_label과 같은 규칙, #147) */
+    static final Set<String> REPLY_INTENTS = Set.of("status_check", "schedule", "estimate_only");
+
+    /**
+     * 고객 답장에 PM 회신이 필요한 항목인지: 진행 현황·일정 조율·가격 문의, 범위 판정 대상이 아닌 확인문의(일정·의존 대상).
+     * 범위 판정 대상이 없어도 이런 항목이 있으면 답장을 만들기 위해 오케스트레이션을 시작한다.
+     */
+    public static boolean needsReply(String itemType, String intent) {
+        String value = intent == null ? "" : intent.trim().toLowerCase(Locale.ROOT);
+        if (REPLY_INTENTS.contains(value)) {
+            return true;
+        }
+        return "confirmation".equals(value) && !isScopeTarget(itemType, intent);
+    }
+
     /** AI ② 입력 items로 보낼 항목인지. intent 없는 이전 항목은 function만 보낸다(기존 C-01 동작) */
     public static boolean isAnalysisTarget(String itemType, String intent) {
         if (intent == null || intent.isBlank()) {

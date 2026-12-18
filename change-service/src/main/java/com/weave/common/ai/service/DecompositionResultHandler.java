@@ -95,12 +95,13 @@ public class DecompositionResultHandler implements AiResultHandler {
                     requestedBy, new SaveRequestItemsRequest(draft.itemRevision(), "AI Agent 1 요청 구조화 자동 반영", items));
         }
         changeRequestFacade.updateSourceAnalysis(review.changeRequestId(), reference, response.summary(), response.title());
-        // 범위 판정 대상 수 (#127): 기능 확인·변경·결함 항목. 일정·견적·알림만 있는 메일은 자동 분석하지 않는다
-        int functionCount = (int) changeRequestFacade.getReviewItems(reviewVersionId).items().stream()
-                .filter(ReviewItemsResponse.Item::scopeTarget)
-                .count();
+        // 범위 판정 대상 수 (#127): 기능 확인·변경·결함 항목
+        // PM 회신 항목 수 (#147): 진행 현황·일정 조율 등. 견적·알림만 있는 메일은 자동 분석하지 않는다
+        var savedItems = changeRequestFacade.getReviewItems(reviewVersionId).items();
+        int functionCount = (int) savedItems.stream().filter(ReviewItemsResponse.Item::scopeTarget).count();
+        int replyCount = (int) savedItems.stream().filter(ReviewItemsResponse.Item::needsReply).count();
         eventPublisher.publishEvent(new DecompositionCompletedEvent(review.projectId(), review.changeRequestId(),
-                reviewVersionId, requestedBy, functionCount));
+                reviewVersionId, requestedBy, functionCount, replyCount));
         log.info("Agent 1 분석 결과 반영 완료: aiAnalysisId={}, reviewVersionId={}, itemsSaved={}",
                 aiAnalysisId, reviewVersionId, items.size());
     }
