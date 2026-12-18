@@ -12,10 +12,10 @@ public record ChunkResponse(
         String paragraphRef,
         Integer startOffset,
         Integer endOffset,
-        String chunkOrigin
+        String chunkOrigin, String heading, com.fasterxml.jackson.databind.JsonNode masking
 ) {
     public static ChunkResponse from(DocumentChunk c) {
         return new ChunkResponse(c.getDocumentChunkId(), c.getChunkText(), c.getPageNumber(), c.getParagraphRef(),
-                c.getStartOffset(), c.getEndOffset(), c.getChunkOrigin());
+                c.getStartOffset(), c.getEndOffset(), c.getChunkOrigin(), c.getHeading(), c.getMaskingReport());
     }
 }

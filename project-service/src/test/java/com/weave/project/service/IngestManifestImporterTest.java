@@ -53,7 +53,7 @@ class IngestManifestImporterTest {
                   {"chunkId":"%s","sectionId":"SOW-01","heading":"01. 범위","text":"회원가입 포함","pageStart":1,"pageEnd":1,
                    "lineStart":3,"lineEnd":4,"startOffset":10,"endOffset":30,"featureId":null,"textSha256":"x"},
                   {"chunkId":"%s","sectionId":"SOW-02","heading":"02. 제외","text":"배송 연동 제외","pageStart":2,"pageEnd":2,
-                   "lineStart":1,"lineEnd":2,"startOffset":40,"endOffset":60}]}
+                   "lineStart":1,"lineEnd":2,"startOffset":40,"endOffset":60,"masking":{"status":"OFF"}}]}
                 """.formatted(req, dv, chunkA, chunkB);
     }
 
@@ -80,6 +80,7 @@ class IngestManifestImporterTest {
         DocumentChunk c = saved.getValue().get(0);
         assertThat(c.getDocumentChunkId()).isEqualTo(chunkB);
         assertThat(c.getParagraphRef()).isEqualTo("SOW-02");
+        assertThat(com.weave.project.dto.ChunkResponse.from(c).masking().path("status").asText()).isEqualTo("OFF");
         assertThat(c.getHeading()).isEqualTo("02. 제외");
         assertThat(c.getPageNumber()).isEqualTo(2);
         assertThat(c.getLineEnd()).isEqualTo(2);

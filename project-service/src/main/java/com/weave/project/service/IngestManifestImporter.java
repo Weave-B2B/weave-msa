@@ -60,14 +60,24 @@ public class IngestManifestImporter {
                 throw invalid("청크 ID·원문 누락");
             }
         }
+        var incoming = chunks.stream().collect(java.util.stream.Collectors.toMap(Manifest.Chunk::chunkId, x -> x));
         Set<UUID> existing = new HashSet<>();
         documentChunkRepository.findAllById(chunks.stream().map(Manifest.Chunk::chunkId).toList())
-                .forEach(c -> existing.add(c.getDocumentChunkId()));
+                .forEach(c -> {
+                    var row = incoming.get(c.getDocumentChunkId());
+                    if (!version.getDocumentVersionId().equals(c.getDocumentVersion().getDocumentVersionId())
+                            || !java.util.Objects.equals(row.text(), c.getChunkText())
+                            || !java.util.Objects.equals(row.heading(), c.getHeading())) {
+                        throw invalid("청크 버전 또는 내용 불일치");
+                    }
+                    c.recordMasking(row.masking());
+                    existing.add(c.getDocumentChunkId());
+                });
         List<DocumentChunk> fresh = chunks.stream()
                 .filter(c -> !existing.contains(c.chunkId()))
                 .map(c -> DocumentChunk.createIndexed(c.chunkId(), version, c.sectionId(), c.heading(), c.text(),
                         c.pageStart(), c.pageEnd(), c.lineStart(), c.lineEnd(), c.startOffset(), c.endOffset(),
-                        manifest.extractionVersion()))
+                        manifest.extractionVersion()).recordMasking(c.masking()))
                 .toList();
         documentChunkRepository.saveAll(fresh);
         log.info("[색인 결과] 청크 저장. documentVersionId={}, 새 청크={}, 기존={}",
@@ -107,7 +117,7 @@ public class IngestManifestImporter {
     record Manifest(UUID requestId, UUID documentVersionId, String extractionVersion, List<Chunk> chunks) {
         @JsonIgnoreProperties(ignoreUnknown = true)
         record Chunk(UUID chunkId, String sectionId, String heading, String text, Integer pageStart, Integer pageEnd,
-                     Integer lineStart, Integer lineEnd, Integer startOffset, Integer endOffset) {
+                     Integer lineStart, Integer lineEnd, Integer startOffset, Integer endOffset, com.fasterxml.jackson.databind.JsonNode masking) {
         }
     }
 }

@@ -11,6 +11,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * 문서 자동 등록 판단을 AI 서버에 요청한다 — POST {app.ai-server.base-url}/internal/v1/document-registration-judgments.
@@ -51,13 +52,13 @@ public class DocumentRegistrationAiClient {
     public record AiJudgment(String subtype, String subtypeConfidence, String title, String docNumber,
                              String versionLabel, String effectiveDate, Boolean draftOrUnapproved,
                              String draftEvidence, String link, String linkDocumentId, String linkConfidence,
-                             String reason, Boolean scanned) {
+                             String reason, Boolean scanned, com.fasterxml.jackson.databind.JsonNode masking) {
     }
 
     /** 실패(연결·시간 초과·5xx)는 예외로 올린다. 호출한 쪽이 "판단 실패"로 바꾼다 */
-    public Optional<AiJudgment> judge(String objectKey, String mimeType, String filename, List<ArchiveDocument> archive) {
+    public Optional<AiJudgment> judge(UUID projectId, String objectKey, String mimeType, String filename, List<ArchiveDocument> archive) {
         if (!enabled()) return Optional.empty();
-        Map<String, Object> body = Map.of("objectKey", objectKey, "mimeType", mimeType, "filename", filename,
+        Map<String, Object> body = Map.of("projectId", projectId, "objectKey", objectKey, "mimeType", mimeType, "filename", filename,
                 "archive", archive);
         return Optional.ofNullable(restClient.post()
                 .uri(baseUrl + PATH)
@@ -79,13 +80,14 @@ public class DocumentRegistrationAiClient {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record AiRecommendation(List<DocAssessment> documents, String summary) {
+    public record AiRecommendation(List<DocAssessment> documents, String summary, com.fasterxml.jackson.databind.JsonNode masking) {
     }
 
     /** 문서마다 같은 프로젝트인지·합의됐는지·효력일·한 줄 이유. 실패는 예외로 올린다 — 부른 쪽이 규칙만으로 추천한다 */
-    public Optional<AiRecommendation> recommend(String projectName, String customerName, List<RecommendCandidate> candidates) {
+    public Optional<AiRecommendation> recommend(UUID projectId, String projectName, String customerName, List<RecommendCandidate> candidates) {
         if (!enabled()) return Optional.empty();
         Map<String, Object> body = new java.util.HashMap<>();
+        body.put("projectId", projectId);
         body.put("projectName", projectName);
         body.put("customerName", customerName);
         body.put("candidates", candidates);

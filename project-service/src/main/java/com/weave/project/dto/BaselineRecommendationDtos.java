@@ -88,7 +88,12 @@ public final class BaselineRecommendationDtos {
             /** 지금 기준선과 달라진 점이 없음 */
             boolean unchanged,
             /** AI 판단을 못 해서 규칙만으로 만든 추천 */
-            boolean aiAvailable
+            boolean aiAvailable,
+            com.fasterxml.jackson.databind.JsonNode masking
     ) {
+        public RecommendationResponse withMasking(com.fasterxml.jackson.databind.JsonNode report) {
+            return new RecommendationResponse(baseBaselineId, baseBaselineNo, included, excluded, candidates,
+                    missing, summary, suggestedEffectiveDate, effectiveDateReason, unchanged, aiAvailable, report);
+        }
     }
 }

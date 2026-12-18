@@ -27,6 +27,15 @@ public class DocumentChunk {
     @Column(name = "chunk_text", nullable = false, columnDefinition = "text")
     private String chunkText;
 
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON)
+    @Column(name = "masking_report", columnDefinition = "jsonb")
+    private com.fasterxml.jackson.databind.JsonNode maskingReport;
+
+    public DocumentChunk recordMasking(com.fasterxml.jackson.databind.JsonNode report) {
+        this.maskingReport = report;
+        return this;
+    }
+
     @Column(name = "page_number")
     private Integer pageNumber;
 
