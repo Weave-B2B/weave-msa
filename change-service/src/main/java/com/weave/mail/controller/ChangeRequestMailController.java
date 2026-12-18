@@ -45,7 +45,9 @@ public class ChangeRequestMailController {
             @NotBlank @Size(max = 300) @Pattern(regexp = "[^\\r\\n]*") String subject,
             @NotBlank @Size(max = 20000) String body,
             @NotBlank @Size(max = 100) @Pattern(regexp = "[A-Za-z0-9_.:-]+") String idempotencyKey,
-            @Valid QuotationRef quotation
+            @Valid QuotationRef quotation,
+            // PM이 이번 답장에서 빼기로 한 할 일 ID (todos[].todo_id). 나머지 할 일이 남아 있으면 발송을 막는다
+            @Size(max = 100) List<@NotBlank @Size(max = 300) String> skippedTodoIds
     ) {}
 
     @PostMapping("/gmail-drafts")
@@ -73,7 +75,8 @@ public class ChangeRequestMailController {
                 request.subject(),
                 request.body(),
                 request.idempotencyKey(),
-                request.quotation()
+                request.quotation(),
+                request.skippedTodoIds()
         );
     }
 

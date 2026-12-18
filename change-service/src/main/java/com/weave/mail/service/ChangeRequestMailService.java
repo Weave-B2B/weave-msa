@@ -12,10 +12,15 @@ import com.weave.global.exception.GlobalErrorCode;
 import com.weave.mail.entity.ChangeRequestMailReply;
 import com.weave.mail.entity.ChangeRequestMailReply.Status;
 import com.weave.mail.facade.GmailDraftFacade;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.weave.mail.exception.MailErrorCode;
 import com.weave.mail.repository.ChangeRequestMailReplyRepository;
+import com.weave.run.facade.OrchestrationFacade;
 import com.weave.mail.service.ChangeRequestMailReplyStore.Reservation;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -36,6 +41,7 @@ public class ChangeRequestMailService {
     private final ChangeRequestMailReplyRepository replyRepository;
     private final ProposalMailAttachmentFacade quotationAttachments;
     private final com.weave.agreement.facade.AgreementFacade agreementFacade;
+    private final OrchestrationFacade orchestrationFacade;
 
     public record DraftResult(String draftId, String threadId) {}
 
@@ -101,9 +107,16 @@ public class ChangeRequestMailService {
     public SendResult sendReply(CurrentMember member, UUID projectId, UUID changeRequestId,
             String to, String subject, String body, String idempotencyKey,
             QuotationRef quotation) {
+        return sendReply(member, projectId, changeRequestId, to, subject, body, idempotencyKey, quotation, null);
+    }
+
+    public SendResult sendReply(CurrentMember member, UUID projectId, UUID changeRequestId,
+            String to, String subject, String body, String idempotencyKey,
+            QuotationRef quotation, Collection<String> skippedTodoIds) {
         verifyAccess(member, projectId, changeRequestId, ChangeRequestAction.UPDATE);
         // 연결·권한·토큰 만료 여부를 먼저 확인해 불필요한 발송 이력을 남기지 않는다.
         gmailDraftFacade.requireCompose(member.companyMemberId());
+        requireTodosDone(member, projectId, changeRequestId, skippedTodoIds);
 
         String normalizedTo = to.strip();
         String normalizedSubject = subject.strip();
@@ -194,6 +207,30 @@ public class ChangeRequestMailService {
     public AttachmentView attachment(CurrentMember member, UUID projectId, UUID changeRequestId) {
         verifyAccess(member, projectId, changeRequestId, ChangeRequestAction.READ);
         return quotationAttachments.view(member, projectId, changeRequestId);
+    }
+
+    /**
+     * 하나로 합친 답장에서 빠지는 산출물이 없도록, 끝나지 않은 할 일이 있으면 발송을 막는다 (#208).
+     * PM이 뺀 할 일은 제외한다. 할 일을 조회하지 못하면(AI 장애) 발송은 막지 않는다: PM이 본문을 직접 확인해 보낸다.
+     */
+    private void requireTodosDone(CurrentMember member, UUID projectId, UUID changeRequestId,
+            Collection<String> skippedTodoIds) {
+        List<JsonNode> open;
+        try {
+            open = orchestrationFacade.openTodos(projectId, changeRequestId, member.companyMemberId());
+        } catch (RuntimeException e) {
+            log.warn("답장 발송 전 할 일 조회 실패, 확인 없이 진행: changeRequestId={}", changeRequestId, e);
+            return;
+        }
+        Set<String> skipped = skippedTodoIds == null ? Set.of() : Set.copyOf(skippedTodoIds);
+        List<String> remaining = open.stream()
+                .filter(todo -> !skipped.contains(todo.path("todo_id").asText()))
+                .map(todo -> todo.path("title").asText())
+                .toList();
+        if (!remaining.isEmpty()) {
+            throw new BusinessException(MailErrorCode.TODOS_PENDING,
+                    "답장 전에 끝나지 않은 할 일이 있습니다: " + String.join(", ", remaining));
+        }
     }
 
     private void verifyAccess(CurrentMember member, UUID projectId, UUID changeRequestId, ChangeRequestAction action) {

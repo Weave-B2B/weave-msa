@@ -1,5 +1,6 @@
 package com.weave.run.facade;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.weave.run.dto.orchestration.OrchestrationDtos.TriggerRequest;
 import com.weave.run.entity.AgentStatus;
 import com.weave.run.repository.AnalysisRunRepository;
@@ -7,6 +8,7 @@ import com.weave.run.service.OrchestrationBridgeService;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -48,6 +50,16 @@ public class OrchestrationFacade {
         return analysisRunRepository.findStatuses(changeRequestIds).stream()
                 .collect(Collectors.toMap(AnalysisRunRepository.RunStatusView::getChangeRequestId,
                         view -> view.getStatus().name(), (first, ignored) -> first));
+    }
+
+    /** 고객 답장 발송 전 확인: 끝나지 않은 할 일(todos, status != done). Run이 없으면 빈 목록 (#208) */
+    public List<JsonNode> openTodos(UUID projectId, UUID changeRequestId, UUID actorMemberId) {
+        if (analysisRunRepository.findByChangeRequestId(changeRequestId).isEmpty()) {
+            return List.of();
+        }
+        List<JsonNode> todos = orchestrationBridgeService.getStatus(projectId, changeRequestId, actorMemberId).todos();
+        return todos == null ? List.of()
+                : todos.stream().filter(todo -> !"done".equals(todo.path("status").asText())).toList();
     }
 
     /** 변경 요청 삭제: 대기·진행 중인 실행을 멈춘다. 호출자 트랜잭션 안에서 실행한다 */
