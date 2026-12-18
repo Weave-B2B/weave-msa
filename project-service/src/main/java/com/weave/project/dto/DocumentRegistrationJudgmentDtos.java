@@ -47,12 +47,13 @@ public final class DocumentRegistrationJudgmentDtos {
             boolean needsReview,
             boolean scanned,
             String reason,
-            String message
+            String message,
+            com.fasterxml.jackson.databind.JsonNode masking
     ) {
         public static JudgmentResponse failed(UUID fileObjectId, String filename, String message) {
             return new JudgmentResponse(fileObjectId, Status.FAILED, DocumentSubtype.UNCLASSIFIED, DocumentType.OTHER,
                     DocumentSubtype.UNCLASSIFIED.group(), DocumentSubtype.UNCLASSIFIED.label(), false,
-                    filename, null, null, null, false, null, Link.NEW, null, null, false, true, false, null, message);
+                    filename, null, null, null, false, null, Link.NEW, null, null, false, true, false, null, message, null);
         }
     }
 }

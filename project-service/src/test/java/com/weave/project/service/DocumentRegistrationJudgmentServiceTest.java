@@ -67,7 +67,7 @@ class DocumentRegistrationJudgmentServiceTest {
     @Test
     void newVersionFollowsTargetDocumentTitleAndSubtype() {
         FileObject upload = upload("명세서 최종.pdf", FilePurpose.CONTRACT_DOCUMENT);
-        when(aiClient.judge(eq(upload.getObjectKey()), eq("application/pdf"), eq("명세서 최종.pdf"), anyList()))
+        when(aiClient.judge(eq(project.getProjectId()), eq(upload.getObjectKey()), eq("application/pdf"), eq("명세서 최종.pdf"), anyList()))
                 .thenReturn(Optional.of(ai("FUNCTIONAL_SPEC", "high", "new_version", spec.getDocumentId().toString(), "high")));
 
         JudgmentResponse res = service.judge(project.getProjectId(), pm, upload.getFileObjectId());
@@ -82,7 +82,7 @@ class DocumentRegistrationJudgmentServiceTest {
         assertThat(res.needsReview()).isFalse();
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<ArchiveDocument>> archive = ArgumentCaptor.forClass(List.class);
-        verify(aiClient).judge(anyString(), anyString(), anyString(), archive.capture());
+        verify(aiClient).judge(eq(project.getProjectId()), anyString(), anyString(), anyString(), archive.capture());
         assertThat(archive.getValue()).singleElement().satisfies(a -> {
             assertThat(a.documentId()).isEqualTo(spec.getDocumentId().toString());
             assertThat(a.latestVersionNo()).isEqualTo(2);
@@ -93,7 +93,7 @@ class DocumentRegistrationJudgmentServiceTest {
     @Test
     void unknownTargetBecomesNewDocumentAndNeedsReview() {
         FileObject upload = upload("문서_01.pdf", FilePurpose.CONTRACT_DOCUMENT);
-        when(aiClient.judge(anyString(), anyString(), anyString(), anyList()))
+        when(aiClient.judge(eq(project.getProjectId()), anyString(), anyString(), anyString(), anyList()))
                 .thenReturn(Optional.of(ai("CHANGE_REQUEST", "high", "new_version", UUID.randomUUID().toString(), "high")));
 
         JudgmentResponse res = service.judge(project.getProjectId(), pm, upload.getFileObjectId());
@@ -109,7 +109,7 @@ class DocumentRegistrationJudgmentServiceTest {
     @Test
     void invalidSubtypeFallsBackToUnclassifiedAndNeedsReview() {
         FileObject upload = upload("a.pdf", FilePurpose.CONTRACT_DOCUMENT);
-        when(aiClient.judge(anyString(), anyString(), anyString(), anyList()))
+        when(aiClient.judge(eq(project.getProjectId()), anyString(), anyString(), anyString(), anyList()))
                 .thenReturn(Optional.of(ai("NOPE", "high", "new", null, "high")));
 
         JudgmentResponse res = service.judge(project.getProjectId(), pm, upload.getFileObjectId());
@@ -122,7 +122,7 @@ class DocumentRegistrationJudgmentServiceTest {
     @Test
     void aiFailureReturnsFailedWithFilenameTitle() {
         FileObject upload = upload("최종_수정본(2).pdf", FilePurpose.CONTRACT_DOCUMENT);
-        when(aiClient.judge(anyString(), anyString(), anyString(), anyList())).thenThrow(new IllegalStateException("timeout"));
+        when(aiClient.judge(eq(project.getProjectId()), anyString(), anyString(), anyString(), anyList())).thenThrow(new IllegalStateException("timeout"));
 
         JudgmentResponse res = service.judge(project.getProjectId(), pm, upload.getFileObjectId());
 
@@ -143,7 +143,7 @@ class DocumentRegistrationJudgmentServiceTest {
         assertThat(res.documentSubtype()).isEqualTo(DocumentSubtype.IMPACT_WORKBOOK);
         assertThat(res.link()).isEqualTo(Link.NEW_VERSION);
         assertThat(res.linkDocumentId()).isEqualTo(workbook.getDocumentId());
-        verify(aiClient, never()).judge(anyString(), anyString(), anyString(), anyList());
+        verify(aiClient, never()).judge(eq(project.getProjectId()), anyString(), anyString(), anyString(), anyList());
     }
 
     @Test
@@ -155,7 +155,7 @@ class DocumentRegistrationJudgmentServiceTest {
 
     private AiJudgment ai(String subtype, String subtypeConfidence, String link, String linkId, String linkConfidence) {
         return new AiJudgment(subtype, subtypeConfidence, "변경 문서", "FSP-TB-001", "3.0", "2026-10-14", false, null,
-                link, linkId, linkConfidence, "표지 문서번호가 같다", false);
+                link, linkId, linkConfidence, "표지 문서번호가 같다", false, null);
     }
 
     private Document document(String title, DocumentType type, DocumentSubtype subtype, String code) {

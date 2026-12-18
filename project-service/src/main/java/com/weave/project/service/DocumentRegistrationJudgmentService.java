@@ -67,7 +67,7 @@ public class DocumentRegistrationJudgmentService {
                 .toList();
         Optional<AiJudgment> result;
         try {
-            result = aiClient.judge(file.getObjectKey(), file.getMimeType(), file.getOriginalFilename(), archive);
+            result = aiClient.judge(project.getProjectId(), file.getObjectKey(), file.getMimeType(), file.getOriginalFilename(), archive);
         } catch (RuntimeException e) {
             log.warn("문서 자동 등록 판단 실패 fileObjectId={} cause={}", fileObjectId, e.getClass().getSimpleName());
             return JudgmentResponse.failed(fileObjectId, titleFromFilename(file.getOriginalFilename()),
@@ -108,7 +108,7 @@ public class DocumentRegistrationJudgmentService {
                 subtype.label(), subtypeConfident, title, ai.docNumber(), ai.versionLabel(), parseDate(ai.effectiveDate()),
                 Boolean.TRUE.equals(ai.draftOrUnapproved()), ai.draftEvidence(), link,
                 target == null ? null : target.getDocumentId(), target == null ? null : target.getDocumentTitle(),
-                linkConfident, !subtypeConfident || !linkConfident, Boolean.TRUE.equals(ai.scanned()), ai.reason(), null);
+                linkConfident, !subtypeConfident || !linkConfident, Boolean.TRUE.equals(ai.scanned()), ai.reason(), null, ai.masking());
     }
 
     /** 일정·공수 자료는 종류가 하나라 판단하지 않는다. 같은 이름(버전 꼬리 제외)의 일정·공수 문서가 있으면 새 버전이다 */
@@ -127,7 +127,7 @@ public class DocumentRegistrationJudgmentService {
                 null, null, null, false, null, target == null ? Link.NEW : Link.NEW_VERSION,
                 target == null ? null : target.getDocumentId(), target == null ? null : target.getDocumentTitle(),
                 true, false, false, target == null ? "일정·공수 자료로 등록해요." : "같은 이름의 일정·공수 자료가 있어 새 버전으로 붙여요.",
-                null);
+                null, null);
     }
 
     static DocumentSubtype subtypeOf(Document d) {

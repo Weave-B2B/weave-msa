@@ -94,16 +94,18 @@ public class BaselineRecommendationService {
 
         Map<UUID, Assessment> assessments = new HashMap<>();
         String aiSummary = null;
+        com.fasterxml.jackson.databind.JsonNode masking = null;
         boolean aiAvailable = false;
         List<RecommendCandidate> candidates = aiCandidates(only.isEmpty() ? docs : docs.stream().filter(d -> only.contains(d.documentId())).toList(), currentByDoc);
         if (candidates.isEmpty()) {
             aiAvailable = true;
         } else {
             try {
-                Optional<AiRecommendation> ai = aiClient.recommend(project.getProjectName(), project.getCustomerName(), candidates);
+                Optional<AiRecommendation> ai = aiClient.recommend(project.getProjectId(), project.getProjectName(), project.getCustomerName(), candidates);
                 if (ai.isPresent()) {
                     aiAvailable = true;
                     aiSummary = ai.get().summary();
+                    masking = ai.get().masking();
                     for (DocAssessment a : Optional.ofNullable(ai.get().documents()).orElse(List.of())) {
                         assessments.put(UUID.fromString(a.documentVersionId()),
                                 new Assessment(a.sameProject(), a.agreed(), parseDate(a.effectiveDate()), a.reason(), a.coverProject(), a.textRead()));
@@ -115,7 +117,7 @@ public class BaselineRecommendationService {
         }
         return build(active.map(Baseline::getBaselineId).orElse(null), active.map(Baseline::getBaselineVersionNo).orElse(null),
                 active.map(Baseline::getBaselineEffectiveDate).orElse(null), docs, currentByDoc, assessments, aiSummary,
-                aiAvailable, LocalDate.now());
+                aiAvailable, LocalDate.now()).withMasking(masking);
     }
 
     /** AI에 보낼 문서: 문서마다 고른 버전 하나. 많으면 지금 기준선 문서와 최근 문서를 먼저 */
@@ -249,7 +251,7 @@ public class BaselineRecommendationService {
         excluded.replaceAll(cover);
         candidates.replaceAll(cover);
         return new RecommendationResponse(baseId, baseNo, included, excluded, candidates, missing(included), summary,
-                suggested, dateReason, unchanged, aiAvailable);
+                suggested, dateReason, unchanged, aiAvailable, null);
     }
 
     /** 그대로 쓰는 문서의 근거 — AI가 표지에서 본 것이 있으면 그것을 */
