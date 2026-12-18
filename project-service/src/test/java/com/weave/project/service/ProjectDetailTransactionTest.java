@@ -45,9 +45,9 @@ class ProjectDetailTransactionTest {
         var card = new RateCardResponse(UUID.randomUUID(), 3, LocalDate.of(2026, 1, 1), BigDecimal.valueOf(8), "KRW", List.of(), null, member.companyMemberId());
         when(baselines.findFirstByProjectAndBaselineStatus(project, BaselineStatus.ACTIVE)).thenReturn(Optional.of(baseline));
         when(facade.findCurrentRateCard(id)).thenReturn(Optional.of(card));
-        when(changes.countChangeRequests(List.of(id))).thenReturn(Map.of(id, new ProjectChangeRequestGateway.ChangeRequestCount(4, 7)));
+        when(changes.countChangeRequests(List.of(id))).thenReturn(Map.of(id, new ProjectChangeRequestGateway.ChangeRequestCount(4, 7, 3L)));
         var expected = ProjectDetailResponse.of(project, List.of(), baseline, card, ProjectDetailResponse.CumulativeImpact.notConnected(),
-                new ProjectDetailResponse.RequestStatus(null, null, null, 4, 7),
+                new ProjectDetailResponse.RequestStatus(null, null, null, 4, 7, 3L, 1L),
                 new ProjectDetailResponse.Summary(7, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO), null);
         assertThat(service.get(id, member)).isEqualTo(expected);
         var order = inOrder(projects, identity, baselines, facade, changes);

@@ -110,8 +110,14 @@ public record ProjectDetailResponse(
             Long internalReview,
             Long customerNegotiation,
             long openCount,
-            long totalCount
+            long totalCount,
+            // openCount를 변경요청·문의·일정으로 나눈 수 (#147). 이전 change-service면 null
+            Long openChangeCount,
+            Long openInquiryCount
     ) {
+        public RequestStatus(Long needsReview, Long internalReview, Long customerNegotiation, long openCount, long totalCount) {
+            this(needsReview, internalReview, customerNegotiation, openCount, totalCount, null, null);
+        }
     }
 
     public record Summary(

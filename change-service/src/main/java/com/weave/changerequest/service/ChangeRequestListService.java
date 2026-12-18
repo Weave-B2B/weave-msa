@@ -8,6 +8,7 @@ import com.weave.changerequest.entity.ChangeRequest;
 import com.weave.changerequest.repository.ChangeRequestFavoriteRepository;
 import com.weave.changerequest.repository.ChangeRequestRepository;
 import com.weave.changerequest.repository.ChangeRequestSpecifications;
+import com.weave.changerequest.repository.RequestKindSql;
 import com.weave.changerequest.repository.RequestItemRepository;
 import com.weave.changerequest.repository.RequestSourceRepository;
 import com.weave.scope.dto.ScopeSummary;
@@ -282,6 +283,8 @@ public class ChangeRequestListService {
         Set<UUID> favorites = new java.util.HashSet<>(favoriteRepository.findFavoriteIds(actorMemberId,
                 content.stream().map(ChangeRequest::getChangeRequestId).toList()));
         Set<UUID> newIds = viewService.newIds(actorMemberId, content, joinedAt);
+        Set<UUID> changeIds = new java.util.HashSet<>(changeRequestRepository.findChangeIds(content.stream()
+                .map(ChangeRequest::getChangeRequestId).toList()));
 
         return content.stream()
                 .map(changeRequest -> {
@@ -313,7 +316,9 @@ public class ChangeRequestListService {
                                 favorites.contains(changeRequest.getChangeRequestId()),
                                 intakeOf(changeRequest),
                                 newIds.contains(changeRequest.getChangeRequestId()),
-                                null
+                                null,
+                                changeIds.contains(changeRequest.getChangeRequestId())
+                                        ? RequestKindSql.CHANGE : RequestKindSql.INQUIRY
                         );
                 })
                 .toList();

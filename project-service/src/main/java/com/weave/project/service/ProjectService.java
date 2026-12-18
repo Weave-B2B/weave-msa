@@ -111,7 +111,8 @@ public class ProjectService {
         ChangeRequestCount count = projectChangeRequestGateway.countChangeRequests(List.of(projectId))
                 .getOrDefault(projectId, new ChangeRequestCount(0, 0));
         ProjectDetailResponse.RequestStatus requestStatus = new ProjectDetailResponse.RequestStatus(
-                null, null, null, count.openCount(), count.totalCount());
+                null, null, null, count.openCount(), count.totalCount(), count.openChangeCount(),
+                count.openChangeCount() == null ? null : count.openCount() - count.openChangeCount());
         List<ProjectDetailResponse.ProjectManager> managers = projectIdentityGateway.getProjectManagers(List.of(projectId))
                 .getOrDefault(projectId, List.of()).stream()
                 .map(m -> new ProjectDetailResponse.ProjectManager(m.companyMemberId(), m.memberName()))

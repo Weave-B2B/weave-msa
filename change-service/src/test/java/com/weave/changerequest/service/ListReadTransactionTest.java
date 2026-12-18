@@ -55,10 +55,11 @@ class ListReadTransactionTest {
         when(views.findNewIds(eq(actor), any(), any(), eq(joined))).thenAnswer(call -> {
             inside(); return List.of(cr.getChangeRequestId());
         });
+        when(requests.findChangeIds(any())).thenAnswer(call -> { inside(); return List.of(cr.getChangeRequestId()); });
         when(project.getProjectLabels(any())).thenAnswer(call -> { outside(); return Map.of(); });
         var expectedItem = new ChangeRequestListResponse.ItemResponse(cr.getChangeRequestId(), projectId,
                 null, "CR-1", "요청", null, "NORMAL", "RECEIVED", false, cr.getCreatedAt(), null, null,
-                null, null, null, null, List.of(), List.of(), null, false, null, true, null);
+                null, null, null, null, List.of(), List.of(), null, false, null, true, null, "CHANGE");
         if (workspace) {
             var response = service.getWorkspaceList(actor, new WorkspaceChangeRequestListQuery(List.of(), null, null, null, null, null));
             assertThat(response).isEqualTo(new WorkspaceChangeRequestListResponse(

@@ -44,7 +44,7 @@ public class InternalChangeRequestController {
     public Map<UUID, ChangeRequestCountsResponse> counts(@Valid @RequestBody ProjectIdsRequest request) {
         return changeRequestFacade.countChangeRequests(request.projectIds()).entrySet().stream()
                 .collect(Collectors.toMap(Map.Entry::getKey, entry -> new ChangeRequestCountsResponse(
-                        entry.getValue().openCount(), entry.getValue().totalCount())));
+                        entry.getValue().openCount(), entry.getValue().totalCount(), entry.getValue().openChangeCount())));
     }
 
     @GetMapping("/reanalysis-targets/count")

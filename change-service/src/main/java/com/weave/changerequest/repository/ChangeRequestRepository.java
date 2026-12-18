@@ -57,6 +57,20 @@ public interface ChangeRequestRepository
             @Param("closedStatuses") Collection<String> closedStatuses
     );
 
+    /** 프로젝트별 끝나지 않은 변경요청 수 (문의·일정 제외, RequestKindSql). 행: [project_id, count] */
+    @Query(value = "SELECT cr.project_id, count(*) FROM change_request cr WHERE cr.project_id IN (:projectIds)"
+            + " AND cr.deleted_at IS NULL AND cr.progress_status <> 'DISMISSED' AND cr.progress_status NOT IN (:closedStatuses)"
+            + " AND " + RequestKindSql.IS_CHANGE + " GROUP BY cr.project_id", nativeQuery = true)
+    List<Object[]> countOpenChangesByProjects(
+            @Param("projectIds") Collection<UUID> projectIds,
+            @Param("closedStatuses") Collection<String> closedStatuses
+    );
+
+    /** 주어진 요청 중 변경요청인 요청 ID (나머지는 문의·일정) */
+    @Query(value = "SELECT cr.change_request_id FROM change_request cr WHERE cr.change_request_id IN (:changeRequestIds) AND "
+            + RequestKindSql.IS_CHANGE, nativeQuery = true)
+    List<UUID> findChangeIds(@Param("changeRequestIds") Collection<UUID> changeRequestIds);
+
     @Query("""
             select count(cr)
             from ChangeRequest cr

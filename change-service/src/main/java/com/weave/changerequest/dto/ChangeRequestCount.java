@@ -1,4 +1,5 @@
 package com.weave.changerequest.dto;
 
-public record ChangeRequestCount(long openCount, long totalCount) {
+/** openChangeCount: 끝나지 않은 요청 중 변경요청 수 (나머지는 문의·일정, #147) */
+public record ChangeRequestCount(long openCount, long totalCount, long openChangeCount) {
 }
