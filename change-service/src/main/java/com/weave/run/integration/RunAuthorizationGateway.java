@@ -13,4 +13,6 @@ public interface RunAuthorizationGateway {
     void assertCanReadChangeRequest(UUID actorMemberId, UUID projectId);
 
     void assertCanAnalyzeChangeRequest(UUID actorMemberId, UUID projectId);
+
+    String findMemberName(UUID companyMemberId);
 }

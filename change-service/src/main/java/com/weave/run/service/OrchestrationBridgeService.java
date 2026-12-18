@@ -35,6 +35,7 @@ import com.weave.run.entity.RunResult;
 import com.weave.run.entity.RunStatus;
 import com.weave.run.repository.AnalysisRunRepository;
 import com.weave.run.repository.RunResultRepository;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -280,11 +281,11 @@ public class OrchestrationBridgeService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public OrchestrationView getStatus(UUID projectId, UUID changeRequestId, UUID actorMemberId) {
         validateAccess(projectId, changeRequestId, actorMemberId);
-        UUID runId = readRunByChangeRequestId(changeRequestId)
-                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "해당 변경 요청의 분석 Run이 존재하지 않습니다."))
-                .getRunId();
+        RunSnapshot run = readRunByChangeRequestId(changeRequestId)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "해당 변경 요청의 분석 Run이 존재하지 않습니다."));
+        UUID runId = run.getRunId();
         SupervisorViewResponse supervisorView = aiOrchestrationClient.getSupervisorView(actorMemberId, runId.toString());
-        return buildOrchestrationView(runId, supervisorView);
+        return buildOrchestrationView(runId, supervisorView, run);
     }
 
     /**
@@ -462,9 +463,12 @@ public class OrchestrationBridgeService {
         UUID projectId;
         RunStatus status;
         long stateRevision;
+        OffsetDateTime createdAt;
+        UUID createdBy;
 
         static RunSnapshot from(AnalysisRun run) {
-            return new RunSnapshot(run.getRunId(), run.getProjectId(), run.getStatus(), run.getStateRevision());
+            return new RunSnapshot(run.getRunId(), run.getProjectId(), run.getStatus(), run.getStateRevision(),
+                    run.getCreatedAt(), run.getCreatedBy());
         }
     }
 
@@ -520,13 +524,31 @@ public class OrchestrationBridgeService {
     }
 
     private OrchestrationView buildOrchestrationView(UUID runId, SupervisorViewResponse supervisor) {
-        var read = new TransactionTemplate(transactionManager);
-        read.setReadOnly(true);
-        // 모든 호출 경로에서 결과·agents 지연 로딩을 여기서 끝내 요청 항목 ID 매핑까지 같은 읽기 경계로 보장한다.
-        return read.execute(status -> readOrchestrationView(runId, supervisor));
+        return buildOrchestrationView(runId, supervisor, readRunById(runId).orElse(null));
     }
 
-    private OrchestrationView readOrchestrationView(UUID runId, SupervisorViewResponse supervisor) {
+    private OrchestrationView buildOrchestrationView(UUID runId, SupervisorViewResponse supervisor, RunSnapshot run) {
+        String requesterName = resolveRequesterName(run);
+        var read = new TransactionTemplate(transactionManager);
+        read.setReadOnly(true);
+        // 결과·agents 지연 로딩을 같은 읽기 경계에서 처리한다.
+        return read.execute(status -> readOrchestrationView(runId, supervisor, run, requesterName));
+    }
+
+    private String resolveRequesterName(RunSnapshot run) {
+        if (run == null || run.getCreatedBy() == null) {
+            return null;
+        }
+        try {
+            return authorizationGateway.findMemberName(run.getCreatedBy());
+        } catch (BusinessException e) {
+            log.debug("AI 작업 요청자 이름 조회 실패: runId={}", run.getRunId(), e);
+            return null;
+        }
+    }
+
+    private OrchestrationView readOrchestrationView(UUID runId, SupervisorViewResponse supervisor,
+            RunSnapshot run, String requesterName) {
         Map<String, Object> agentStates = new LinkedHashMap<>();
         if (supervisor.state() != null && supervisor.state().agents() != null) {
             supervisor.state().agents().forEach((k, v) -> {
@@ -650,7 +672,10 @@ public class OrchestrationBridgeService {
                 latestScopeAnalysis,
                 estimateSummary,
                 supervisor.assumptions() != null ? supervisor.assumptions() : List.of(),
-                failureCode
+                failureCode,
+                run == null ? null : run.getCreatedAt(),
+                run == null ? null : run.getCreatedBy(),
+                requesterName
         );
     }
 
