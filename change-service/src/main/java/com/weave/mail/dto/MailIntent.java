@@ -3,7 +3,7 @@ package com.weave.mail.dto;
 /**
  * 수집 메일 의도 분류 결과 (#85). ai-agent POST /internal/v1/mail-intents 응답.
  *
- * @param intent         CHANGE_REQUEST · INQUIRY · ACKNOWLEDGEMENT · OTHER. 분류 실패면 null
+ * @param intent         CHANGE_REQUEST · INQUIRY · SCHEDULE · ACKNOWLEDGEMENT · OTHER. 분류 실패면 null
  * @param reviewRequired 확신이 낮거나 분류 실패 — 사람이 판단
  */
 public record MailIntent(String intent, Double confidence, String reason, boolean reviewRequired, String maskingStatus,

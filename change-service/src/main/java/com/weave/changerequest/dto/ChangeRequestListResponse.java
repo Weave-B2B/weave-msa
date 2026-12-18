@@ -51,17 +51,19 @@ public record ChangeRequestListResponse(
             // 로그인 사용자에게 신규(구성원이 된 뒤 등록, 아직 열지 않음)
             boolean isNew,
             // 현재 검토 버전의 산정 요약. 산정 전이면 null, 원가는 프로젝트 PM·회사 관리자에게만
-            EstimateBrief estimate
+            EstimateBrief estimate,
+            // 요청 종류 (#147): CHANGE(변경요청) · INQUIRY(문의·일정). 판정 규칙은 RequestKindSql
+            String requestKind
     ) {
         public ItemResponse withEstimate(EstimateBrief value) {
             return new ItemResponse(changeRequestId, projectId, assigneeMemberId, crNumber, title, aiTitle, priority,
                     progressStatus, needsReanalysis, createdAt, reviewVersionId, scopeSummary, requester, channel,
-                    receivedAt, summary, sources, items, analysisRunStatus, favorite, intake, isNew, value);
+                    receivedAt, summary, sources, items, analysisRunStatus, favorite, intake, isNew, value, requestKind);
         }
     }
 
     /**
-     * @param intent         CHANGE_REQUEST · INQUIRY · ACKNOWLEDGEMENT · OTHER. 분류 실패면 null
+     * @param intent         CHANGE_REQUEST · INQUIRY · SCHEDULE · ACKNOWLEDGEMENT · OTHER. 분류 실패면 null
      * @param reviewRequired 사람이 변경요청 여부를 판단해야 함
      */
     public record IntakeResponse(String intent, Double confidence, String reason, boolean reviewRequired,

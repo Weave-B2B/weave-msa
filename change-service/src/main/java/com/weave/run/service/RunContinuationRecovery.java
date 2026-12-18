@@ -30,6 +30,7 @@ public class RunContinuationRecovery {
     private final OrchestrationDispatcher dispatcher;
     private final Clock clock;
     private final ChangeRequestFacade changeRequests;
+    private final RunWorkerLeaseStore workerLeases;
     private final int dispatchGraceSeconds;
 
     @Autowired
@@ -42,6 +43,7 @@ public class RunContinuationRecovery {
             OrchestrationDispatcher dispatcher,
             Clock clock,
             ChangeRequestFacade changeRequests,
+            RunWorkerLeaseStore workerLeases,
             @Value("${app.ai.continuation-dispatch-grace-seconds:180}") int dispatchGraceSeconds) {
         this.store = store;
         this.runs = runs;
@@ -51,6 +53,7 @@ public class RunContinuationRecovery {
         this.dispatcher = dispatcher;
         this.clock = clock;
         this.changeRequests = changeRequests;
+        this.workerLeases = workerLeases;
         this.dispatchGraceSeconds = dispatchGraceSeconds;
     }
 
@@ -62,8 +65,9 @@ public class RunContinuationRecovery {
             AiOrchestrationClient ai,
             OrchestrationDispatcher dispatcher,
             Clock clock,
-            ChangeRequestFacade changeRequests) {
-        this(store, runs, coordination, authorization, ai, dispatcher, clock, changeRequests, 180);
+            ChangeRequestFacade changeRequests,
+            RunWorkerLeaseStore workerLeases) {
+        this(store, runs, coordination, authorization, ai, dispatcher, clock, changeRequests, workerLeases, 180);
     }
 
     @Scheduled(fixedDelayString="${app.ai.continuation-recovery-ms:10000}", initialDelayString="${app.ai.continuation-recovery-ms:10000}")
@@ -97,7 +101,9 @@ public class RunContinuationRecovery {
             store.finish(claim); return;
         }
         var now = OffsetDateTime.now(clock);
-        if (current.executions().values().stream().anyMatch(lease -> lease.expiresAt().isAfter(now))) {
+        // 단계 점유는 단계 사이(확인 게이트 등)에 비므로, 작업 점유로 실행 중인 작업이 있는지 함께 본다 (중복 실행 방지)
+        if (workerLeases.busy(claim.runId())
+                || current.executions().values().stream().anyMatch(lease -> lease.expiresAt().isAfter(now))) {
             store.defer(claim, 30, null); return;
         }
         var view = ai.getSupervisorView(claim.actor(), claim.runId().toString());

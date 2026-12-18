@@ -57,11 +57,12 @@ class InternalChangeRequestControllerTest {
     @Test
     @DisplayName("변경 요청과 재분석 대상 개수를 반환한다")
     void countsAndReanalysisCountReturnExpectedFields() throws Exception {
-        when(facade.countChangeRequests(java.util.List.of(project))).thenReturn(Map.of(project, new ChangeRequestCount(2, 5)));
+        when(facade.countChangeRequests(java.util.List.of(project))).thenReturn(Map.of(project, new ChangeRequestCount(2, 5, 1)));
         when(facade.countReanalysisTargets(baseline)).thenReturn(3L);
         mvc.perform(post("/internal/v1/change-requests/counts").header("X-Internal-Token", TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"projectIds\":[\"" + project + "\"]}"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$['" + project + "'].openCount").value(2)).andExpect(jsonPath("$['" + project + "'].totalCount").value(5));
+                .andExpect(status().isOk()).andExpect(jsonPath("$['" + project + "'].openCount").value(2)).andExpect(jsonPath("$['" + project + "'].totalCount").value(5))
+                .andExpect(jsonPath("$['" + project + "'].openChangeCount").value(1));
         mvc.perform(get("/internal/v1/change-requests/reanalysis-targets/count").header("X-Internal-Token", TOKEN).param("baselineId", baseline.toString()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.count").value(3));
     }

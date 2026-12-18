@@ -35,14 +35,16 @@ class InternalRunCoordinationControllerTest {
     private final UUID runId = UUID.randomUUID();
     private final UUID actor = UUID.randomUUID();
     private RunCoordinationService service;
+    private com.weave.run.service.RunWorkerLeaseStore workerLeases;
     private MockMvc mvc;
     private ObjectMapper mapper;
 
     @BeforeEach
     void setUp() {
         service = mock(RunCoordinationService.class);
+        workerLeases = mock(com.weave.run.service.RunWorkerLeaseStore.class);
         mapper = new ObjectMapper().findAndRegisterModules();
-        mvc = MockMvcBuilders.standaloneSetup(new InternalRunCoordinationController(service))
+        mvc = MockMvcBuilders.standaloneSetup(new InternalRunCoordinationController(service, workerLeases))
                 .setControllerAdvice(new RunExceptionHandler(), new GlobalExceptionHandler())
                 .addInterceptors(new InternalServiceTokenInterceptor(TOKEN))
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper))
@@ -131,6 +133,19 @@ class InternalRunCoordinationControllerTest {
                 .andExpect(jsonPath("$.execution_token").value("token-123"))
                 .andExpect(jsonPath("$.state_revision").value(1))
                 .andExpect(jsonPath("$.status").value("RUNNING"));
+    }
+
+    @Test
+    @DisplayName("POST /worker-lease: 다른 작업이 점유 중이면 acquired=false")
+    void workerLease_heldByAnotherJob() throws Exception {
+        java.util.UUID token = java.util.UUID.randomUUID();
+        when(workerLeases.acquire(runId, token, "op-2", 120)).thenReturn(false);
+        mvc.perform(post("/internal/v1/runs/" + runId + "/worker-lease")
+                        .header("X-Internal-Token", TOKEN)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"holder_token\": \"" + token + "\", \"operation_id\": \"op-2\", \"ttl_seconds\": 120}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.acquired").value(false));
     }
 
     @Test

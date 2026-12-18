@@ -111,7 +111,9 @@ class AiOrchestrationClientTest {
                     },
                     "questions": [],
                     "documents": {"proposal": "협의안 초안"},
-                    "review_bundle": null
+                    "review_bundle": null,
+                    "todos": [{"todo_id": "draft_reply", "kind": "draft_reply", "title": "답장 초안 작성",
+                               "item_ids": [], "owner": "ai", "status": "done"}]
                 }
                 """;
 
@@ -127,6 +129,8 @@ class AiOrchestrationClientTest {
         assertThat(response.state().agents()).containsKey("agent1");
         assertThat(response.state().agents()).containsKey("agent2");
         assertThat(response.state().agents()).containsKey("agent3");
+        assertThat(response.todos()).singleElement()
+                .satisfies(todo -> assertThat(todo.path("status").asText()).isEqualTo("done"));
     }
 
     @Test

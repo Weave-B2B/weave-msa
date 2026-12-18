@@ -42,8 +42,15 @@ public class OrchestrationDtos {
             Map<String, Object> documents,
             @JsonProperty("review_bundle") JsonNode reviewBundle,
             List<JsonNode> assumptions,
-            @JsonProperty("answer_replayed") Boolean answerReplayed
+            @JsonProperty("answer_replayed") Boolean answerReplayed,
+            /** 답장 전까지 남은 할 일 (AI가 상태에서 계산, #147) */
+            List<JsonNode> todos
     ) {
+        public SupervisorViewResponse(String status, String action, String reason, RunStateSnapshot state,
+                List<JsonNode> questions, Map<String, Object> documents, JsonNode reviewBundle, List<JsonNode> assumptions,
+                Boolean answerReplayed) {
+            this(status, action, reason, state, questions, documents, reviewBundle, assumptions, answerReplayed, List.of());
+        }
         public SupervisorViewResponse(String status, String action, String reason, RunStateSnapshot state,
                 List<JsonNode> questions, Map<String, Object> documents, JsonNode reviewBundle, List<JsonNode> assumptions) {
             this(status, action, reason, state, questions, documents, reviewBundle, assumptions, false);
@@ -156,8 +163,18 @@ public class OrchestrationDtos {
             String failureCode,
             OffsetDateTime runCreatedAt,
             UUID runRequestedBy,
-            String runRequesterName
+            String runRequesterName,
+            /** 답장 전까지 남은 할 일 (#147) */
+            List<JsonNode> todos
     ) {
+        public OrchestrationView(UUID runId, String status, String action, String reason, int stateRevision,
+                Map<String, Object> agentStates, List<JsonNode> questions, Map<String, Object> documents,
+                List<Map<String, Object>> items, Map<String, Object> latestScopeAnalysis,
+                Map<String, Object> estimateSummary, List<JsonNode> assumptions, String failureCode) {
+            this(runId, status, action, reason, stateRevision, agentStates, questions, documents, items,
+                    latestScopeAnalysis, estimateSummary, assumptions, failureCode, null, null, null, List.of());
+        }
+
         public OrchestrationView(
                 UUID runId,
                 String status,
@@ -172,7 +189,7 @@ public class OrchestrationDtos {
                 Map<String, Object> estimateSummary
         ) {
             this(runId, status, action, reason, stateRevision, agentStates, questions, documents, items,
-                    latestScopeAnalysis, estimateSummary, List.of(), null, null, null, null);
+                    latestScopeAnalysis, estimateSummary, List.of(), null, null, null, null, List.of());
         }
     }
 }

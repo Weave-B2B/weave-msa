@@ -18,6 +18,7 @@ class ItemIntentsTest {
             "function, inform, false, false",
             "function, estimate_request, false, false",
             "function, status_check, false, false",
+            "deadline, schedule, false, false",
             "question, confirmation, true, true",
             "deadline, confirmation, false, false",
             "dependency, confirmation, false, false",
@@ -30,6 +31,17 @@ class ItemIntentsTest {
     void scopeTarget(String type, String intent, boolean scope, boolean analysis) {
         assertThat(ItemIntents.isScopeTarget(type, intent)).isEqualTo(scope);
         assertThat(ItemIntents.isAnalysisTarget(type, intent)).isEqualTo(analysis);
+    }
+
+    @ParameterizedTest(name = "{0}/{1} → 회신 {2}")
+    @DisplayName("PM 회신이 필요한 항목: 진행 현황·일정 조율·가격 문의, 범위 판정 대상이 아닌 확인문의 (#147)")
+    @CsvSource(nullValues = "null", value = {
+            "deadline, schedule, true", "function, status_check, true", "function, estimate_only, true",
+            "deadline, confirmation, true", "dependency, confirmation, true", "function, confirmation, false",
+            "function, change_request, false", "constraint, inform, false", "function, null, false",
+    })
+    void needsReply(String type, String intent, boolean expected) {
+        assertThat(ItemIntents.needsReply(type, intent)).isEqualTo(expected);
     }
 
     @ParameterizedTest(name = "{0} → {1}")

@@ -111,12 +111,16 @@ public class ChangeRequestFacade {
             return Map.of();
         }
 
+        var ids = new HashSet<>(projectIds);
+        var changes = new java.util.HashMap<UUID, Long>();
+        for (Object[] row : changeRequestRepository.countOpenChangesByProjects(ids, CLOSED_STATUSES)) {
+            changes.put((UUID) row[0], ((Number) row[1]).longValue());
+        }
         var counts = new LinkedHashMap<UUID, ChangeRequestCount>();
-        changeRequestRepository.countByProjects(
-                new HashSet<>(projectIds), CLOSED_STATUSES
-        ).forEach(row -> counts.put(
+        changeRequestRepository.countByProjects(ids, CLOSED_STATUSES).forEach(row -> counts.put(
                 row.getProjectId(),
-                new ChangeRequestCount(row.getOpenCount(), row.getTotalCount())
+                new ChangeRequestCount(row.getOpenCount(), row.getTotalCount(),
+                        changes.getOrDefault(row.getProjectId(), 0L))
         ));
         return Map.copyOf(counts);
     }

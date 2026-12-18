@@ -57,6 +57,24 @@ class RunCoordinationQuestionLimitTest {
     }
 
     @Test
+    @DisplayName("PM 회신 질문(reply-)은 질문 한도에 세지 않는다 (#147)")
+    void replyQuestionsDoNotUseTheLimit() {
+        List<ObjectNode> questions = new ArrayList<>();
+        for (int n = 0; n < 4; n++) questions.add(question(n, "open", null));
+        List<ObjectNode> replies = new ArrayList<>();
+        for (int n = 0; n < 3; n++) {
+            ObjectNode reply = question(n, "open", null);
+            reply.put("question_id", "reply-C-" + n);
+            replies.add(reply);
+        }
+        questions.addAll(replies);
+        assertThat(RunCoordinationService.questionsWithinLimits(all(questions), List.copyOf(replies))).isTrue();
+        ObjectNode fifth = question(9, "open", null);
+        questions.add(fifth);
+        assertThat(RunCoordinationService.questionsWithinLimits(all(questions), List.of(fifth))).isFalse();
+    }
+
+    @Test
     @DisplayName("선택 질문·열린 질문 5개 이상·전체 9개 이상은 거부한다")
     void optionalOverflowAndHardCeilingAreRejected() {
         List<ObjectNode> optional = resolved(4);

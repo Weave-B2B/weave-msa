@@ -27,6 +27,11 @@ import com.weave.mail.facade.GmailDraftFacade;
 import com.weave.mail.facade.GmailDraftFacade.ReplySendResult;
 import com.weave.mail.repository.ChangeRequestMailReplyRepository;
 import com.weave.mail.service.ChangeRequestMailReplyStore.Reservation;
+import com.weave.run.facade.OrchestrationFacade;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.List;
+import java.util.Set;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -41,6 +46,7 @@ class ChangeRequestMailServiceTest {
 
     private final ProposalMailAttachmentFacade attachments = mock(ProposalMailAttachmentFacade.class);
     private final AgreementFacade agreementFacade = mock(AgreementFacade.class);
+    private final OrchestrationFacade orchestrationFacade = mock(OrchestrationFacade.class);
 
     private final ChangeRequestMailService service = new ChangeRequestMailService(
             identityGateway,
@@ -49,7 +55,8 @@ class ChangeRequestMailServiceTest {
             replyStore,
             replyRepository,
             attachments,
-            agreementFacade
+            agreementFacade,
+            orchestrationFacade
     );
 
     private final UUID companyId = UUID.randomUUID();
@@ -80,6 +87,43 @@ class ChangeRequestMailServiceTest {
         assertThat(result.fromEmail()).isEqualTo("pm@weave.test");
         assertThat(result.alreadySent()).isFalse();
         assertThat(result.sentAt()).isEqualTo(sentAt);
+    }
+
+    @Test
+    void openTodosBlockSendingUnlessPmSkippedThem() throws Exception {
+        JsonNode todo = new ObjectMapper().readTree(
+                "{\"todo_id\": \"pm_reply:C-1\", \"title\": \"R1 일정 회신\", \"status\": \"pending\"}");
+        when(orchestrationFacade.openTodos(projectId, changeRequestId, memberId)).thenReturn(List.of(todo));
+
+        assertThatThrownBy(() -> service.sendReply(member, projectId, changeRequestId,
+                "client@example.com", "제목", "본문", "key-todo"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("R1 일정 회신")
+                .extracting(e -> ((BusinessException) e).getErrorCode())
+                .isEqualTo(MailErrorCode.TODOS_PENDING);
+        verify(replyStore, never()).reserve(any(), any(), any(), any(), any(), any());
+
+        UUID replyId = UUID.randomUUID();
+        when(replyStore.reserve(projectId, changeRequestId, memberId, "key-todo", "client@example.com", "제목"))
+                .thenReturn(new Reservation.Reserved(replyId));
+        when(gmailDraftFacade.sendReply(memberId, "client@example.com", "제목", "본문", null))
+                .thenReturn(new ReplySendResult("msg-1", "thread-1", "pm@weave.test"));
+        var result = service.sendReply(member, projectId, changeRequestId,
+                "client@example.com", "제목", "본문", "key-todo", null, Set.of("pm_reply:C-1"));
+        assertThat(result.messageId()).isEqualTo("msg-1");
+    }
+
+    @Test
+    void todoLookupFailureDoesNotBlockSending() {
+        when(orchestrationFacade.openTodos(projectId, changeRequestId, memberId))
+                .thenThrow(new IllegalStateException("AI 장애"));
+        when(replyStore.reserve(projectId, changeRequestId, memberId, "key-ai", "client@example.com", "제목"))
+                .thenReturn(new Reservation.Reserved(UUID.randomUUID()));
+        when(gmailDraftFacade.sendReply(memberId, "client@example.com", "제목", "본문", null))
+                .thenReturn(new ReplySendResult("msg-2", "thread-2", "pm@weave.test"));
+
+        assertThat(service.sendReply(member, projectId, changeRequestId,
+                "client@example.com", "제목", "본문", "key-ai").messageId()).isEqualTo("msg-2");
     }
 
     @Test

@@ -9,8 +9,8 @@ Gmail ─watch─> Pub/Sub ─push─> POST /api/v1/mail/gmail/webhook (OIDC 검
   → history.list로 새 메시지 → 발신자 규칙(mail_sender_rule) 통과분만
   → 같은 thread CR 있으면 원문 추가 / 없으면 CR 생성 (request_channel=GMAIL_AUTO)
   → 의도 분류 (#85, 새 CR·DISMISSED CR의 회신만): 자동 발송 메일은 바로 제외, 그 외 ai-agent POST /internal/v1/mail-intents
-      변경요청            → Agent 1 분해 (DISMISSED였으면 초기 상태로 복원)
-      그 외               → progress_status=DISMISSED, 분해 안 함
+      변경요청·문의·일정 조율 → Agent 1 분해 (DISMISSED였으면 초기 상태로 복원, 문의·일정은 #147 답장 대상)
+      단순 회신·기타      → progress_status=DISMISSED, 분해 안 함
       확신 낮음·분류 실패 → intake_review_required=true, 분해 안 함 (PM이 확정·제외)
   → Agent 1 비동기 분해(requestDecomposition)
   → 결과에 function 항목 있으면 오케스트레이션 시작, 없으면 오케스트레이션만 생략 (CR 유지)
@@ -23,7 +23,7 @@ Gmail ─watch─> Pub/Sub ─push─> POST /api/v1/mail/gmail/webhook (OIDC 검
 - 작업 주체(actor): Gmail을 연결한 구성원 (`mail_connection.company_member_id`)
 - 중복 방지: `request_source.external_message_id` UNIQUE
 - 회신(같은 thread): 원문 추가 후 재분석. Agent 1에 `thread_context`(이전 메일 최근 5통의 **요약**, 요약 전 원문은 본문)·`existing_items`(현재 항목)를 함께 보내고, 항목별 `action`으로 반영 — new 추가 / update 대상을 잇는 새 항목(`predecessorItemIds`로 이력 연결) / retract 대상 제외. 언급 없는 항목(수동 포함)은 유지. `action` 없는 응답(맥락 미지원 AI 서버)은 새 항목만 덧붙임
-  - DISMISSED CR → 이전 메일 요약과 함께 다시 분류, 변경요청이면 복원 후 분해
+  - DISMISSED CR → 이전 메일 요약과 함께 다시 분류, 변경요청·문의·일정 조율이면 복원 후 분해
   - CLOSED CR(#85 이전 방식으로 종결) → function 항목이 있으면 RECEIVED로 재개 + 오케스트레이션 시작
   - 진행 중 CR(Run 있음) → `needs_reanalysis=true`, 오케스트레이션 재실행은 PM 판단
 - 프로젝트에 ACTIVE 기준선이 없으면 원문·CR만 저장하고 분석 보류(`needs_reanalysis=true`). 기준선 등록 후 검토 버전 생성·분해를 요청하면 아래 분기가 그대로 동작

@@ -10,5 +10,10 @@ public interface ProjectChangeRequestGateway {
     Set<UUID> baselinesUsedAsEvidence(Collection<UUID> baselineIds);
     record BaselineChangeNotice(UUID projectId, UUID previousBaselineId, UUID newBaselineId, Integer newBaselineVersionNo,
                                 UUID changedBy, java.time.OffsetDateTime changedAt) {}
-    record ChangeRequestCount(long openCount, long totalCount) {}
+    /** openChangeCount: 끝나지 않은 요청 중 변경요청 수 (나머지는 문의·일정). 이전 change-service면 null */
+    record ChangeRequestCount(long openCount, long totalCount, Long openChangeCount) {
+        public ChangeRequestCount(long openCount, long totalCount) {
+            this(openCount, totalCount, null);
+        }
+    }
 }

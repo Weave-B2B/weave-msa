@@ -675,7 +675,8 @@ public class OrchestrationBridgeService {
                 failureCode,
                 run == null ? null : run.getCreatedAt(),
                 run == null ? null : run.getCreatedBy(),
-                requesterName
+                requesterName,
+                supervisor.todos() != null ? supervisor.todos() : List.of()
         );
     }
 

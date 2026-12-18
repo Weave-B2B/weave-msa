@@ -49,6 +49,8 @@ public class ExternalMailIntakeFacade {
     public static final String DISMISSED = ProgressStatuses.DISMISSED;
     /** ai-agent 메일 의도 분류의 변경요청 값 */
     public static final String CHANGE_REQUEST_INTENT = "CHANGE_REQUEST";
+    /** 답장·처리가 필요한 메일 의도 (변경요청·문의·일정 조율). 그 외(단순 회신·기타)는 DISMISSED (#147) */
+    public static final Set<String> ACTIONABLE_INTENTS = Set.of(CHANGE_REQUEST_INTENT, "INQUIRY", "SCHEDULE");
     static final String DEFAULT_PRIORITY = "NORMAL";
     static final String NO_SUBJECT = "(제목 없음)";
     /** 회신 맥락에 넣을 이전 메일 수 상한 (최근 것부터) */
@@ -316,8 +318,8 @@ public class ExternalMailIntakeFacade {
      * 수집 메일 의도 분류 결과를 반영한다 (#85).
      * <ul>
      *   <li>검토 필요: 결과만 기록. 제외돼 있던 CR이면 사람이 보도록 초기 상태로 되돌린다</li>
-     *   <li>변경요청: 제외돼 있던 CR이면 초기 상태로 복원</li>
-     *   <li>그 외: DISMISSED (진행 중인 CR은 바꾸지 않는다 — 호출하는 쪽이 새 CR·제외 CR에만 쓴다)</li>
+     *   <li>답장·처리 필요(변경요청·문의·일정 조율): 제외돼 있던 CR이면 초기 상태로 복원</li>
+     *   <li>그 외(단순 회신·기타): DISMISSED (진행 중인 CR은 바꾸지 않는다 — 호출하는 쪽이 새 CR·제외 CR에만 쓴다)</li>
      * </ul>
      * @param intent null이면 분류 실패 (검토 필요로 본다)
      * @return 반영 후 진행 상태
@@ -335,8 +337,8 @@ public class ExternalMailIntakeFacade {
         boolean review = reviewRequired || intent == null;
         cr.recordIntake(intent, confidence, reason, review);
         cr.recordIntakeMaskingStatus(maskingStatus);
-        boolean changeRequest = CHANGE_REQUEST_INTENT.equals(intent);
-        if (review || changeRequest) {
+        boolean actionable = intent != null && ACTIONABLE_INTENTS.contains(intent);
+        if (review || actionable) {
             if (ProgressStatuses.DISMISSED.equals(cr.getProgressStatus())) {
                 cr.changeProgressStatus(initialProgressStatus);
             }

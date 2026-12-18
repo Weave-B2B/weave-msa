@@ -15,7 +15,8 @@ import org.springframework.transaction.event.TransactionalEventListener;
 /**
  * 자동 수집 CR의 Agent 1 결과 분기 (#111). 항목 저장이 커밋된 뒤 별도 스레드에서 처리한다.
  * <pre>
- * function 0개                → 오케스트레이션만 생략 (CR 유지. 변경요청 여부는 수집 시 의도 분류로 정한다, #85)
+ * function·회신 항목 0개      → 오케스트레이션만 생략 (CR 유지. 변경요청 여부는 수집 시 의도 분류로 정한다, #85)
+ * 회신 항목만 있음            → function 있음과 같이 처리 (진행 현황·일정 조율도 답장이 필요하다, #147)
  * function 있음 + Run 있음     → needs_reanalysis (진행 중 CR에 온 회신, 재실행은 PM 판단)
  * function 있음 + Run 없음     → (이전 방식으로 CLOSED됐으면 재개) 오케스트레이션 시작
  * </pre>
@@ -45,8 +46,8 @@ public class MailDecompositionListener {
             if (!intakeFacade.isExternalMailRequest(event.changeRequestId())) {
                 return;
             }
-            if (event.functionItemCount() == 0) {
-                log.info("[Gmail] function 항목 없음 → 오케스트레이션 생략. changeRequestId={}", event.changeRequestId());
+            if (event.functionItemCount() == 0 && event.replyItemCount() == 0) {
+                log.info("[Gmail] 분석·회신할 항목 없음 → 오케스트레이션 생략. changeRequestId={}", event.changeRequestId());
                 return;
             }
             boolean hasRun = orchestrationFacade.hasRun(event.changeRequestId());

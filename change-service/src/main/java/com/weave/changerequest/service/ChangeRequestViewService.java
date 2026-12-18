@@ -80,6 +80,21 @@ public class ChangeRequestViewService {
         return counts;
     }
 
+    /** 참여 중인 프로젝트별 신규 요청 중 문의·일정 수 (#147). 없는 프로젝트는 빠진다 */
+    @Transactional(readOnly = true)
+    public Map<UUID, Long> countNewInquiriesByProject(UUID actorMemberId) {
+        Set<UUID> projectIds = readableProjectIds(actorMemberId);
+        if (projectIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, Long> counts = new LinkedHashMap<>();
+        for (Object[] row : viewRepository.countNewInquiriesByProject(actorMemberId, projectIds,
+                ProgressStatuses.CLOSED_STATUSES, commonFacade.getMemberJoinedAt(actorMemberId))) {
+            counts.put((UUID) row[0], ((Number) row[1]).longValue());
+        }
+        return counts;
+    }
+
     private Set<UUID> readableProjectIds(UUID actorMemberId) {
         if (actorMemberId == null) {
             throw new BusinessException(GlobalErrorCode.UNAUTHORIZED);

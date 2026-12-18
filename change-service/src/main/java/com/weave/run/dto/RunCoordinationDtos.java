@@ -8,6 +8,9 @@ import com.weave.run.dto.RunDtos.RunStateView;
 import com.weave.run.entity.AgentType;
 import com.weave.run.entity.ResultExecutionStatus;
 import com.weave.run.entity.RunStatus;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
@@ -157,6 +160,19 @@ public final class RunCoordinationDtos {
             String reviewedBy,
             @NotBlank String decision
     ) {
+    }
+
+    /** Run 단위 작업 점유 요청 (획득·연장·해제 공통). ttl은 획득·연장에만 쓴다 */
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record WorkerLeaseRequest(
+            @NotNull UUID holderToken,
+            @Size(max = 200) String operationId,
+            @Min(1) @Max(600) Integer ttlSeconds
+    ) {
+    }
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record WorkerLeaseView(boolean acquired) {
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
