@@ -98,7 +98,7 @@ class ExternalMailIntakeFacadeTest {
         when(cr.getProgressStatus()).thenReturn(status);
         RequestSource first = mock(RequestSource.class);
         when(first.getChangeRequest()).thenReturn(cr);
-        when(sourceRepo.findFirstByExternalThreadIdAndChangeRequestDeletedAtIsNullOrderByCreatedAtAsc("t1")).thenReturn(Optional.of(first));
+        when(sourceRepo.findFirstByExternalThreadIdAndChangeRequestDeletedAtIsNullOrderByCreatedAtDesc("t1")).thenReturn(Optional.of(first));
         return cr;
     }
 
@@ -161,7 +161,7 @@ class ExternalMailIntakeFacadeTest {
     @Test
     @DisplayName("같은 스레드의 CR이 있으면 원문을 추가하고, 현재 초안 검토 버전을 그대로 쓴다 (회신)")
     void addsReplyToDraftReview() {
-        ChangeRequest cr = threadCr(projectId, review(false, "DRAFT"), "CLOSED");
+        ChangeRequest cr = threadCr(projectId, review(false, "DRAFT"), "IN_REVIEW");
         RequestSource source = savedSource(cr);
         when(sourceService.add(eq(projectId), eq(crId), eq(actor), any()))
                 .thenReturn(new AddRequestSourceResponse(crId, sourceId, List.of(), now));
@@ -176,7 +176,7 @@ class ExternalMailIntakeFacadeTest {
         assertThat(source.getExternalMessageId()).isEqualTo("m1");
         assertThat(result.reply()).isTrue();
         assertThat(result.reviewVersionId()).isEqualTo(reviewId);
-        assertThat(result.progressStatus()).isEqualTo("CLOSED");
+        assertThat(result.progressStatus()).isEqualTo("IN_REVIEW");
     }
 
     @Test
@@ -191,6 +191,18 @@ class ExternalMailIntakeFacadeTest {
                 .thenReturn(new CreateReviewVersionResponse(crId, newReview, 2, UUID.randomUUID(), "DRAFT", reviewId, 3, now));
 
         assertThat(facade.register(projectId, actor, mail("Re: 결제")).reviewVersionId()).isEqualTo(newReview);
+    }
+
+    @Test
+    @DisplayName("스레드의 최신 CR이 완료(고객 회신 발송)됐으면 다시 열지 않고 새 CR을 만든다")
+    void createsNewRequestAfterClosedThread() {
+        threadCr(projectId, review(true, "FROZEN"), "CLOSED");
+        stubCreate();
+        savedSource(mock(ChangeRequest.class));
+
+        assertThat(facade.register(projectId, actor, mail("Re: 견적 확인")).reply()).isFalse();
+        verify(sourceService, never()).add(any(), any(), any(), any());
+        verify(crService).create(eq(projectId), eq(actor), eq("RECEIVED"), any());
     }
 
     @Test

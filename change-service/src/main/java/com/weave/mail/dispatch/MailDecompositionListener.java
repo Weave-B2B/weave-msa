@@ -53,6 +53,11 @@ public class MailDecompositionListener {
             boolean hasRun = orchestrationFacade.hasRun(event.changeRequestId());
             String status = intakeFacade.getProgressStatus(event.changeRequestId());
             if (hasRun) {
+                // 재분석은 판정 확정 전에만. 확정된 요청은 원문만 붙이고 PM이 판단한다
+                if (intakeFacade.isJudgmentConfirmed(event.changeRequestId())) {
+                    log.info("[Gmail] 판정 확정 CR 회신 → 재분석 생략. changeRequestId={}", event.changeRequestId());
+                    return;
+                }
                 intakeFacade.markNeedsReanalysis(event.changeRequestId());
                 log.info("[Gmail] 진행 중 CR 회신 → 재분석 필요 표시. changeRequestId={}", event.changeRequestId());
                 return;

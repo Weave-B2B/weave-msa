@@ -111,9 +111,11 @@ public class ExternalMailIntakeFacade {
     @Transactional
     public ExternalMailIntakeResult register(UUID projectId, UUID actorMemberId, ExternalMailSource mail) {
         Optional<ChangeRequest> threadCr = Optional.ofNullable(mail.threadId())
-                .flatMap(requestSourceRepository::findFirstByExternalThreadIdAndChangeRequestDeletedAtIsNullOrderByCreatedAtAsc)
+                .flatMap(requestSourceRepository::findFirstByExternalThreadIdAndChangeRequestDeletedAtIsNullOrderByCreatedAtDesc)
                 .map(RequestSource::getChangeRequest)
-                .filter(cr -> projectId.equals(cr.getProjectId()));
+                .filter(cr -> projectId.equals(cr.getProjectId()))
+                // 고객 회신 메일을 보내 완료된 요청에 다시 온 회신은 견적에 대한 새 의견이라 새 변경 요청으로 만든다
+                .filter(cr -> !CLOSED.equals(cr.getProgressStatus()));
         return threadCr.isPresent()
                 ? addReply(threadCr.get(), actorMemberId, mail)
                 : createNew(projectId, actorMemberId, mail);
@@ -308,6 +310,11 @@ public class ExternalMailIntakeFacade {
 
     public String getProgressStatus(UUID changeRequestId) {
         return require(changeRequestId).getProgressStatus();
+    }
+
+    /** 판정이 확정(최종 승인)된 요청인지. 확정된 요청은 고객 회신이 와도 재분석하지 않는다 */
+    public boolean isJudgmentConfirmed(UUID changeRequestId) {
+        return changeRequestRepository.hasFrozenReview(changeRequestId);
     }
 
     public boolean isDismissed(UUID changeRequestId) {

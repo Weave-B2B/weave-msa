@@ -83,6 +83,17 @@ public class ChangeRequestFacade {
     }
 
     /** Serialize creation of the single analysis run for an active change request. */
+    /**
+     * 고객 회신 메일을 보낸 요청을 완료(CLOSED)로 바꾼다. 제외(DISMISSED)와 달리 목록에 남는다.
+     * 이미 끝난 상태(완료·취소·제외)는 그대로 둔다. 고객이 다시 회신하면 메일 수집이 다시 연다.
+     */
+    @Transactional
+    public void closeAfterReply(UUID changeRequestId) {
+        changeRequestRepository.findById(changeRequestId)
+                .filter(cr -> !CLOSED_STATUSES.contains(cr.getProgressStatus()))
+                .ifPresent(cr -> cr.changeProgressStatus(com.weave.changerequest.entity.ProgressStatuses.CLOSED));
+    }
+
     @Transactional
     public void lockForRunCreation(UUID projectId, UUID changeRequestId) {
         requireId(projectId);

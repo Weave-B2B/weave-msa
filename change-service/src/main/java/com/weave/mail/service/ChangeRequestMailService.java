@@ -152,6 +152,12 @@ public class ChangeRequestMailService {
                     : gmailDraftFacade.sendReply(member.companyMemberId(), normalizedTo, normalizedSubject, body, threadId, attachments);
             OffsetDateTime sentAt = replyStore.markSent(
                     mailReplyId, sent.fromEmail(), sent.messageId(), sent.threadId());
+            try {
+                // 고객에게 회신했으면 요청을 완료로 둔다 (발송은 이미 끝났으므로 실패해도 발송 결과는 돌려준다)
+                changeRequestFacade.closeAfterReply(changeRequestId);
+            } catch (RuntimeException closeEx) {
+                log.error("메일 발송 후 요청 완료 처리 실패: changeRequestId={}", changeRequestId, closeEx);
+            }
             if (quotation != null) {
                 try {
                     agreementFacade.recordDelivery(
