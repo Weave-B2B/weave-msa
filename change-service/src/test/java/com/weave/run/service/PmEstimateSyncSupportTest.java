@@ -203,7 +203,11 @@ class PmEstimateSyncSupportTest {
                 .put("vat_amount", 0).put("total_with_vat", 0).put("discount_amount", 0).put("contingency_amount", 0);
 
         String body = String.join("\n",
-                "안녕하세요.",
+                "안녕하세요. 견적을 검토해 주세요.",
+                "",
+                "1. 요청 사항 및 범위 검토",
+                "- 엑셀 다운로드 추가",
+                "",
                 "2. 예상 작업 및 공수 (잠정)",
                 "- [BE] 엑셀 다운로드: 1 MD",
                 "3. 예상 견적 및 일정",
@@ -212,7 +216,9 @@ class PmEstimateSyncSupportTest {
                 "5. 고객 확인 및 협의 사항",
                 "- 적용일, 검수 기준 및 지급 조건은 별도 협의가 필요합니다.",
                 "",
-                "※ 위 내용은 고객 협의 전 잠정 검토안입니다. 추가 작업·금액·일정은 양측의 정식 변경합의 전까지 확정되지 않으며, 본 메일 초안은 합의·서명·발송 기록이 아닙니다.");
+                "※ 위 내용은 고객 협의 전 잠정 검토안입니다. 추가 작업·금액·일정은 양측의 정식 변경합의 전까지 확정되지 않으며, 본 메일 초안은 합의·서명·발송 기록이 아닙니다.",
+                "",
+                "검토 후 회신 부탁드립니다. 감사합니다.");
         ObjectNode documents = output.putObject("documents");
         documents.putObject("email").put("subject", PmEstimateSyncSupport.DEFAULT_EMAIL_SUBJECT).put("body", body);
 
@@ -221,12 +227,25 @@ class PmEstimateSyncSupportTest {
         assertThat(documents.path("email").path("subject").asText()).isEqualTo(PmEstimateSyncSupport.FREE_SUPPORT_SUBJECT);
         assertThat(free).contains("추가 비용 없이 지원합니다", "적용일과 검수 기준은 별도 협의가 필요합니다.",
                 "작업 범위와 일정은 양측 확인 전까지 확정되지 않으며");
-        assertThat(free).doesNotContain("인건비 견적", "지급 조건", "추가 작업·금액·일정은");
+        assertThat(free).doesNotContain("인건비 견적", "지급 조건", "추가 작업·금액·일정은", "견적을 검토해 주세요");
+        assertThat(free).startsWith(PmEstimateSyncSupport.FREE_SUPPORT_INTRO).endsWith(PmEstimateSyncSupport.FREE_SUPPORT_CLOSING);
 
         line.put("billable", true);
         PmEstimateSyncSupport.refreshDocuments(output, "agent3-pm-new", mapper);
         String paid = documents.path("email").path("body").asText();
         assertThat(documents.path("email").path("subject").asText()).isEqualTo(PmEstimateSyncSupport.DEFAULT_EMAIL_SUBJECT);
         assertThat(paid).contains("지급 조건은 별도 협의", "추가 작업·금액·일정은").doesNotContain("추가 비용 없이");
+        assertThat(paid).startsWith("안녕하세요. 견적을 검토해 주세요.").endsWith("검토 후 회신 부탁드립니다. 감사합니다.");
+        assertThat(documents.path("email").has("paid_intro")).isFalse();
+    }
+
+    @Test
+    @DisplayName("refreshDocuments: 협의 메일이 아닌 문의 답장 제목은 바꾸지 않는다")
+    void refreshDocumentsKeepsInquirySubject() {
+        ObjectNode output = mapper.createObjectNode();
+        output.putArray("estimates");
+        output.putObject("documents").putObject("email").put("subject", "문의하신 내용 확인 결과 안내").put("body", "안녕하세요.");
+        PmEstimateSyncSupport.refreshDocuments(output, "agent3-pm-new", mapper);
+        assertThat(output.path("documents").path("email").path("subject").asText()).isEqualTo("문의하신 내용 확인 결과 안내");
     }
 }

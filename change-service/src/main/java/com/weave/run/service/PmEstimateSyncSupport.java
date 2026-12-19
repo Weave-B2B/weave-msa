@@ -143,12 +143,14 @@ final class PmEstimateSyncSupport {
                 emailNode.put("impact_result_id", newResultId);
             }
             String body = emailNode.path("body").asText("");
-            String updated = refreshEmailBody(body, output);
+            String updated = swapSupportProse(emailNode, refreshEmailBody(body, output), isFreeSupport(output));
             if (!updated.equals(body)) {
                 emailNode.put("body", updated);
             }
             // 제목도 ai-agent와 같은 규칙: 산정 줄이 모두 비청구면 무상 지원 안내 (#231)
-            if (emailNode.has("subject")) {
+            // 문의 답장(결함·범위 확인 등 #231) 제목은 건드리지 않는다
+            String subject = emailNode.path("subject").asText("");
+            if (DEFAULT_EMAIL_SUBJECT.equals(subject) || FREE_SUPPORT_SUBJECT.equals(subject)) {
                 emailNode.put("subject", isFreeSupport(output) ? FREE_SUPPORT_SUBJECT : DEFAULT_EMAIL_SUBJECT);
             }
         }
@@ -171,6 +173,39 @@ final class PmEstimateSyncSupport {
     private static final String FREE_TERMS = "- 적용일과 검수 기준은 별도 협의가 필요합니다.";
     private static final String PAID_NOTICE = "추가 작업·금액·일정은 양측의 정식 변경합의 전까지 확정되지 않으며";
     private static final String FREE_NOTICE = "작업 범위와 일정은 양측 확인 전까지 확정되지 않으며";
+
+    // 무상 지원 메일의 고정 인사·마무리 (ai-agent FREE_SUPPORT_INTRO/CLOSING과 같은 문구)
+    static final String FREE_SUPPORT_INTRO = "안녕하세요, 담당자님.\n\n보내주신 변경 요청은 잘 받아보았습니다.\n"
+            + "검토 결과, 이번 요청은 추가 비용 없이 지원해 드리고자 아래와 같이 안내드립니다.";
+    static final String FREE_SUPPORT_CLOSING = "작업 범위와 일정에 대해 확인하실 사항이 있으시면 편하게 회신 부탁드립니다.\n\n감사합니다.";
+    private static final String FACTS_START = "1. 요청 사항 및 범위 검토";
+    private static final String FACTS_END = "본 메일 초안은 합의·서명·발송 기록이 아닙니다.";
+
+    /**
+     * 무상 지원이면 AI 인사·마무리 문장을 고정 문구로 바꾸고 원래 문장은 email 노드에 보관한다.
+     * 다시 청구로 돌리면 보관한 문장으로 되돌린다. 사실 영역을 못 찾으면 그대로 둔다
+     */
+    static String swapSupportProse(ObjectNode emailNode, String body, boolean free) {
+        if (body == null || body.isBlank()) return body;
+        int start = body.indexOf(FACTS_START);
+        int endAt = body.indexOf(FACTS_END, Math.max(start, 0));
+        if (start < 0 || endAt < 0) return body;
+        int end = endAt + FACTS_END.length();
+        String intro = body.substring(0, start).strip();
+        String closing = body.substring(end).strip();
+        String facts = body.substring(start, end);
+        if (free) {
+            if (FREE_SUPPORT_INTRO.equals(intro) && FREE_SUPPORT_CLOSING.equals(closing)) return body;
+            emailNode.put("paid_intro", intro);
+            emailNode.put("paid_closing", closing);
+            return FREE_SUPPORT_INTRO + "\n\n" + facts + "\n\n" + FREE_SUPPORT_CLOSING;
+        }
+        if (!emailNode.has("paid_intro") || !FREE_SUPPORT_INTRO.equals(intro)) return body;
+        String restored = emailNode.path("paid_intro").asText("") + "\n\n" + facts + "\n\n" + emailNode.path("paid_closing").asText("");
+        emailNode.remove("paid_intro");
+        emailNode.remove("paid_closing");
+        return restored;
+    }
 
     /** 산정 줄이 있고 모두 비청구면 무상 지원 (ai-agent is_free_support와 같다) */
     static boolean isFreeSupport(JsonNode output) {
