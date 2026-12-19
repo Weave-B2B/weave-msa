@@ -278,7 +278,7 @@ public class ChangeRequestListService {
 
         Map<UUID, List<RequestSourceRepository.ListSource>> sources = sourcesByRequest(content.stream()
                 .map(cr -> cr.getChangeRequestId()).toList());
-        Map<UUID, String> runStatuses = orchestrationFacade.runStatuses(content.stream()
+        Map<UUID, String> runStatuses = orchestrationFacade.listRunStatuses(content.stream()
                 .map(ChangeRequest::getChangeRequestId).toList());
         Map<UUID, String> displayNos = orchestrationFacade.displayNos(itemRefs(content, itemsByReview));
         Set<UUID> favorites = new java.util.HashSet<>(favoriteRepository.findFavoriteIds(actorMemberId,

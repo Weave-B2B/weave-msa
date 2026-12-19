@@ -10,6 +10,7 @@ import com.weave.run.entity.AgentType;
 import com.weave.run.entity.AnalysisRun;
 import com.weave.run.entity.ResultExecutionStatus;
 import com.weave.run.entity.RunResult;
+import com.weave.run.entity.RunStatus;
 import com.weave.run.repository.AnalysisRunRepository;
 import com.weave.run.repository.RunResultRepository;
 import java.time.OffsetDateTime;
@@ -64,5 +65,24 @@ class OrchestrationDisplayNoTest {
 
         when(runs.findWithAgentsByChangeRequestIds(any())).thenReturn(List.of());
         assertThat(facade.displayNos(Map.of(changeRequestId, List.of(item)))).isEmpty();
+    }
+
+    @Test
+    void 진행_상태로_남았지만_보류된_실행은_목록에서_HELD() {
+        UUID held = UUID.randomUUID();
+        UUID running = UUID.randomUUID();
+        when(runs.findStatuses(any())).thenReturn(List.of(view(held, RunStatus.RUNNING), view(running, RunStatus.RUNNING)));
+        when(runs.findHeldChangeRequestIds(any())).thenReturn(List.of(held));
+
+        assertThat(facade.listRunStatuses(List.of(held, running)))
+                .containsEntry(held, "HELD").containsEntry(running, "RUNNING");
+        assertThat(facade.runStatuses(List.of(held, running))).containsEntry(held, "RUNNING");
+    }
+
+    private static AnalysisRunRepository.RunStatusView view(UUID id, RunStatus status) {
+        return new AnalysisRunRepository.RunStatusView() {
+            public UUID getChangeRequestId() { return id; }
+            public RunStatus getStatus() { return status; }
+        };
     }
 }

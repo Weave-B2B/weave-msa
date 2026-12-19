@@ -119,6 +119,21 @@ public class OrchestrationFacade {
         }
     }
 
+    /**
+     * 목록 표시용 실행 상태: runStatuses와 같고, 진행 상태로 남아 있지만 AI가 보류하고 멈춘 실행은 HELD
+     * (담당자 판단·확인 대기. 실제 분석 중으로 보이지 않게 한다)
+     */
+    @Transactional(readOnly = true)
+    public Map<UUID, String> listRunStatuses(Collection<UUID> changeRequestIds) {
+        Map<UUID, String> statuses = runStatuses(changeRequestIds);
+        if (statuses.isEmpty()) {
+            return statuses;
+        }
+        Map<UUID, String> result = new HashMap<>(statuses);
+        analysisRunRepository.findHeldChangeRequestIds(changeRequestIds).forEach(id -> result.put(id, "HELD"));
+        return result;
+    }
+
     /** 고객 답장 발송 전 확인: 끝나지 않은 할 일(todos, status != done). Run이 없으면 빈 목록 (#208) */
     public List<JsonNode> openTodos(UUID projectId, UUID changeRequestId, UUID actorMemberId) {
         if (analysisRunRepository.findByChangeRequestId(changeRequestId).isEmpty()) {
