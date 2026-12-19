@@ -61,7 +61,8 @@ public interface RequestItemRepository
     @Query("""
             select i.reviewVersion.reviewVersionId as reviewVersionId,
                    i.requestItemId as requestItemId,
-                   i.content as content
+                   i.content as content,
+                   i.itemType as itemType
             from RequestItem i
             where i.reviewVersion.reviewVersionId in :reviewVersionIds
               and i.retiredAt is null
@@ -82,7 +83,9 @@ public interface RequestItemRepository
     interface ReviewItemId {
         UUID getReviewVersionId();
         UUID getRequestItemId();
-        // 항목 내용 (목록 카드 R-1~ 행)
+        // 항목 내용 (목록 카드 R1~ 행)
         String getContent();
+        // 항목 유형 (AI 항목 번호 짝짓기)
+        String getItemType();
     }
 }

@@ -70,7 +70,9 @@ public record ChangeRequestListResponse(
                                  String maskingStatus) {
     }
 
-    public record RequestItemResponse(UUID requestItemId, String content, ScopeStatus pmStatus, AiScopeLabel aiLabel) {
+    /** displayNo: AI 화면과 같은 항목 번호(R1~). 실행 결과가 없거나 짝이 없으면 null */
+    public record RequestItemResponse(UUID requestItemId, String content, ScopeStatus pmStatus, AiScopeLabel aiLabel,
+                                      String displayNo) {
     }
 
     public record SourceResponse(String channel, OffsetDateTime receivedAt) {

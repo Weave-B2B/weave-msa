@@ -32,6 +32,11 @@ public interface AnalysisRunRepository extends JpaRepository<AnalysisRun, UUID> 
     @Query("select r from AnalysisRun r where r.changeRequestId = :changeRequestId")
     Optional<AnalysisRun> findForUpdateByChangeRequestId(@Param("changeRequestId") UUID changeRequestId);
 
+    /** 목록 카드 항목 번호용: 변경 요청들의 Run과 Agent 상태 */
+    @EntityGraph(attributePaths = "agents")
+    @Query("select r from AnalysisRun r where r.changeRequestId in :changeRequestIds")
+    List<AnalysisRun> findWithAgentsByChangeRequestIds(@Param("changeRequestIds") Collection<UUID> changeRequestIds);
+
     /** 변경 요청별 실행 상태 (목록 표시용) */
     @Query("select r.changeRequestId as changeRequestId, r.status as status from AnalysisRun r where r.changeRequestId in :changeRequestIds")
     List<RunStatusView> findStatuses(@Param("changeRequestIds") Collection<UUID> changeRequestIds);

@@ -280,6 +280,7 @@ public class ChangeRequestListService {
                 .map(cr -> cr.getChangeRequestId()).toList());
         Map<UUID, String> runStatuses = orchestrationFacade.runStatuses(content.stream()
                 .map(ChangeRequest::getChangeRequestId).toList());
+        Map<UUID, String> displayNos = orchestrationFacade.displayNos(itemRefs(content, itemsByReview));
         Set<UUID> favorites = new java.util.HashSet<>(favoriteRepository.findFavoriteIds(actorMemberId,
                 content.stream().map(ChangeRequest::getChangeRequestId).toList()));
         Set<UUID> newIds = viewService.newIds(actorMemberId, content, joinedAt);
@@ -311,7 +312,7 @@ public class ChangeRequestListService {
                                 rows.stream().limit(MAX_LIST_SOURCES)
                                         .map(row -> new ChangeRequestListResponse.SourceResponse(row.getChannel(), row.getReceivedAt()))
                                         .toList(),
-                                toRequestItems(changeRequest, itemsByReview, summaries.get(changeRequest.getChangeRequestId())),
+                                toRequestItems(changeRequest, itemsByReview, summaries.get(changeRequest.getChangeRequestId()), displayNos),
                                 runStatuses.get(changeRequest.getChangeRequestId()),
                                 favorites.contains(changeRequest.getChangeRequestId()),
                                 intakeOf(changeRequest),
@@ -324,9 +325,28 @@ public class ChangeRequestListService {
                 .toList();
     }
 
-    /** 현재 검토 버전의 항목 내용 + 범위 요약의 항목별 판단·AI 라벨 (항목 순서). 검토 전이면 빈 목록 */
+    /** 변경 요청별 현재 검토 버전 항목 (AI 항목 번호 짝짓기용). 검토 전 요청은 빠진다 */
+    private static Map<UUID, List<OrchestrationFacade.ItemRef>> itemRefs(
+            List<ChangeRequest> content, Map<UUID, List<RequestItemRepository.ReviewItemId>> itemsByReview) {
+        Map<UUID, List<OrchestrationFacade.ItemRef>> refs = new LinkedHashMap<>();
+        for (ChangeRequest changeRequest : content) {
+            if (changeRequest.getReviewVersion() == null) {
+                continue;
+            }
+            var items = itemsByReview.getOrDefault(changeRequest.getReviewVersion().getReviewVersionId(), List.of());
+            if (!items.isEmpty()) {
+                refs.put(changeRequest.getChangeRequestId(), items.stream()
+                        .map(item -> new OrchestrationFacade.ItemRef(item.getRequestItemId(), item.getContent(), item.getItemType()))
+                        .toList());
+            }
+        }
+        return refs;
+    }
+
+    /** 현재 검토 버전의 항목 내용 + 범위 요약의 항목별 판단·AI 라벨·AI 화면 항목 번호 (항목 순서). 검토 전이면 빈 목록 */
     private List<ChangeRequestListResponse.RequestItemResponse> toRequestItems(
-            ChangeRequest changeRequest, Map<UUID, List<RequestItemRepository.ReviewItemId>> itemsByReview, ScopeSummary summary) {
+            ChangeRequest changeRequest, Map<UUID, List<RequestItemRepository.ReviewItemId>> itemsByReview, ScopeSummary summary,
+            Map<UUID, String> displayNos) {
         if (changeRequest.getReviewVersion() == null) {
             return List.of();
         }
@@ -336,7 +356,8 @@ public class ChangeRequestListService {
                 .map(item -> {
                     var status = statuses.get(item.getRequestItemId());
                     return new ChangeRequestListResponse.RequestItemResponse(item.getRequestItemId(), item.getContent(),
-                            status == null ? null : status.pmStatus(), status == null ? null : status.aiLabel());
+                            status == null ? null : status.pmStatus(), status == null ? null : status.aiLabel(),
+                            displayNos.get(item.getRequestItemId()));
                 })
                 .toList();
     }

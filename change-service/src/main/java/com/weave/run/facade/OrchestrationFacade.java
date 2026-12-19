@@ -1,28 +1,42 @@
 package com.weave.run.facade;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.weave.run.dto.orchestration.OrchestrationDtos.TriggerRequest;
 import com.weave.run.entity.AgentStatus;
+import com.weave.run.entity.AgentType;
+import com.weave.run.entity.ResultExecutionStatus;
+import com.weave.run.entity.RunResult;
 import com.weave.run.repository.AnalysisRunRepository;
+import com.weave.run.repository.RunResultRepository;
 import com.weave.run.service.OrchestrationBridgeService;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 /** 다른 파트(mail 등)가 오케스트레이션을 시작하는 진입점 */
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class OrchestrationFacade {
 
     private final OrchestrationBridgeService orchestrationBridgeService;
     private final AnalysisRunRepository analysisRunRepository;
+    private final RunResultRepository runResultRepository;
+    private final ObjectMapper objectMapper;
+
+    /** 목록 카드 항목 (요청 항목 ID·내용·유형) */
+    public record ItemRef(UUID requestItemId, String content, String itemType) {}
 
     /** 변경 요청에 분석 Run이 이미 있는지 (Run은 CR당 1개) */
     @Transactional(readOnly = true)
@@ -50,6 +64,59 @@ public class OrchestrationFacade {
         return analysisRunRepository.findStatuses(changeRequestIds).stream()
                 .collect(Collectors.toMap(AnalysisRunRepository.RunStatusView::getChangeRequestId,
                         view -> view.getStatus().name(), (first, ignored) -> first));
+    }
+
+    /**
+     * 요청 항목 ID → AI 화면과 같은 항목 번호(Agent 1 결과의 display_no).
+     * AI 화면과 같은 짝짓기(항목 유형·내용 1:1)를 쓴다. 실행·결과가 없거나 짝이 없는 항목은 빠진다.
+     */
+    @Transactional(readOnly = true)
+    public Map<UUID, String> displayNos(Map<UUID, List<ItemRef>> itemsByChangeRequest) {
+        if (itemsByChangeRequest.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, String> numbers = new HashMap<>();
+        for (var run : analysisRunRepository.findWithAgentsByChangeRequestIds(itemsByChangeRequest.keySet())) {
+            List<ItemRef> items = itemsByChangeRequest.getOrDefault(run.getChangeRequestId(), List.of());
+            String resultId = run.getAgents().stream().filter(agent -> agent.getAgentType() == AgentType.AGENT1)
+                    .map(agent -> agent.getCurrentResultId()).findFirst().orElse(null);
+            if (items.isEmpty() || resultId == null) {
+                continue;
+            }
+            runResultRepository.findByRunIdAndResultId(run.getRunId(), resultId)
+                    .filter(result -> result.getExecutionStatus() != ResultExecutionStatus.FAILED)
+                    .map(RunResult::getResultPayload)
+                    .ifPresent(payload -> match(payload, items, numbers));
+        }
+        return numbers;
+    }
+
+    private void match(String payload, List<ItemRef> items, Map<UUID, String> numbers) {
+        JsonNode runItems;
+        try {
+            runItems = objectMapper.readTree(payload).path("items");
+        } catch (Exception e) {
+            log.warn("Agent 1 결과 파싱 실패: {}", e.getMessage());
+            return;
+        }
+        List<ItemRef> remaining = new ArrayList<>(items);
+        for (JsonNode item : runItems) {
+            String no = item.path("display_no").asText("");
+            String text = item.path("text").asText("").trim();
+            if (no.isBlank() || text.isBlank()) {
+                continue;
+            }
+            String type = item.path("item_type").asText("");
+            String itemType = type.isBlank() ? "function" : type.trim();
+            for (var it = remaining.iterator(); it.hasNext(); ) {
+                var candidate = it.next();
+                if (text.equals(candidate.content()) && itemType.equalsIgnoreCase(candidate.itemType())) {
+                    numbers.put(candidate.requestItemId(), no);
+                    it.remove();
+                    break;
+                }
+            }
+        }
     }
 
     /** 고객 답장 발송 전 확인: 끝나지 않은 할 일(todos, status != done). Run이 없으면 빈 목록 (#208) */
