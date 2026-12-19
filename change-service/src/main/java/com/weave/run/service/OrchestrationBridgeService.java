@@ -18,6 +18,8 @@ import com.weave.run.dispatch.OrchestrationDispatcher;
 import com.weave.run.dto.RunDtos.RunInputsView;
 import com.weave.run.dto.RunDtos.StateChangeReceipt;
 import com.weave.run.dto.RunDtos.UpdateCalculationContextRequest;
+import com.weave.run.dto.RunProgressDtos.ProgressEventView;
+import com.weave.run.dto.RunProgressDtos.RunProgressResponse;
 import com.weave.run.dto.orchestration.OrchestrationDtos.CreateRunPayload;
 import com.weave.run.dto.orchestration.OrchestrationDtos.OrchestrationView;
 import com.weave.run.dto.orchestration.OrchestrationDtos.ReanalyzeRequest;
@@ -76,6 +78,9 @@ public class OrchestrationBridgeService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.weave.estimate.facade.EstimateFacade estimateFacade;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private RunProgressService runProgressService;
 
     @org.springframework.beans.factory.annotation.Autowired
     void setContinuationDispatchGraceSeconds(
@@ -283,9 +288,26 @@ public class OrchestrationBridgeService {
         validateAccess(projectId, changeRequestId, actorMemberId);
         RunSnapshot run = readRunByChangeRequestId(changeRequestId)
                 .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "해당 변경 요청의 분석 Run이 존재하지 않습니다."));
+        if (!projectId.equals(run.getProjectId())) throw new BusinessException(GlobalErrorCode.NOT_FOUND);
         UUID runId = run.getRunId();
         SupervisorViewResponse supervisorView = aiOrchestrationClient.getSupervisorView(actorMemberId, runId.toString());
         return buildOrchestrationView(runId, supervisorView, run);
+    }
+
+    /**
+     * 상세 실행 로그 증분 조회 (afterSeq 이후 이벤트)
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public RunProgressResponse getProgress(UUID projectId, UUID changeRequestId, UUID actorMemberId, long afterSeq) {
+        validateAccess(projectId, changeRequestId, actorMemberId);
+        RunSnapshot run = readRunByChangeRequestId(changeRequestId)
+                .orElseThrow(() -> new BusinessException(GlobalErrorCode.NOT_FOUND, "해당 변경 요청의 분석 Run이 존재하지 않습니다."));
+        if (!projectId.equals(run.getProjectId())) throw new BusinessException(GlobalErrorCode.NOT_FOUND);
+        UUID runId = run.getRunId();
+        if (runProgressService == null) {
+            return new RunProgressResponse(runId, afterSeq, List.of());
+        }
+        return runProgressService.listAfter(runId, afterSeq);
     }
 
     /**
@@ -710,6 +732,7 @@ public class OrchestrationBridgeService {
                 }
             }
         }
+        Map<String, ProgressEventView> latestProgressByStage = safeLatestProgress(runId);
         return new OrchestrationView(
                 runId,
                 displayStatus(supervisor),
@@ -727,8 +750,21 @@ public class OrchestrationBridgeService {
                 run == null ? null : run.getCreatedAt(),
                 run == null ? null : run.getCreatedBy(),
                 requesterName,
-                supervisor.todos() != null ? supervisor.todos() : List.of()
+                supervisor.todos() != null ? supervisor.todos() : List.of(),
+                latestProgressByStage
         );
+    }
+
+    private Map<String, ProgressEventView> safeLatestProgress(UUID runId) {
+        if (runProgressService == null) {
+            return Map.of();
+        }
+        try {
+            return runProgressService.latestByStage(runId);
+        } catch (RuntimeException e) {
+            log.debug("최신 진행 요약 조회 생략: runId={}, {}", runId, e.getMessage());
+            return Map.of();
+        }
     }
 
     /**
