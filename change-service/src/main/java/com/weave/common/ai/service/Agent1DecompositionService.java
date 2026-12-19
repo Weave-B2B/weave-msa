@@ -33,6 +33,7 @@ import org.springframework.transaction.annotation.Transactional;
  *   긴 요청은 AI 응답 대기 시간 제한에 걸릴 수 있어 화면이 비동기로 바뀌면 제거한다.
  */
 @Service
+@lombok.extern.slf4j.Slf4j
 @RequiredArgsConstructor
 public class Agent1DecompositionService {
 
@@ -46,6 +47,7 @@ public class Agent1DecompositionService {
     private final AiAnalysisFacade aiAnalysisFacade;
     private final ObjectMapper objectMapper;
     private final ExternalMailIntakeFacade mailIntakeFacade;
+    private final com.weave.mail.facade.MailReplyFacade mailReplyFacade;
 
     /** 비동기 항목 분해 요청. 같은 검토 버전에 진행 중인 분해가 있으면 409 */
     @Transactional
@@ -127,7 +129,29 @@ public class Agent1DecompositionService {
                                 m.messageId(), m.receivedAt().toString(), "고객", m.text())).toList(),
                         thread.items().stream().map(i -> new Agent1Request.ExistingItemDto(
                                 i.requestItemId().toString(), i.itemType(), i.content())).toList()))
-                .orElse(request);
+                .orElseGet(() -> withPreviousRequest(request, changeRequestId));
+    }
+
+    /**
+     * 완료된 요청에 고객이 다시 회신해 만든 새 요청(#163): 이전 요청의 고객 메일과 우리가 보낸 마지막 회신(견적 안내)을
+     * 맥락으로만 붙인다. 기존 항목은 주지 않아 수정·철회 판단이 돌지 않는다. 맥락을 못 만들면 새 메일만 분석한다
+     */
+    private Agent1Request withPreviousRequest(Agent1Request request, UUID changeRequestId) {
+        try {
+            return mailIntakeFacade.getPreviousRequestContext(changeRequestId).map(previous -> {
+                List<Agent1Request.ThreadMessageDto> messages = new java.util.ArrayList<>(previous.customerMessages().stream()
+                        .map(m -> new Agent1Request.ThreadMessageDto(m.messageId(),
+                                m.receivedAt() == null ? "" : m.receivedAt().toString(), "고객", m.text()))
+                        .toList());
+                mailReplyFacade.latestSentReply(previous.changeRequestId()).ifPresent(sent -> messages.add(
+                        new Agent1Request.ThreadMessageDto(sent.messageId(),
+                                sent.sentAt() == null ? "" : sent.sentAt().toString(), "담당자(견적 회신)", sent.body())));
+                return messages.isEmpty() ? request : request.withThread(messages, List.of());
+            }).orElse(request);
+        } catch (RuntimeException e) {
+            log.warn("이전 요청 맥락 구성 실패, 새 메일만 분석: changeRequestId={}, {}", changeRequestId, e.getMessage());
+            return request;
+        }
     }
 
     private LatestAnalysisView latest(UUID reviewVersionId) {

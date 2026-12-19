@@ -556,4 +556,81 @@ class ExternalMailIntakeFacadeTest {
                         com.weave.changerequest.dto.ThreadItemChange.Action.RETRACT, filter.getRequestItemId(), none)));
         verify(sourceRepo).markItemChanged(sourceId);
     }
+
+    // ── 완료 후 고객 회신으로 만든 새 요청의 이전 요청 맥락 (#163) ──
+
+    private ChangeRequest requestOf(UUID id, UUID project, String status) {
+        ChangeRequest cr = mock(ChangeRequest.class);
+        when(cr.getChangeRequestId()).thenReturn(id);
+        when(cr.getProjectId()).thenReturn(project);
+        when(cr.getProgressStatus()).thenReturn(status);
+        return cr;
+    }
+
+    private RequestSource sourceOf(ChangeRequest cr, String threadId, String messageId, String summary, String text) {
+        RequestSource source = mock(RequestSource.class);
+        when(source.getChangeRequest()).thenReturn(cr);
+        when(source.getExternalThreadId()).thenReturn(threadId);
+        when(source.getExternalMessageId()).thenReturn(messageId);
+        when(source.getRequestSourceId()).thenReturn(UUID.randomUUID());
+        when(source.getReceivedAt()).thenReturn(now);
+        when(source.getSummary()).thenReturn(summary);
+        when(source.getRequestOriginalText()).thenReturn(text);
+        return source;
+    }
+
+    @Test
+    @DisplayName("새 요청이면 같은 스레드의 최근 완료 요청과 그 고객 메일(요약 우선)을 돌려준다")
+    void previousRequestContextFindsClosedRequestInThread() {
+        UUID previousId = UUID.randomUUID();
+        UUID olderId = UUID.randomUUID();
+        ChangeRequest current = requestOf(crId, projectId, "RECEIVED");
+        ChangeRequest previous = requestOf(previousId, projectId, "CLOSED");
+        ChangeRequest older = requestOf(olderId, projectId, "CLOSED");
+        RequestSource own = sourceOf(current, "t1", "m3", null, "견적에서 B 기능은 빼 주세요");
+        RequestSource prevFirst = sourceOf(previous, "t1", "m1", "결제 기능 추가 요청", "원문1");
+        RequestSource prevSecond = sourceOf(previous, "t1", "m2", null, "결제 수단은 카드만");
+        RequestSource olderSource = sourceOf(older, "t1", "m0", "오래된 요청", "원문0");
+        when(sourceRepo.findAllByChangeRequestId(crId)).thenReturn(List.of(own));
+        when(sourceRepo.findAllByExternalThreadIdAndChangeRequestDeletedAtIsNullOrderByCreatedAtDesc("t1"))
+                .thenReturn(List.of(own, prevSecond, prevFirst, olderSource));
+        when(sourceRepo.findAllByChangeRequestId(previousId)).thenReturn(List.of(prevFirst, prevSecond));
+
+        var context = facade.getPreviousRequestContext(crId).orElseThrow();
+
+        assertThat(context.changeRequestId()).isEqualTo(previousId);
+        assertThat(context.customerMessages()).extracting(m -> m.text())
+                .containsExactly("결제 기능 추가 요청", "결제 수단은 카드만");
+        assertThat(context.customerMessages()).extracting(m -> m.messageId()).containsExactly("m1", "m2");
+    }
+
+    @Test
+    @DisplayName("원문이 둘 이상(같은 요청 안의 회신)이거나 스레드 없이 수집된 요청이면 이전 요청 맥락이 없다")
+    void previousRequestContextEmptyForReplyOrManual() {
+        ChangeRequest current = requestOf(crId, projectId, "RECEIVED");
+        RequestSource first = sourceOf(current, "t1", "m1", null, "a");
+        RequestSource second = sourceOf(current, "t1", "m2", null, "b");
+        when(sourceRepo.findAllByChangeRequestId(crId)).thenReturn(List.of(first, second));
+        assertThat(facade.getPreviousRequestContext(crId)).isEmpty();
+
+        RequestSource manual = sourceOf(current, null, null, null, "수동 등록");
+        when(sourceRepo.findAllByChangeRequestId(crId)).thenReturn(List.of(manual));
+        assertThat(facade.getPreviousRequestContext(crId)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("스레드에 완료 요청이 없거나 다른 프로젝트 요청뿐이면 이전 요청 맥락이 없다")
+    void previousRequestContextIgnoresOpenOrOtherProject() {
+        ChangeRequest current = requestOf(crId, projectId, "RECEIVED");
+        ChangeRequest open = requestOf(UUID.randomUUID(), projectId, "IN_REVIEW");
+        ChangeRequest otherProject = requestOf(UUID.randomUUID(), UUID.randomUUID(), "CLOSED");
+        RequestSource own = sourceOf(current, "t1", "m3", null, "새 메일");
+        when(sourceRepo.findAllByChangeRequestId(crId)).thenReturn(List.of(own));
+        RequestSource openSource = sourceOf(open, "t1", "m2", null, "x");
+        RequestSource otherSource = sourceOf(otherProject, "t1", "m1", null, "y");
+        when(sourceRepo.findAllByExternalThreadIdAndChangeRequestDeletedAtIsNullOrderByCreatedAtDesc("t1"))
+                .thenReturn(List.of(own, openSource, otherSource));
+
+        assertThat(facade.getPreviousRequestContext(crId)).isEmpty();
+    }
 }

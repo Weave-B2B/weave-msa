@@ -39,6 +39,9 @@ public interface RequestSourceRepository
      */
     Optional<RequestSource> findFirstByExternalThreadIdAndChangeRequestDeletedAtIsNullOrderByCreatedAtDesc(String externalThreadId);
 
+    /** 같은 외부 스레드의 원문 (최근 수집 순, 휴지통 요청 제외) — 새 요청의 이전 완료 요청을 찾는다 */
+    List<RequestSource> findAllByExternalThreadIdAndChangeRequestDeletedAtIsNullOrderByCreatedAtDesc(String externalThreadId);
+
     /** 변경 요청별 원문 출처를 수집 순서대로 (목록의 AI 제목·출처는 첫 원문 기준, #115·#124) */
     @Query("""
             select s.changeRequest.changeRequestId as changeRequestId, s.title as title,

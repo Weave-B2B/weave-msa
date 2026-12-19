@@ -52,6 +52,9 @@ public class ChangeRequestMailReply {
     @Column(name = "subject", nullable = false, length = 300)
     private String subject;
 
+    @Column(name = "body", columnDefinition = "text")
+    private String body;
+
     @Column(name = "gmail_message_id", length = 255)
     private String gmailMessageId;
 
@@ -98,6 +101,11 @@ public class ChangeRequestMailReply {
         this.subject = subject;
         this.status = Status.SENDING;
         this.errorCode = null;
+    }
+
+    /** 발송한 본문 (발송 성공 뒤 기록). 완료 후 고객 회신으로 만든 새 요청의 분석 맥락에 쓴다 */
+    public void recordBody(String body) {
+        this.body = body;
     }
 
     public void markSent(String fromEmail, String gmailMessageId, String gmailThreadId, OffsetDateTime sentAt) {

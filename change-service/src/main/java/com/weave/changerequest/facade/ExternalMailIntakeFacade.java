@@ -6,6 +6,7 @@ import com.weave.changerequest.dto.CreateReviewVersionRequest;
 import com.weave.changerequest.dto.ExternalMailIntakeResult;
 import com.weave.changerequest.dto.ExternalMailSource;
 import com.weave.changerequest.dto.ExternalThreadContext;
+import com.weave.changerequest.dto.PreviousRequestContext;
 import com.weave.changerequest.dto.ThreadItemChange;
 import com.weave.changerequest.dto.SaveRequestItemsRequest;
 import com.weave.changerequest.entity.ChangeRequest;
@@ -223,6 +224,35 @@ public class ExternalMailIntakeFacade {
                 .map(i -> new ExternalThreadContext.Item(i.requestItemId(), i.itemType().toLowerCase(), i.content()))
                 .toList();
         return Optional.of(new ExternalThreadContext(messages, items));
+    }
+
+    /**
+     * 완료된 요청에 고객이 다시 회신해 새로 만든 요청이면, 같은 스레드의 이전 완료 요청과 그 고객 메일(최근 5통 요약).
+     * 원문이 하나(새 요청)이고 외부 스레드로 수집된 경우만. 그 외는 empty
+     */
+    public Optional<PreviousRequestContext> getPreviousRequestContext(UUID changeRequestId) {
+        List<RequestSource> sources = requestSourceRepository.findAllByChangeRequestId(changeRequestId);
+        if (sources.size() != 1 || sources.get(0).getExternalThreadId() == null) {
+            return Optional.empty();
+        }
+        RequestSource own = sources.get(0);
+        UUID projectId = own.getChangeRequest().getProjectId();
+        return requestSourceRepository
+                .findAllByExternalThreadIdAndChangeRequestDeletedAtIsNullOrderByCreatedAtDesc(own.getExternalThreadId()).stream()
+                .map(RequestSource::getChangeRequest)
+                .filter(cr -> !changeRequestId.equals(cr.getChangeRequestId()) && projectId.equals(cr.getProjectId())
+                        && CLOSED.equals(cr.getProgressStatus()))
+                .findFirst()
+                .map(previous -> {
+                    List<RequestSource> prior = requestSourceRepository.findAllByChangeRequestId(previous.getChangeRequestId());
+                    List<ExternalThreadContext.Message> messages = prior.subList(Math.max(0, prior.size() - MAX_THREAD_MESSAGES), prior.size())
+                            .stream()
+                            .map(s -> new ExternalThreadContext.Message(
+                                    s.getExternalMessageId() != null ? s.getExternalMessageId() : s.getRequestSourceId().toString(),
+                                    s.getReceivedAt(), s.getSummary() != null ? s.getSummary() : s.getRequestOriginalText()))
+                            .toList();
+                    return new PreviousRequestContext(previous.getChangeRequestId(), messages);
+                });
     }
 
     /**

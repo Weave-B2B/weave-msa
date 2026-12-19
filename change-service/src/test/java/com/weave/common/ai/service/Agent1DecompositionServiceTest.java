@@ -37,6 +37,7 @@ class Agent1DecompositionServiceTest {
 
     private ChangeRequestFacade changeRequestFacade;
     private ExternalMailIntakeFacade mailIntakeFacade;
+    private com.weave.mail.facade.MailReplyFacade mailReplyFacade;
     private Agent1Client agent1Client;
     private AiAnalysisFacade aiAnalysisFacade;
     private Agent1DecompositionService service;
@@ -51,10 +52,11 @@ class Agent1DecompositionServiceTest {
     void setUp() {
         changeRequestFacade = mock(ChangeRequestFacade.class);
         mailIntakeFacade = mock(ExternalMailIntakeFacade.class);   // 회신 아님 → Optional.empty()
+        mailReplyFacade = mock(com.weave.mail.facade.MailReplyFacade.class);
         agent1Client = mock(Agent1Client.class);
         aiAnalysisFacade = mock(AiAnalysisFacade.class);
         service = new Agent1DecompositionService(changeRequestFacade, agent1Client, mock(ChangeIdentityGateway.class),
-                aiAnalysisFacade, new ObjectMapper(), mailIntakeFacade);
+                aiAnalysisFacade, new ObjectMapper(), mailIntakeFacade, mailReplyFacade);
 
         when(changeRequestFacade.getLatestSourceContext(changeRequestId)).thenReturn(new ChangeRequestSourceContext(
                 changeRequestId, projectId, "검색 기능 개선", UUID.randomUUID(), "상품 리뷰 기능을 추가해주세요.",
@@ -155,5 +157,40 @@ class Agent1DecompositionServiceTest {
         verify(aiAnalysisFacade).requestDecomposition(eq(reviewVersionId), eq(actorMemberId), captor.capture(), eq(true));
         org.assertj.core.api.Assertions.assertThat(captor.getValue().payload().has("thread_context")).isFalse();
         org.assertj.core.api.Assertions.assertThat(captor.getValue().payload().has("existing_items")).isFalse();
+    }
+
+    @Test
+    @DisplayName("완료 후 회신으로 만든 새 요청이면 이전 고객 메일과 보낸 견적 회신을 맥락으로만 붙이고 기존 항목은 보내지 않는다")
+    void requestDecomposition_attachesPreviousRequestContext() {
+        UUID previousId = UUID.randomUUID();
+        when(mailIntakeFacade.getPreviousRequestContext(changeRequestId)).thenReturn(java.util.Optional.of(
+                new com.weave.changerequest.dto.PreviousRequestContext(previousId, List.of(
+                        new com.weave.changerequest.dto.ExternalThreadContext.Message("m1",
+                                OffsetDateTime.parse("2026-11-20T00:00:00Z"), "결제 기능을 추가해 주세요.")))));
+        when(mailReplyFacade.latestSentReply(previousId)).thenReturn(java.util.Optional.of(
+                new com.weave.mail.facade.MailReplyFacade.SentReply("s1", OffsetDateTime.parse("2026-11-21T00:00:00Z"),
+                        "견적 금액은 100만원입니다.")));
+
+        service.requestDecomposition(projectId, changeRequestId, reviewVersionId, actorMemberId);
+
+        var captor = org.mockito.ArgumentCaptor.forClass(com.weave.common.ai.dto.DecompositionInput.class);
+        verify(aiAnalysisFacade).requestDecomposition(eq(reviewVersionId), eq(actorMemberId), captor.capture(), eq(true));
+        var payload = captor.getValue().payload();
+        org.assertj.core.api.Assertions.assertThat(payload.path("thread_context")).hasSize(2);
+        org.assertj.core.api.Assertions.assertThat(payload.path("thread_context").get(1).path("text").asText())
+                .isEqualTo("견적 금액은 100만원입니다.");
+        org.assertj.core.api.Assertions.assertThat(payload.path("existing_items").size()).isZero();
+    }
+
+    @Test
+    @DisplayName("이전 요청 맥락을 만들다 실패하면 맥락 없이 새 메일만 분석한다")
+    void requestDecomposition_previousContextFailureFallsBack() {
+        when(mailIntakeFacade.getPreviousRequestContext(changeRequestId)).thenThrow(new IllegalStateException("x"));
+
+        service.requestDecomposition(projectId, changeRequestId, reviewVersionId, actorMemberId);
+
+        var captor = org.mockito.ArgumentCaptor.forClass(com.weave.common.ai.dto.DecompositionInput.class);
+        verify(aiAnalysisFacade).requestDecomposition(eq(reviewVersionId), eq(actorMemberId), captor.capture(), eq(true));
+        org.assertj.core.api.Assertions.assertThat(captor.getValue().payload().path("thread_context").size()).isZero();
     }
 }
