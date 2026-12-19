@@ -14,9 +14,13 @@ import com.weave.run.dto.RunDtos.RunStateView;
 import com.weave.run.dto.RunDtos.StartAgentRequest;
 import com.weave.run.dto.RunDtos.StateChangeReceipt;
 import com.weave.run.dto.RunDtos.UpdateCalculationContextRequest;
+import com.weave.run.dto.RunProgressDtos.AppendProgressReceipt;
+import com.weave.run.dto.RunProgressDtos.AppendProgressRequest;
+import com.weave.run.service.RunProgressService;
 import com.weave.run.service.RunStateService;
 import jakarta.validation.Valid;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -35,9 +39,15 @@ public class InternalRunController {
     public static final String ACTOR_HEADER = "X-Actor-Member-Id";
 
     private final RunStateService service;
+    private RunProgressService progressService;
 
     public InternalRunController(RunStateService service) {
         this.service = service;
+    }
+
+    @Autowired(required = false)
+    void setProgressService(RunProgressService progressService) {
+        this.progressService = progressService;
     }
 
     @PostMapping
@@ -109,6 +119,18 @@ public class InternalRunController {
     public CommittedResultView getResult(@RequestHeader(value = ACTOR_HEADER, required = false) String actor,
                                          @PathVariable UUID runId, @PathVariable String resultId) {
         return service.getResult(actor(actor), runId, resultId);
+    }
+
+    @PostMapping("/{runId}/progress")
+    public AppendProgressReceipt appendProgress(
+            @RequestHeader(value = ACTOR_HEADER, required = false) String actor,
+            @PathVariable UUID runId,
+            @Valid @RequestBody AppendProgressRequest request) {
+        actor(actor);
+        if (progressService == null) {
+            return new AppendProgressReceipt(0);
+        }
+        return new AppendProgressReceipt(progressService.appendProgress(runId, request.events()));
     }
 
     private UUID actor(String header) {

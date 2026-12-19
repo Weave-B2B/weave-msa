@@ -1,6 +1,7 @@
 package com.weave.run.controller;
 
 import com.weave.global.auth.CurrentMember;
+import com.weave.run.dto.RunProgressDtos.RunProgressResponse;
 import com.weave.run.dto.orchestration.OrchestrationDtos.OrchestrationView;
 import com.weave.run.dto.orchestration.OrchestrationDtos.ReanalyzeRequest;
 import com.weave.run.dto.orchestration.OrchestrationDtos.RecalculateRequest;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -77,6 +79,21 @@ public class OrchestrationController {
         return ResponseEntity.ok(
                 orchestrationBridgeService.getStatus(projectId, changeRequestId, member.companyMemberId())
         );
+    }
+
+    /**
+     * 상세 실행 로그 증분 조회 (afterSeq 이후)
+     */
+    @GetMapping("/progress")
+    public ResponseEntity<RunProgressResponse> getProgress(
+            @PathVariable UUID projectId,
+            @PathVariable UUID changeRequestId,
+            @RequestParam(defaultValue = "0") long afterSeq,
+            CurrentMember member
+    ) {
+        return ResponseEntity.ok()
+                .cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(orchestrationBridgeService.getProgress(projectId, changeRequestId, member.companyMemberId(), afterSeq));
     }
 
     /**

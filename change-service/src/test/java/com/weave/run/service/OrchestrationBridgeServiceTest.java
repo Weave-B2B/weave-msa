@@ -86,6 +86,23 @@ class OrchestrationBridgeServiceTest {
     }
 
     @Test
+    @DisplayName("다른 프로젝트의 Run은 상태와 진행 로그로 조회할 수 없다")
+    void statusAndProgressRejectRunFromAnotherProject() {
+        UUID authorizedProject = UUID.randomUUID();
+        UUID otherProject = UUID.randomUUID();
+        UUID requestId = UUID.randomUUID();
+        UUID actor = UUID.randomUUID();
+        AnalysisRun run = AnalysisRun.create(otherProject, requestId, actor, OffsetDateTime.now());
+        given(analysisRunRepository.findByChangeRequestId(requestId)).willReturn(Optional.of(run));
+
+        assertThatThrownBy(() -> service.getStatus(authorizedProject, requestId, actor))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> service.getProgress(authorizedProject, requestId, actor, 0))
+                .isInstanceOf(BusinessException.class);
+        verify(aiOrchestrationClient, never()).getSupervisorView(any(), any());
+    }
+
+    @Test
     void statusReturnsStoredRequesterAndCreationTimeAcrossViewers() {
         UUID project = UUID.randomUUID();
         UUID cr = UUID.randomUUID();

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.weave.common.ai.dto.agent1.Agent1Request;
 import java.time.OffsetDateTime;
+import com.weave.run.dto.RunProgressDtos.ProgressEventView;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -165,14 +166,15 @@ public class OrchestrationDtos {
             UUID runRequestedBy,
             String runRequesterName,
             /** 답장 전까지 남은 할 일 (#147) */
-            List<JsonNode> todos
+            List<JsonNode> todos,
+            Map<String, ProgressEventView> latestProgressByStage
     ) {
         public OrchestrationView(UUID runId, String status, String action, String reason, int stateRevision,
                 Map<String, Object> agentStates, List<JsonNode> questions, Map<String, Object> documents,
                 List<Map<String, Object>> items, Map<String, Object> latestScopeAnalysis,
                 Map<String, Object> estimateSummary, List<JsonNode> assumptions, String failureCode) {
             this(runId, status, action, reason, stateRevision, agentStates, questions, documents, items,
-                    latestScopeAnalysis, estimateSummary, assumptions, failureCode, null, null, null, List.of());
+                    latestScopeAnalysis, estimateSummary, assumptions, failureCode, null, null, null, List.of(), Map.of());
         }
 
         public OrchestrationView(
@@ -189,7 +191,7 @@ public class OrchestrationDtos {
                 Map<String, Object> estimateSummary
         ) {
             this(runId, status, action, reason, stateRevision, agentStates, questions, documents, items,
-                    latestScopeAnalysis, estimateSummary, List.of(), null, null, null, null, List.of());
+                    latestScopeAnalysis, estimateSummary, List.of(), null, null, null, null, List.of(), Map.of());
         }
     }
 }
