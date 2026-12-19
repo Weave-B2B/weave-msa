@@ -147,6 +147,10 @@ final class PmEstimateSyncSupport {
             if (!updated.equals(body)) {
                 emailNode.put("body", updated);
             }
+            // 제목도 ai-agent와 같은 규칙: 산정 줄이 모두 비청구면 무상 지원 안내 (#231)
+            if (emailNode.has("subject")) {
+                emailNode.put("subject", isFreeSupport(output) ? FREE_SUPPORT_SUBJECT : DEFAULT_EMAIL_SUBJECT);
+            }
         }
 
         if (docs.path("agreement") instanceof ObjectNode agreementNode) {
@@ -161,8 +165,30 @@ final class PmEstimateSyncSupport {
         }
     }
 
+    static final String FREE_SUPPORT_SUBJECT = "변경 요청 지원 안내";
+    static final String DEFAULT_EMAIL_SUBJECT = "변경 요청 검토 및 협의 안내";
+    private static final String PAID_TERMS = "- 적용일, 검수 기준 및 지급 조건은 별도 협의가 필요합니다.";
+    private static final String FREE_TERMS = "- 적용일과 검수 기준은 별도 협의가 필요합니다.";
+    private static final String PAID_NOTICE = "추가 작업·금액·일정은 양측의 정식 변경합의 전까지 확정되지 않으며";
+    private static final String FREE_NOTICE = "작업 범위와 일정은 양측 확인 전까지 확정되지 않으며";
+
+    /** 산정 줄이 있고 모두 비청구면 무상 지원 (ai-agent is_free_support와 같다) */
+    static boolean isFreeSupport(JsonNode output) {
+        boolean any = false;
+        for (JsonNode estimate : output.path("estimates")) {
+            for (JsonNode line : estimate.path("lines")) {
+                any = true;
+                if (line.path("billable").asBoolean(true)) return false;
+            }
+        }
+        return any;
+    }
+
     static String refreshEmailBody(String body, JsonNode output) {
         if (body == null || body.isBlank()) return body;
+        boolean free = isFreeSupport(output);
+        body = free ? body.replace(PAID_TERMS, FREE_TERMS).replace(PAID_NOTICE, FREE_NOTICE)
+                : body.replace(FREE_TERMS, PAID_TERMS).replace(FREE_NOTICE, PAID_NOTICE);
         int sec2 = body.indexOf("2. 예상 작업 및 공수");
         int sec3 = body.indexOf("\n3. 예상 견적 및 일정", sec2);
         if (sec2 < 0 || sec3 < 0) return body;
@@ -214,7 +240,12 @@ final class PmEstimateSyncSupport {
         List<String> lines = new ArrayList<>();
         lines.add("3. 예상 견적 및 일정");
         JsonNode pricing = output.path("pricing");
-        if (pricing.isObject()) {
+        if (pricing.isObject() && isFreeSupport(output)) {
+            // 무상 지원: 금액 대신 추가 비용 없이 지원한다는 안내 (ai-agent _email_facts와 같은 문구)
+            lines.add("- 총 예상 공수: " + formatMdText(pricing.path("total_md").asText("0")) + " MD");
+            lines.add("- 비용: 이번 요청은 추가 비용 없이 지원합니다.");
+            lines.addAll(planCustomerLines(output.path("plan_detail")));
+        } else if (pricing.isObject()) {
             lines.add("- 총 예상 공수: " + formatMdText(pricing.path("total_md").asText("0")) + " MD");
             lines.addAll(customerPricingLines(output));
         } else {
