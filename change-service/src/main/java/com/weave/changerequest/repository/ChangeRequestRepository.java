@@ -131,4 +131,8 @@ public interface ChangeRequestRepository
         Long getOpenCount();
         Long getTotalCount();
     }
+
+    /** 판정 확정(최종 승인으로 검토 버전 동결)된 적이 있는지 */
+    @Query("select count(r) > 0 from ReviewVersion r where r.changeRequest.changeRequestId = :changeRequestId and r.frozenAt is not null")
+    boolean hasFrozenReview(@Param("changeRequestId") UUID changeRequestId);
 }

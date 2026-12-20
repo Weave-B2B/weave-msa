@@ -40,9 +40,9 @@ public record ChangeRequestListResponse(
             String summary,
             // 원문 출처 목록(수집 순, 최대 3건). 수신함 카드 하단 행
             List<SourceResponse> sources,
-            // 현재 검토 버전의 요청 항목(항목 순서)과 최근 담당자 판단·AI 라벨. 수신함 카드 R-1~ 행
+            // 현재 검토 버전의 요청 항목(항목 순서)과 최근 담당자 판단·AI 라벨·AI 화면 항목 번호. 수신함 카드 R1~ 행
             List<RequestItemResponse> items,
-            // AI 분석 실행 상태 (QUEUED·RUNNING이면 진행 중). 실행이 없으면 null
+            // AI 분석 실행 상태 (QUEUED·RUNNING이면 진행 중, HELD는 진행 상태지만 AI가 보류하고 담당자 판단·확인 대기). 실행이 없으면 null
             String analysisRunStatus,
             // 로그인 사용자의 즐겨찾기 여부
             boolean favorite,
@@ -70,7 +70,9 @@ public record ChangeRequestListResponse(
                                  String maskingStatus) {
     }
 
-    public record RequestItemResponse(UUID requestItemId, String content, ScopeStatus pmStatus, AiScopeLabel aiLabel) {
+    /** displayNo: AI 화면과 같은 항목 번호(R1~). 실행 결과가 없거나 짝이 없으면 null */
+    public record RequestItemResponse(UUID requestItemId, String content, ScopeStatus pmStatus, AiScopeLabel aiLabel,
+                                      String displayNo) {
     }
 
     public record SourceResponse(String channel, OffsetDateTime receivedAt) {

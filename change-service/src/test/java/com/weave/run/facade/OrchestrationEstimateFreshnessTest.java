@@ -15,7 +15,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 class OrchestrationEstimateFreshnessTest {
     final AnalysisRunRepository repository = mock(AnalysisRunRepository.class);
-    final OrchestrationFacade facade = new OrchestrationFacade(null, repository);
+    final OrchestrationFacade facade = new OrchestrationFacade(null, repository, null, null);
 
     @Test
     void standaloneEstimateDoesNotRequireRun() {

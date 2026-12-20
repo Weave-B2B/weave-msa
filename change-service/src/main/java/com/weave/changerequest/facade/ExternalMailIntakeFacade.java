@@ -6,6 +6,7 @@ import com.weave.changerequest.dto.CreateReviewVersionRequest;
 import com.weave.changerequest.dto.ExternalMailIntakeResult;
 import com.weave.changerequest.dto.ExternalMailSource;
 import com.weave.changerequest.dto.ExternalThreadContext;
+import com.weave.changerequest.dto.PreviousRequestContext;
 import com.weave.changerequest.dto.ThreadItemChange;
 import com.weave.changerequest.dto.SaveRequestItemsRequest;
 import com.weave.changerequest.entity.ChangeRequest;
@@ -111,9 +112,11 @@ public class ExternalMailIntakeFacade {
     @Transactional
     public ExternalMailIntakeResult register(UUID projectId, UUID actorMemberId, ExternalMailSource mail) {
         Optional<ChangeRequest> threadCr = Optional.ofNullable(mail.threadId())
-                .flatMap(requestSourceRepository::findFirstByExternalThreadIdAndChangeRequestDeletedAtIsNullOrderByCreatedAtAsc)
+                .flatMap(requestSourceRepository::findFirstByExternalThreadIdAndChangeRequestDeletedAtIsNullOrderByCreatedAtDesc)
                 .map(RequestSource::getChangeRequest)
-                .filter(cr -> projectId.equals(cr.getProjectId()));
+                .filter(cr -> projectId.equals(cr.getProjectId()))
+                // 고객 회신 메일을 보내 완료된 요청에 다시 온 회신은 견적에 대한 새 의견이라 새 변경 요청으로 만든다
+                .filter(cr -> !CLOSED.equals(cr.getProgressStatus()));
         return threadCr.isPresent()
                 ? addReply(threadCr.get(), actorMemberId, mail)
                 : createNew(projectId, actorMemberId, mail);
@@ -224,6 +227,35 @@ public class ExternalMailIntakeFacade {
     }
 
     /**
+     * 완료된 요청에 고객이 다시 회신해 새로 만든 요청이면, 같은 스레드의 이전 완료 요청과 그 고객 메일(최근 5통 요약).
+     * 원문이 하나(새 요청)이고 외부 스레드로 수집된 경우만. 그 외는 empty
+     */
+    public Optional<PreviousRequestContext> getPreviousRequestContext(UUID changeRequestId) {
+        List<RequestSource> sources = requestSourceRepository.findAllByChangeRequestId(changeRequestId);
+        if (sources.size() != 1 || sources.get(0).getExternalThreadId() == null) {
+            return Optional.empty();
+        }
+        RequestSource own = sources.get(0);
+        UUID projectId = own.getChangeRequest().getProjectId();
+        return requestSourceRepository
+                .findAllByExternalThreadIdAndChangeRequestDeletedAtIsNullOrderByCreatedAtDesc(own.getExternalThreadId()).stream()
+                .map(RequestSource::getChangeRequest)
+                .filter(cr -> !changeRequestId.equals(cr.getChangeRequestId()) && projectId.equals(cr.getProjectId())
+                        && CLOSED.equals(cr.getProgressStatus()))
+                .findFirst()
+                .map(previous -> {
+                    List<RequestSource> prior = requestSourceRepository.findAllByChangeRequestId(previous.getChangeRequestId());
+                    List<ExternalThreadContext.Message> messages = prior.subList(Math.max(0, prior.size() - MAX_THREAD_MESSAGES), prior.size())
+                            .stream()
+                            .map(s -> new ExternalThreadContext.Message(
+                                    s.getExternalMessageId() != null ? s.getExternalMessageId() : s.getRequestSourceId().toString(),
+                                    s.getReceivedAt(), s.getSummary() != null ? s.getSummary() : s.getRequestOriginalText()))
+                            .toList();
+                    return new PreviousRequestContext(previous.getChangeRequestId(), messages);
+                });
+    }
+
+    /**
      * 회신 분석 결과 반영: NEW는 추가, UPDATE는 대상 항목을 이어받는 새 항목으로 교체(predecessor로 이력 연결),
      * RETRACT는 대상 항목을 목록에서 뺀다(retire). 언급되지 않은 항목(수동 추가 포함)은 그대로 둔다.
      * 최신 원문에 이미 연결된 항목(같은 회신의 이전 분석 결과)은 새 결과로 바뀐다. 대상이 없으면 NEW로 본다.
@@ -308,6 +340,11 @@ public class ExternalMailIntakeFacade {
 
     public String getProgressStatus(UUID changeRequestId) {
         return require(changeRequestId).getProgressStatus();
+    }
+
+    /** 판정이 확정(최종 승인)된 요청인지. 확정된 요청은 고객 회신이 와도 재분석하지 않는다 */
+    public boolean isJudgmentConfirmed(UUID changeRequestId) {
+        return changeRequestRepository.hasFrozenReview(changeRequestId);
     }
 
     public boolean isDismissed(UUID changeRequestId) {

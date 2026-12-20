@@ -76,6 +76,11 @@ public class ChangeRequestMailReplyStore {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordBody(UUID mailReplyId, String body) {
+        repository.findById(mailReplyId).ifPresent(reply -> reply.recordBody(body));
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void markFailed(UUID mailReplyId, String errorCode) {
         repository.findById(mailReplyId).ifPresent(reply -> {
             reply.markFailed(errorCode);

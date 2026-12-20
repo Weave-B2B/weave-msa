@@ -124,4 +124,13 @@ class MailDecompositionListenerTest {
         verify(intake, never()).markNeedsReanalysis(any());
         verify(intake, never()).reopen(any());
     }
+
+    @Test
+    void 판정_확정된_CR에_회신이_오면_재분석하지_않는다() {
+        when(orchestration.hasRun(crId)).thenReturn(true);
+        when(intake.isJudgmentConfirmed(crId)).thenReturn(true);
+        listener.onCompleted(event(1));
+        verify(intake, never()).markNeedsReanalysis(any());
+        verify(orchestration, never()).start(any(), any(), any());
+    }
 }

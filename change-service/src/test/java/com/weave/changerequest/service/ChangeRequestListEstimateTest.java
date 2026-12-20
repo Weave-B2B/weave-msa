@@ -47,7 +47,7 @@ class ChangeRequestListEstimateTest {
     private ChangeRequestListResponse.ItemResponse item(UUID projectId, UUID reviewId, UUID itemId) {
         return new ChangeRequestListResponse.ItemResponse(UUID.randomUUID(), projectId, null, "CR-1", "요청", null,
                 "NORMAL", "RECEIVED", false, null, reviewId, null, null, null, null, null, List.of(),
-                itemId == null ? List.of() : List.of(new ChangeRequestListResponse.RequestItemResponse(itemId, "항목", null, null)),
+                itemId == null ? List.of() : List.of(new ChangeRequestListResponse.RequestItemResponse(itemId, "항목", null, null, null)),
                 null, false, null, false, null, "CHANGE");
     }
 
