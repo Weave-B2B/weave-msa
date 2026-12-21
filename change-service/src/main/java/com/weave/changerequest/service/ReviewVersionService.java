@@ -87,6 +87,7 @@ public class ReviewVersionService {
         int copiedItemCount = 0;
         if (source != null) {
             var sourceItems = requestItemRepository.findAllForReview(currentId);
+            var position = new java.util.concurrent.atomic.AtomicInteger();
             var copiedItems = sourceItems.stream().map(item -> {
                 if (item.getRequestSource() != null
                         && !changeRequestId.equals(item.getRequestSource()
@@ -94,7 +95,7 @@ public class ReviewVersionService {
                     throw new BusinessException(GlobalErrorCode.CONFLICT,
                             "항목의 원문이 다른 변경 요청에 연결되어 있습니다.");
                 }
-                return item.copyTo(review, now, actorMemberId);
+                return item.copyTo(review, com.weave.changerequest.entity.RequestItemOrder.at(now, position.getAndIncrement()), actorMemberId);
             }).toList();
             requestItemRepository.saveAll(copiedItems);
             copiedItemCount = copiedItems.size();

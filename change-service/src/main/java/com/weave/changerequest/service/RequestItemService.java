@@ -4,6 +4,7 @@ import com.weave.changerequest.dto.ReviewDetailResponse;
 import com.weave.changerequest.dto.SaveRequestItemsRequest;
 import com.weave.changerequest.dto.ItemIntents;
 import com.weave.changerequest.entity.RequestItem;
+import com.weave.changerequest.entity.RequestItemOrder;
 import com.weave.changerequest.entity.QuestionAnswer;
 import com.weave.changerequest.entity.RequestSource;
 import com.weave.changerequest.exception.ChangeRequestErrorCode;
@@ -131,7 +132,7 @@ public class RequestItemService {
                     review, input.requestSourceId() == null ? null : sources.get(input.requestSourceId()),
                     old == null ? UUID.randomUUID() : old.getStableItemKey(),
                     input.itemType(), input.changeKind(), intent, input.content(), input.sourceStart(), input.sourceEnd(),
-                    request.reason(), parents, now, actorMemberId
+                    request.reason(), parents, RequestItemOrder.at(now, newItems.size()), actorMemberId
             ));
         }
 
